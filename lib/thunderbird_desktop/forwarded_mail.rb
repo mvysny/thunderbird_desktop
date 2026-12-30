@@ -8,7 +8,7 @@ module ThunderbirdDesktop
   # which decodes the RFC 2047 headers and charsets:
   #
   #   fwd = ForwardedMail.parse(part.decoded)
-  #   fwd.mail.subject                  # => "Application: junior developer"
+  #   fwd.subject                       # => "Application: junior developer"
   #   fwd.attachments.map(&:name)       # => ["Lea_Mäkinen_CV.docx"]
   #   fwd.attachments[0].part.decoded   # the CV's bytes
   #
@@ -22,7 +22,7 @@ module ThunderbirdDesktop
   # in a folder and forwarded, and compares the two lists.
   #
   # @!attribute [r] mail
-  #   @return [::Mail::Message] for its headers
+  #   @return [::Mail::Message] for its headers, the {#subject} aside
   # @!attribute [r] attachments
   #   @return [Array<ForwardedMail::Attachment>] in the order Gloda would list them
   # @!attribute [r] body_parts
@@ -70,6 +70,18 @@ module ThunderbirdDesktop
       raise TooDeep
     end
 
+    # The subject as valid UTF-8, whatever the sender put there. +mail.subject+ raises an
+    # +Encoding::CompatibilityError+ for one that has an encoded word beside raw Latin-1:
+    #
+    #   # Subject: =?UTF-8?Q?Fakt=C3=BAra?= za \xE8aj
+    #   fwd.subject  # => "Faktúra za \uFFFDaj"
+    #
+    # @return [String, nil] +nil+ if the mail has none.
+    def subject
+      raw = mail.header[:subject]&.value
+      self.class.decode(raw) if raw
+    end
+
     # @param mail [::Mail::Message]
     # @return [Array<Array(::Mail::Part, String, Symbol, Array<::Mail::Part>)>]
     #   as {.walk} yields them.
@@ -109,7 +121,7 @@ module ThunderbirdDesktop
       name unless name == ''
     rescue EncodingError # an encoded word beside raw bytes, which the mail gem can't join
       name = Utf8.of(part.header[:content_disposition]&.value)[/filename\s*=\s*"?([^";]+)/i, 1]
-      ::Mail::Encodings.value_decode(name) if name
+      decode(name) if name
     end
     private_class_method :file_name
 
@@ -132,11 +144,22 @@ module ThunderbirdDesktop
       subject = header.raw_source.b[/^Subject:(.*)$/i, 1] if header[:content_type]&.parameters&.[]('charset')
       return 'ForwardedMessage.eml' unless subject
 
-      "#{Utf8.of(::Mail::Encodings.value_decode(Utf8.of(subject).strip)).delete("\r\n")}.eml"
+      "#{decode(subject.strip).delete("\r\n")}.eml"
     rescue ::Mail::UnknownEncodingType
       'ForwardedMessage.eml'
     end
     private_class_method :mail_name
+
+    # @api private
+    # @param raw [String] a header's text as sent.
+    # @return [String] valid UTF-8, its encoded words decoded; or as sent if there is a
+    #   UTF-16 one inside another, which the +mail+ gem can't join.
+    def self.decode(raw)
+      text = Utf8.of(raw)
+      Utf8.of(::Mail::Encodings.value_decode(text))
+    rescue EncodingError
+      text
+    end
 
     # Yields every leaf part with its Gloda-style part path (+"1.2.2"+:
     # the root is +1+) and its {.kind}.

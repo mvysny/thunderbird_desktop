@@ -168,6 +168,26 @@ describe ThunderbirdDesktop::ForwardedMail do
     end
   end
 
+  it 'reads a subject in any mix of encodings, as valid UTF-8' do
+    { '=?UTF-8?Q?Fakt=C3=BAra?= 4471' => 'Faktúra 4471',
+      "=?UTF-8?Q?Fakt=C3=BAra?= za \xE8aj" => "Faktúra za \uFFFDaj", # mail.subject raises
+      "Fakt\xFAra" => "Fakt\uFFFDra",
+      "Faktúra\r\n za čaj" => 'Faktúra za čaj',
+      '=?big5?B?=?UTF-16LE?B?YQ==?=' => '=?big5?B?=?UTF-16LE?B?YQ==?=', # a word in a word
+      '' => '' }.each do |sent, subject|
+      forward = described_class.parse('Subject: '.b + sent.b + "\r\n\r\nHello".b)
+      assert_equal subject, forward.subject
+      assert_predicate forward.subject, :valid_encoding?
+    end
+    assert_nil described_class.parse("From: sami@example.com\r\n\r\nHello").subject
+  end
+
+  it "names a forward by its subject also if that can't be decoded" do
+    subject = '=?big5?B?=?UTF-16LE?B?YQ==?='
+    tree = "Content-Type: message/rfc822\n\nSubject: #{subject}\nContent-Type: text/plain; charset=utf-8\n\nHello"
+    assert_equal ["#{subject}.eml"], listed(tree)
+  end
+
   it 'takes the next name for an empty one' do
     tree = <<~MIME
       Content-Type: multipart/mixed; boundary="A"
