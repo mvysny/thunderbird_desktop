@@ -24,6 +24,10 @@ describe ThunderbirdDesktop::MimeParts do
     assert_equal %w[a], parts("\na", close: "--b--  \n--b\n\nlate\n--b--\n")
     assert_equal ['a', '', 'b'], parts("\na", '', "\nb", close: '')
     assert_equal %w[a --bc], parts("\na", "\n--bc")
+    # Any white space may follow a boundary.
+    assert_equal %w[a], parts("\na", close: "--b-- \f\v\n--b\n\nlate\n--b--\n")
+    mail = "Content-Type: multipart/mixed; boundary=b\n\n--b\f\n\na\n--b\v\n\nb\n--b--"
+    assert_equal(%w[a b], described_class.of(Mail.new(mail)).map { _1.body.decoded.strip })
   end
 
   it 'finds a boundary that is not ASCII, in any charset' do

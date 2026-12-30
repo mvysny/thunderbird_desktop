@@ -47,6 +47,10 @@ Gem::Specification.new do |spec|
   # Net::SMTP, but nothing here calls Mail#deliver or delivery_method.
   spec.add_dependency 'mail', '~> 2.9'
 
+  # A file's type by its name, for a picture sent as application/octet-stream.
+  # The mail gem brings it anyway.
+  spec.add_dependency 'mini_mime', '~> 1.1'
+
   # Expands a recurring event's RRULE into its dates within a search window.
   # 0.17.0 audited: no network, IPC, eval or file writes; it has no loop
   # guard of its own, so Recurrence bounds what it expands.

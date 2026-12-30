@@ -234,10 +234,11 @@ So search only when the file exists *and* the setting isn't known to be off
   never shows. {ThunderbirdDesktop::ForwardedMail}
   lists it.
 - **What `attachmentInfos` lists.** Thunderbird's C++ MIME code decides this, so the rules are measured, not read
-  off source: on 159 the Apple Mail, Outlook and odd-leaf mails of `spec/live/mail/`, on 162.0-1.fc45 and
-  Debian's 153.7.0 ESR (2026-12-30) those and over 200 made-up ones, each in a folder and forwarded. The two
-  versions gave the same but where noted. {ThunderbirdDesktop::ForwardedMail} follows the rules but where
-  noted, and `spec/live/mailbox_spec.rb` checks that the two agree and that each number opens the right part.
+  off source: on 159 with the Apple Mail, Outlook and odd-leaf mails of `spec/live/mail/`, on 162.0-1.fc45 and
+  Debian's 153.7.0 ESR (2026-12-30) with these and the others that `spec/live/mailbox_spec.rb` has both in a folder
+  and forwarded. It checks that the two lists agree and that each number opens the right part. More mails were
+  tried by hand on that date, for the rarer cases below, and no spec has them. The two versions gave the same but
+  where noted, and {ThunderbirdDesktop::ForwardedMail} follows the rules but where noted.
   - A **file name, or `Content-Disposition: attachment` alone**, lists a
     leaf at any depth: Apple Mail's PDF inside
     `alternative > mixed > [html, pdf, html]` too. A leaf with no name
@@ -249,8 +250,9 @@ So search only when the file exists *and* the setting isn't known to be off
     that Thunderbird doesn't know counts as none, and a forwarded mail that is itself just a `message/rfc822`, or
     has headers only, goes by a subject without any charset.
   - **Inside `multipart/related`** only an image that the HTML shows is left out, even one marked as an
-    attachment: a direct child whose `Content-ID` is in an attribute, `src="cid:…"`, of the first part (or the
-    one `start` names). Listed are an image that no tag names, or only a style's `url()`, a
+    attachment: a direct child whose `Content-ID` is in an attribute, `src="cid:…"`, or whose `Content-Location`
+    is, `src="logo.gif"`, of the first part. A `start` names another part for that, and if no part has its id,
+    every image is listed. Listed are an image that no tag names, or only a style's `url()`, a
     percent-encoded `cid:` or another case of the id; TIFF, HEIC, EMF and other images a browser
     doesn't show; and any PDF, sound or other file, though the HTML names it. An `application/octet-stream` goes by its
     file name. The versions differ on an image named only in a comment, and on a named text or CSS that the HTML
@@ -267,7 +269,8 @@ So search only when the file exists *and* the setting isn't known to be off
     `related`, and the signatures, so a forwarded bounce has a `Part 1.2` before the returned mail. It doesn't list a forward
     that is an `alternative`'s rendition. A mail that is one unnamed file is `Part 1` to it, and to Gloda
     `""`, or `attachment.txt` for a text. A file name with raw Latin-1 in it, which only a `Content-Type`
-    gives, is none to it. Each of its numbers opens what it lists under it.
+    gives, is none to it. It lists an image that the HTML shows by its `Content-Location`. Each of its numbers
+    opens what it lists under it.
   - **An empty part counts** in the part numbers if an empty line ends its headers. One without that line, with or
     without headers, doesn't count, nor does what follows the closing boundary. A boundary may be of any bytes, not only
     ASCII. The `mail` gem counts otherwise and raises for such a boundary, so {ThunderbirdDesktop::MimeParts}

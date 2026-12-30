@@ -5,7 +5,8 @@ Somebody forwards you a "Mail delivery failed", as an attachment. `ForwardedMail
 delivery failed" in your own inbox, and Thunderbird lists the returned mail alone. So the returned mail is number
 2 in one place and number 1 in the other.
 
-The same goes for a forwarded signed mail, which lists its signature, and for a few rarer ones. What each lists is
+The same goes for a forwarded signed mail, which lists its signature, for a picture that the HTML shows by its
+`Content-Location` (`<img src="logo.gif">`) and not by a `cid:`, and for a few rarer ones. What each lists is
 in [`design/thunderbird.md`](../thunderbird.md), "What `attachmentInfos` lists", with the differences under
 "`ForwardedMail` still differs".
 

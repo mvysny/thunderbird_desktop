@@ -217,7 +217,8 @@ describe ThunderbirdDesktop::ForwardedMail do
   end
 
   it 'lists an image that the HTML only seems to show' do
-    ['<img src=cid:logo@x>', "<img alt=a\nsrc='CID:logo@x'>", '<td background="cid:logo@x">'].each do |html|
+    ['<img src=cid:logo@x>', "<img alt=a\nsrc='CID:logo@x'>", '<td background="cid:logo@x">',
+     '<img src="cid:logo@x" alt="I <3 you">'].each do |html|
       assert_empty listed(related(html, 'image/png logo.png logo@x')), html
     end
     ['cid:logo@x', '<p>="cid:logo@x"</p>', '<img src="cid:logo@xy">', '<img src="cid:LOGO@x">',
@@ -227,6 +228,32 @@ describe ThunderbirdDesktop::ForwardedMail do
     end
     # Two with one id: the last is shown.
     assert_equal ['a.png'], listed(related('<img src="cid:i@x">', 'image/png a.png i@x', 'image/png b.png i@x'))
+  end
+
+  it 'goes by the HTML that start names, and by none if no part has that id' do
+    tree = related('<img src="cid:a@x">', 'text/html root.html root@x', 'image/png a.png a@x', 'image/png b.png b@x')
+           .sub("; name=\"root.html\"\nContent-Disposition: inline", '').sub("\n\ndata", "\n\n<img src=\"cid:b@x\">")
+    { '' => %w[b.png], '; start="<root@x>"' => %w[a.png], '; start=root@x' => %w[a.png],
+      '; start="<other@x>"' => %w[a.png b.png], '; start=""' => %w[a.png b.png] }.each do |start, names|
+      assert_equal names, listed(tree.sub('boundary="A"') { "#{_1}#{start}" }), start
+    end
+  end
+
+  it 'lists what is beside an HTML in an unknown encoding' do
+    tree = related('<img src="cid:logo@x">', 'image/png logo.png logo@x', 'application/pdf offer.pdf offer@x')
+    assert_includes listed(tree.sub('text/html') { "#{_1}\nContent-Transfer-Encoding: x-unknown" }), 'offer.pdf'
+  end
+
+  it 'reads a long HTML once, however many multiparts it is in' do
+    html = "Content-Type: text/html\n\n#{"<p>a</p>\n" * 100_000}"
+    tree = (1..100).reduce(html) do |inner, i|
+      "Content-Type: multipart/related; boundary=b#{i}x\n\n--b#{i}x\n#{inner}\n--b#{i}x\n" \
+        "Content-Type: image/png; name=#{i}.png\nContent-ID: <i@x>\n\ndata\n--b#{i}x--\n"
+    end
+    began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal 100, listed(tree).size
+    # Read once per multipart, it takes 15 s.
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 5
   end
 
   it 'takes a text without a Content-Type for the body, of the whole mail or of a part' do

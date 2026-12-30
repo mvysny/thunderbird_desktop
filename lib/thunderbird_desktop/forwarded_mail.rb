@@ -74,9 +74,12 @@ module ThunderbirdDesktop
     #   part path and its {.kind}.
     def self.leaves(mail)
       out = []
-      # Each multipart is split once, however deep in others whose images are looked up.
+      # Each multipart is split once and each HTML read once, however deep in others whose images are looked up.
       parts = Hash.new { |known, part| known[part] = MimeParts.of(part) }.compare_by_identity
-      walk(mail, '1', parts, related: false, alternative: false, shown: false) { |*leaf| out << leaf }
+      ids = Hash.new do |known, part|
+        known[part] = part.multipart? ? parts[part].flat_map { known[_1] }.uniq : shown_ids(part)
+      end.compare_by_identity
+      walk(mail, '1', parts, ids, related: false, alternative: false, shown: false) { |*leaf| out << leaf }
       out
     end
     private_class_method :leaves
@@ -125,6 +128,7 @@ module ThunderbirdDesktop
     # @param part [::Mail::Message, ::Mail::Part]
     # @param path [String]
     # @param parts [Hash{::Mail::Message => Array<::Mail::Part>}] {MimeParts.of} each.
+    # @param ids [Hash{::Mail::Message => Array<String>}] {.shown_ids} of each and of what is in it.
     # @param related [Boolean] inside a +multipart/related+ subtree.
     # @param alternative [Boolean] a direct child of +multipart/alternative+.
     # @param shown [Boolean] whether it is one of {.shown_images}.
@@ -132,14 +136,14 @@ module ThunderbirdDesktop
     # @yieldparam path [String]
     # @yieldparam kind [Symbol]
     # @return [void]
-    def self.walk(part, path, parts, related:, alternative:, shown:, &)
+    def self.walk(part, path, parts, ids, related:, alternative:, shown:, &)
       return yield(part, path, kind(part, related:, alternative:, shown:)) unless part.multipart?
 
-      images = part.sub_type == 'related' ? shown_images(part, parts) : []
+      images = part.sub_type == 'related' ? shown_images(part, parts, ids) : []
       related ||= part.sub_type == 'related'
       alternative = part.sub_type == 'alternative'
       parts[part].each_with_index do |child, i|
-        walk(child, "#{path}.#{i + 1}", parts, related:, alternative:, shown: images.include?(i), &)
+        walk(child, "#{path}.#{i + 1}", parts, ids, related:, alternative:, shown: images.include?(i), &)
       end
     end
     private_class_method :walk
@@ -149,31 +153,30 @@ module ThunderbirdDesktop
     #
     # @param related [::Mail::Message, ::Mail::Part]
     # @param parts [Hash{::Mail::Message => Array<::Mail::Part>}] as in {.walk}.
+    # @param ids [Hash{::Mail::Message => Array<String>}] as in {.walk}.
     # @return [Set<Integer>] their indexes among its parts.
-    def self.shown_images(related, parts)
+    def self.shown_images(related, parts, ids)
       children = parts[related]
       images = children.each_with_index.select { |child, _| image?(child) }.to_h { |child, i| [content_id(child), i] }
       return Set.new if images.empty?
 
       start = related.content_type_parameters['start']
-      root = (children.find { content_id(_1) == bare_id(start) } if start) || children.first
-      shown = html_in(root, parts).flat_map { |html| html.scan(/<[^<>]*>/n).flat_map { _1.scan(CID).flatten } }.to_set
-      images.select { |id, _| shown.include?(id) }.values.to_set
+      root = start ? children.find { content_id(_1) == bare_id(start) } : children.first
+      root ? ids[root].filter_map { images[_1] }.to_set : Set.new
     end
     private_class_method :shown_images
 
-    # @param part [::Mail::Part]
-    # @param parts [Hash{::Mail::Message => Array<::Mail::Part>}] as in {.walk}.
-    # @return [Array<String>] the source of each HTML leaf in it, without comments.
-    def self.html_in(part, parts)
-      return parts[part].flat_map { html_in(_1, parts) } if part.multipart?
+    # @param part [::Mail::Part] a leaf.
+    # @return [Array<String>] the +Content-ID+s that its tags name, if it is an HTML; those in a comment don't count.
+    def self.shown_ids(part)
       return [] unless part.mime_type == 'text/html'
 
-      [part.body.decoded.b.gsub(/<!--.*?(?:-->|\z)/mn, '')]
+      html = part.body.decoded.b.gsub(/<!--.*?(?:-->|\z)/mn, '')
+      html.scan(/<[^>]*(?:>|\z)/n).flat_map { _1.scan(CID).flatten }.uniq
     rescue ::Mail::UnknownEncodingType
       []
     end
-    private_class_method :html_in
+    private_class_method :shown_ids
 
     # @param part [::Mail::Part]
     # @return [Boolean] whether Thunderbird can show it inside an HTML text.

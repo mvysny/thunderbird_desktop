@@ -20,8 +20,8 @@ module ThunderbirdDesktop
 
       delimiter = "(?:\\A|\\r?\\n)--#{Regexp.escape(name)}".b
       raw = source(part)
-      raw = raw[0...raw.index(/#{delimiter}--[ \t]*(?=\r?\n|\z)/n)]
-      _preamble, *parts = raw.split(/#{delimiter}[ \t]*(?=\r?\n|\z)/n, -1)
+      raw = raw[0...raw.index(/#{delimiter}--[ \t\f\v]*(?=\r?\n|\z)/n)]
+      _preamble, *parts = raw.split(/#{delimiter}[ \t\f\v]*(?=\r?\n|\z)/n, -1)
       parts.grep(/\n\r?(?:\n|\z)/n).map { ::Mail::Part.new(_1) }
     end
 

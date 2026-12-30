@@ -3619,6 +3619,8 @@ module ThunderbirdDesktop
     # 
     # _@param_ `parts` — {MimeParts.of} each.
     # 
+    # _@param_ `ids` — {.shown_ids} of each and of what is in it.
+    # 
     # _@param_ `related` — inside a +multipart/related+ subtree.
     # 
     # _@param_ `alternative` — a direct child of +multipart/alternative+.
@@ -3628,6 +3630,7 @@ module ThunderbirdDesktop
                      (::Mail::Message | ::Mail::Part) part,
                      String path,
                      ::Hash[::Mail::Message, ::Array[::Mail::Part]] parts,
+                     ::Hash[::Mail::Message, ::Array[String]] ids,
                      related: bool,
                      alternative: bool,
                      shown: bool
@@ -3640,15 +3643,15 @@ module ThunderbirdDesktop
     # 
     # _@param_ `parts` — as in {.walk}.
     # 
+    # _@param_ `ids` — as in {.walk}.
+    # 
     # _@return_ — their indexes among its parts.
-    def self.shown_images: ((::Mail::Message | ::Mail::Part) related, ::Hash[::Mail::Message, ::Array[::Mail::Part]] parts) -> ::Set[Integer]
+    def self.shown_images: ((::Mail::Message | ::Mail::Part) related, ::Hash[::Mail::Message, ::Array[::Mail::Part]] parts, ::Hash[::Mail::Message, ::Array[String]] ids) -> ::Set[Integer]
 
-    # _@param_ `part`
+    # _@param_ `part` — a leaf.
     # 
-    # _@param_ `parts` — as in {.walk}.
-    # 
-    # _@return_ — the source of each HTML leaf in it, without comments.
-    def self.html_in: (::Mail::Part part, ::Hash[::Mail::Message, ::Array[::Mail::Part]] parts) -> ::Array[String]
+    # _@return_ — the +Content-ID+s that its tags name, if it is an HTML; those in a comment don't count.
+    def self.shown_ids: (::Mail::Part part) -> ::Array[String]
 
     # _@param_ `part`
     # 
