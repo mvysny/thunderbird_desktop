@@ -5,7 +5,7 @@
 On Fedora, the base for development and CI:
 
 ```sh
-sudo dnf install thunderbird dovecot util-linux procps-ng git tzdata ruby ruby-devel rubygem-bundler gcc make redhat-rpm-config
+sudo dnf install thunderbird dovecot xorg-x11-server-Xvfb util-linux procps-ng git tzdata ruby ruby-devel rubygem-bundler gcc make redhat-rpm-config
 bundle config set --local path vendor/bundle
 bundle install
 ```
@@ -13,7 +13,8 @@ bundle install
 | Packages | What for |
 |---|---|
 | `thunderbird` | the live specs start it, headless, in a throwaway home |
-| `dovecot` | the IMAP server for the live specs' mailbox, which is [still to come](design/ideas/real-mailbox-on-fedora.md); its system service can stay off |
+| `dovecot` | the IMAP server Thunderbird downloads the live specs' mail from; the specs start their own, so its system service can stay off |
+| `xorg-x11-server-Xvfb` | `Xvfb`, a display in memory, for the specs that will open drafts in a running Thunderbird ([to come](design/ideas/real-mailbox-on-fedora.md)); nothing uses it yet |
 | `util-linux` | `setsid`, which starts Thunderbird detached |
 | `procps-ng` | `ps`, with which a spec checks that Thunderbird is detached |
 | `git` | the check of the docs |
@@ -26,8 +27,8 @@ bundle exec rake live   # against the installed Thunderbird
 ```
 
 `rake live` stops and fails if `thunderbird`, `dovecot` or `setsid` is missing, and says what to install.
-Marionette, for driving Thunderbird from a test, is part of `thunderbird`; Thunderbird runs headless, so
-Xvfb isn't needed.
+It also refuses to run as root, as dovecot does. Marionette, for driving Thunderbird from a test, is part
+of `thunderbird`.
 
 ## Releasing
 

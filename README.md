@@ -60,9 +60,9 @@ More, each fact with the version it was seen on: [`design/thunderbird.md`](desig
 
 | Thunderbird | Package | What | Date |
 |---|---|---|---|
-| 162.0 | Fedora 45's | a first start: the launch, the profile, the search setting, an empty index | on every push |
+| 162.0 | Fedora 45's | a first start: the launch, the profile, the search setting, an empty index; mail from an IMAP account: search, read, an attachment | on every push |
 
-Older versions, the snap and a full mailbox were tested in pikuri by hand, 152 to 162;
+Older versions, the snap, calendars and a bigger mailbox were tested in pikuri by hand, 152 to 162;
 [`version-matrix.md`](design/ideas/version-matrix.md) is to replace that.
 
 ## What it returns is not safe

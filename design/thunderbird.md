@@ -4,7 +4,7 @@ Facts about Thunderbird, not about this gem, each with the version and date it w
 real, populated Thunderbird to find, and span several classes; why one class is shaped as it is, is in
 its doc comment. "Testbed" is a demo profile that a real Thunderbird built, for now in
 [pikuri](https://github.com/mvysny/pikuri)'s `pikuri-thunderbird/dev/testbed/`, as are the `dev/` paths
-below; a `pikuri:D_…` is an entry of its `design/decisions.md`. Thunderbird's Flatpak isn't covered yet.
+below, except `dev/testbed/js/sync.js`, which is here; a `pikuri:D_…` is an entry of its `design/decisions.md`. Thunderbird's Flatpak isn't covered yet.
 
 A new fact goes here with its version, its package and its date.
 
@@ -227,6 +227,20 @@ and the first one after the burst took 0.27 s to copy and re-index. (In a headle
 on its own within 90 s; the measurement fetched them with
 `downloadMessagesForOffline`, which is what autosync does.)
 
+**Indexed is not yet committed.** Gloda commits what it indexed when its one-shot idle event fires, 3 s
+after the last input, or itself if the user has been idle for 5 s when it finishes (`workBatch` and
+`observe`, `GlodaIndexer.sys.mjs`). Finished in between, it waits for its next batch: headless, three
+mails indexed 4.2 s after the start were committed at 12.4 s, by the first sweep, in 4 of 4 runs
+(162.0-1.fc45, traced over Marionette, 2026-12-30). A message's `gloda-id` in the `.msf` is set only
+after the commit, which is how `dev/testbed/js/sync.js` knows. So a mail that has just arrived may take
+a while to be found; how long under a real user was not measured.
+
+**What a script can ask of Gloda** (162.0-1.fc45, IMAP, 2026-12-30). `GlodaMsgIndexer.indexFolder` returns
+false for Trash and Junk; `setFolderIndexingPriority(folder, 20)` includes Trash as its Properties do. With
+`force` it lists every message, junk too (from the source). A mail marked as junk in the Inbox after it was
+indexed, with `setJunkScoreForMessages`, **stayed in the index**, though the source has the notification
+delete it; why is open.
+
 **Gmail label fan-out (why dedup is mandatory).** Gmail exposes each label as
 an IMAP folder, so a message with N labels yields N Gloda rows.
 **`[Gmail]/All Mail` is indexed** (`indexingPriority` 20, **5974 messages** —
@@ -349,6 +363,10 @@ icalString)` holds a series' `RRULE` / `EXDATE` / `RDATE` content lines
 verbatim, one per row, `EXDATE` and `RDATE` with their `TZID` param;
 `cal_attendees`/`cal_alarms`/`cal_relations`/`cal_attachments` are likewise
 iCal-shaped `icalString` fragments.
+
+A local calendar needs only its preferences: `calendar.registry.<id>.type` = `storage` and `.uri` =
+`moz-storage-calendar://`, with the id in `calendar.list.sortOrder`. An event added to it over Marionette is in
+`local.sqlite` (162.0-1.fc45, 2026-12-30).
 
 ## SQLite locking
 

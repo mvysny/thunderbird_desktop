@@ -1,0 +1,20 @@
+From: =?UTF-8?Q?Petra_Nov=C3=A1kov=C3=A1?= <billing@kettle.example>
+To: Alex Novak <alex@novak.example>
+Subject: =?UTF-8?Q?Invoice_4471_=E2=80=93_November?=
+Message-ID: <invoice-4471@kettle.example>
+Date: Mon, 30 Nov 2026 09:15:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="kettle"
+
+--kettle
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+Dobr=C3=BD de=C5=88, the invoice for the kettle is attached.
+--kettle
+Content-Type: application/pdf; name="invoice-4471.pdf"
+Content-Disposition: attachment; filename="invoice-4471.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjcKJeLjz9MK
+--kettle--
