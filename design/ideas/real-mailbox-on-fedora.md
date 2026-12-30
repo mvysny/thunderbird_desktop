@@ -1,7 +1,7 @@
 # Test against a real mailbox, natively on Fedora
 
-**Begun:** `rake live` has the installed Thunderbird download, index and serve three mails
-(`dev/testbed.rb`, `spec/live/mailbox_spec.rb`), in about 5 s. The rest of what a real Thunderbird writes,
+**Begun:** `rake live` has the installed Thunderbird download, index and serve a few mails,
+Trash and Junk included (`dev/testbed.rb`, `spec/live/mailbox_spec.rb`), in about 5 s. The rest of what a real Thunderbird writes,
 most mail shapes and the calendars, is still covered only by pikuri's testbed
 (`pikuri-thunderbird/dev/testbed/`, why: `pikuri:D_thunderbird_testbed`), by hand, on a dev VM, with
 Ubuntu's snap. The specs on fixtures hold what we believe Thunderbird writes; the first real profile proved
@@ -12,14 +12,12 @@ strangers counted as correspondents).
 
 Each is a mail in `spec/live/mail/` or an option of `Testbed`, and one `it`:
 
-1. **Mail in Trash and in Junk.** The server marks the folders `\Trash` and `\Junk`. Neither is indexed, so
-   neither is waited for; then Trash included in the search.
-2. **A local calendar** in `local.sqlite`, with a one-off, an all-day and a recurring event with one
+1. **A local calendar** in `local.sqlite`, with a one-off, an all-day and a recurring event with one
    occurrence moved, added over Marionette; then a cached network one, as pikuri's.
-3. **The rest of the mail**, one per fact in `design/thunderbird.md`: the Outlook, Apple Mail and odd-leaf
+2. **The rest of the mail**, one per fact in `design/thunderbird.md`: the Outlook, Apple Mail and odd-leaf
    samples, with `compare-forwards`; a forward of a forward; a Gmail-like All Mail holding headers only; a
    mail in two folders; a dropped offline copy; a body over 20 KB; a second account on the same host.
-4. **The hand-offs to a running Thunderbird** (`spec/live/drafts_spec.rb` has the ones that start it), through
+3. **The hand-offs to a running Thunderbird** (`spec/live/drafts_spec.rb` has the ones that start it), through
    the real `Launcher`, the compose window read back with pikuri's `js/` scripts.
    A probe did it in 0.4 s. It needs `Xvfb` and a D-Bus session (`dbus-run-session`): without the bus a
    second Thunderbird starts and no window opens. Headless, only Thunderbird's own handler works. CI has to

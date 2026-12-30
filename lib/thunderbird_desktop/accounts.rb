@@ -116,14 +116,11 @@ module ThunderbirdDesktop
     # @return [Boolean] +false+ for a folder no account owns.
     def trash?(folder_uri)
       server = server_for(folder_uri) or return false
-      path = Accounts.decode_uri(folder_uri[%r{\A\w+://[^/]+/(.+)\z}, 1].to_s)
       # Exchange's Trash has the name the server gave it, so there is none to assume.
-      path == (if %w[ews
-                     graph].include?(server['type'])
-                 server['trash_folder_path']
-               else
-                 server['trash_folder_name'] || 'Trash'
-               end)
+      exchange = %w[ews graph].include?(server['type'])
+      trash = exchange ? server['trash_folder_path'] : server['trash_folder_name'] || 'Trash'
+      # Decoded, as an IMAP folder's URI says K&APQBYQ- where the pref says Kôš.
+      MailFolder.path_of(folder_uri) == trash
     end
 
     # Whether the user's own mail is filed in this folder once sent.

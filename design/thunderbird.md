@@ -132,7 +132,9 @@ So search only when the file exists *and* the setting isn't known to be off
   in full; an IMAP Trash without its Offline flag was indexed from headers
   alone). {ThunderbirdDesktop::UnsearchedTrash} finds the Trash folders
   still at `-1`, matching Gloda's row to the
-  account's `trash_folder_name` in `prefs.js`. In such a folder Gloda still skips a message whose `junkscore`
+  account's `trash_folder_name` in `prefs.js`. Thunderbird writes that itself, for the folder the IMAP server
+  marks `\Trash`, and in Unicode: `Kôš`, where the folder's URI has IMAP's `K&APQBYQ-`; a nested one is
+  `[Gmail]/Bin` (162.0-1.fc45, dovecot, 2026-12-30). In such a folder Gloda still skips a message whose `junkscore`
   is 100, so including a spam folder finds little, and it is where hostile mail collects. Nothing in
   `folderLocations` says which folder that is (`getDefaultIndexingPriority` goes by a folder flag).
 - **Two rows with one `folderURI`: the newer one counts.** A rename can leave them, and Thunderbird

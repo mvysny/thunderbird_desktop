@@ -107,7 +107,8 @@ class Testbed
 
     # Any login gets in with the password, to its own Maildir. Every process of
     # it runs as the caller, and only the plain IMAP port is open. Folders nest
-    # with +/+, as Gmail's.
+    # with +/+, as Gmail's. Their names are UTF-8 on disk and here, and IMAP's
+    # own encoding only on the wire.
     #
     # @return [String]
     def config
@@ -140,9 +141,11 @@ class Testbed
 
         mail_driver = maildir
         mail_path = #{@dir}/mail/%{user}
+        mailbox_list_utf8 = yes
         namespace inbox {
           inbox = yes
           separator = /
+          #{special_use}
         }
 
         service imap-login {
@@ -156,6 +159,15 @@ class Testbed
         }
       CONF
       # rubocop:enable Style/FormatStringToken
+    end
+
+    # One for all the accounts, as the configuration is.
+    #
+    # @return [String]
+    def special_use
+      @accounts.flat_map { _1.special_use.to_a }.uniq.map do |folder, mark|
+        "mailbox \"#{folder}\" {\n    special_use = #{mark}\n  }"
+      end.join("\n  ")
     end
   end
 end

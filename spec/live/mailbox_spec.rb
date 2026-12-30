@@ -17,10 +17,25 @@ describe 'a mailbox the installed Thunderbird wrote',
     { command: flatpak.command, env: flatpak.env, profile_dir: "#{flatpak.dir(@home)}/profile" }
   end
 
+  # @param names [Array<String>]
+  # @return [Array<String>]
+  def mail(*names) = names.map { File.binread("#{__dir__}/mail/#{_1}.eml") }
+
+  # @param name [String]
+  # @return [Array<Array>] the account's folders of that name, without Local Folders' own.
+  def folders(name)
+    @reader.mail.folders.select { _1.named?(name) && _1.account == 'alex@novak.example' }
+           .map { [_1.path, _1.role, _1.messages, _1.searched] }
+  end
+
   before(:context) do
     @home = Dir.mktmpdir('thunderbird-live-')
-    inbox = %w[invoice lunch lunch-reply].map { File.binread("#{__dir__}/mail/#{_1}.eml") }
-    account = Testbed::Account.new(address: 'alex@novak.example', name: 'Alex Novak', folders: { 'INBOX' => inbox })
+    account = Testbed::Account.new(
+      address: 'alex@novak.example', name: 'Alex Novak',
+      folders: { 'INBOX' => mail('invoice', 'lunch', 'lunch-reply'), 'Kôš' => mail('kettle-tips'),
+                 'Junk' => mail('kettle-prize') },
+      special_use: { 'Kôš' => '\Trash', 'Junk' => '\Junk' }
+    )
     @testbed = Testbed.start(home: @home, account:, **confinement)
     profile = ThunderbirdDesktop::Profile.discover(profile_dir: @testbed.profile_dir)
     @reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{@home}/snapshot")
@@ -64,5 +79,32 @@ describe 'a mailbox the installed Thunderbird wrote',
     hits = @reader.mail.search(subject: 'lunch on friday', limit: 5).hits
     assert_equal %w[lunch-2@inbox.example lunch-1@lumo-studio.example], hits.map(&:id)
     assert_equal ['Lunch on Friday'], hits.map(&:subject).uniq
+  end
+
+  it 'finds nothing in Trash or Junk, and says so of Trash, whatever the server calls it' do
+    page = @reader.mail.search(query: 'kettle', limit: 5)
+    assert_equal [['invoice-4471@kettle.example'], ['alex@novak.example']], [page.hits.map(&:id), page.unsearched_trash]
+    assert_equal [['Kôš', :trash, 0, false]], folders('trash')
+    assert_equal [['Junk', nil, 0, false]], folders('junk')
+    %w[trash Kôš junk].each do |name|
+      assert_raises(ThunderbirdDesktop::FolderNotIndexed, name) { @reader.mail.search(folder: name, limit: 5) }
+    end
+  end
+
+  # Nested, as RSpec runs these after all of the above, whose mailbox they change.
+  describe 'once its Trash is included in the search' do
+    before(:context) { @testbed.include_in_search('Kôš') }
+
+    it 'finds and reads the mail there, and still none in Junk' do
+      page = @reader.mail.search(query: 'kettle', limit: 5)
+      assert_equal %w[descaling@lumo-studio.example invoice-4471@kettle.example], page.hits.map(&:id).sort
+      assert_empty page.unsearched_trash
+      assert_equal [['Kôš', :trash, 1, true]], folders('trash')
+      assert_equal [['Junk', nil, 0, false]], folders('junk')
+
+      hit = @reader.mail.search(folder: 'trash', limit: 5).hits.first
+      assert_equal ['descaling@lumo-studio.example', 'Kôš'], [hit.id, hit.folder]
+      assert_includes @reader.mail.read(hit.id).body, 'Boil vinegar in the kettle'
+    end
   end
 end

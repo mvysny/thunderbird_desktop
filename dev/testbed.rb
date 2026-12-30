@@ -28,7 +28,16 @@ class Testbed
   #   @return [String] the user's
   # @!attribute [r] folders
   #   @return [Hash{String => Array<String>}] each folder's messages, oldest first
-  class Account < Data.define(:address, :name, :folders)
+  # @!attribute [r] special_use
+  #   @return [Hash{String => String}] how the server marks a folder, as
+  #     +{ 'Kôš' => '\Trash', 'Junk' => '\Junk' }+. Thunderbird goes by the mark, and
+  #     indexes neither of these until told ({Testbed#include_in_search}).
+  class Account < Data.define(:address, :name, :folders, :special_use)
+    # @param address [String]
+    # @param name [String]
+    # @param folders [Hash{String => Array<String>}]
+    # @param special_use [Hash{String => String}]
+    def initialize(address:, name:, folders:, special_use: {}) = super
   end
 
   # Returns once the mail is downloaded, indexed and committed.
@@ -68,6 +77,15 @@ class Testbed
     stop unless started
   end
 
+  # Has Thunderbird index a folder it leaves out, as "Include messages in this
+  # folder in Global Search results" in the folder's Properties does. Returns
+  # once its mail is indexed and committed.
+  #
+  # @param folder [String] one of {Account#folders}.
+  # @return [void]
+  # @raise [RuntimeError] when Thunderbird doesn't get there.
+  def include_in_search(folder) = sync(include: folder)
+
   # @return [void]
   def stop
     @session&.stop
@@ -77,12 +95,14 @@ class Testbed
 
   private
 
+  # @param include [String, nil] see {#include_in_search}.
   # @return [void]
-  def sync
+  def sync(include: nil)
     counts = @account.folders.to_h { |folder, messages| ["#{@account.address}/#{folder}", messages.size] }
+    included = include && "#{@account.address}/#{include}"
     # In UTF-8 whatever the locale, which a container has none of.
     script = File.read(File.join(__dir__, 'testbed', 'js', 'sync.js'), encoding: 'UTF-8')
-    result = @session.execute(script, args: [Dovecot::PASSWORD, counts], timeout: 120)
+    result = @session.execute(script, args: [Dovecot::PASSWORD, counts, included], timeout: 120)
     raise "Thunderbird didn't sync the mail: #{result['error']}" if result['error']
   end
 end

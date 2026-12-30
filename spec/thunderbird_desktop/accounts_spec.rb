@@ -102,6 +102,15 @@ describe ThunderbirdDesktop::Accounts do
     end
   end
 
+  it "knows an IMAP Trash whose name isn't ASCII, which its URI has in IMAP's own encoding" do
+    { 'Kôš' => 'K&APQBYQ-', '[Gmail]/Kôš' => '[Gmail]/K&APQBYQ-', 'Old & new' => 'Old%20&-%20new' }.each do |name, raw|
+      accounts("#{prefs}user_pref(\"mail.server.server1.trash_folder_name\", \"#{name}\");\n") do |a|
+        folder = 'imap://alex%40novak.example@imap.example.com'
+        assert_equal([true, false], ["#{folder}/#{raw}", "#{folder}/Trash"].map { a.trash?(_1) }, name)
+      end
+    end
+  end
+
   it 'knows the folders of an Exchange account, and its Trash by the name the server gave it' do
     { 'ews' => 'Deleted Items', 'graph' => 'Čo & 50%/Bin' }.each do |type, trash|
       text = prefs.sub('server1.type", "imap"', "server1.type\", \"#{type}\"")

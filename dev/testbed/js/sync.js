@@ -1,9 +1,11 @@
 // Downloads the IMAP accounts' mail and has Gloda index it. Arguments: the
-// password, and how many messages each folder holds, by
-// "<login>/<server's folder name>". Resolves with {} or {error}.
-const [password, counts, resolve] = arguments;
+// password; how many messages each folder holds, by "<login>/<folder's path>";
+// and the one of them to include in the search though Thunderbird leaves it
+// out, or null. Resolves with {} or {error}.
+const [password, counts, included, resolve] = arguments;
 (async () => {
   const { MailServices } = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
+  const { Gloda } = ChromeUtils.importESModule("resource:///modules/gloda/Gloda.sys.mjs");
   const { GlodaIndexer } = ChromeUtils.importESModule("resource:///modules/gloda/GlodaIndexer.sys.mjs");
   const { GlodaMsgIndexer } = ChromeUtils.importESModule("resource:///modules/gloda/IndexMsg.sys.mjs");
   const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
@@ -26,6 +28,7 @@ const [password, counts, resolve] = arguments;
       await new Promise((ok) => setTimeout(ok, pause));
     }
   };
+  const charsets = Cc["@mozilla.org/charset-converter-manager;1"].getService(Ci.nsICharsetConverterManager);
   const headers = (folder) => [...folder.msgDatabase.enumerateMessages()];
 
   const indexed = [];
@@ -36,7 +39,8 @@ const [password, counts, resolve] = arguments;
     server.password = password;
     await run("folder discovery", (l) => MailServices.imap.discoverAllFolders(server.rootFolder, l, null));
     for (const folder of server.rootFolder.descendants) {
-      const key = `${server.username}/${folder.QueryInterface(Ci.nsIMsgImapMailFolder).onlineName}`;
+      const path = charsets.mutf7ToUnicode(folder.QueryInterface(Ci.nsIMsgImapMailFolder).onlineName);
+      const key = `${server.username}/${path}`;
       if (!(key in counts)) continue;
 
       found.add(key);
@@ -54,7 +58,9 @@ const [password, counts, resolve] = arguments;
         200,
         () => run(`download of ${key}`, (l) => folder.downloadAllForOffline(l, null))
       );
-      // False for Trash and Junk. Never with force, which indexes even what is
+      // What the folder's Properties do.
+      if (key == included) Gloda.resetFolderIndexingPriority(folder, true);
+      // False for Trash and Junk, unless included. Never with force, which indexes even what is
       // marked as junk.
       if (GlodaMsgIndexer.indexFolder(folder, {})) indexed.push(folder);
     }
