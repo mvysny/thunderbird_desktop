@@ -131,9 +131,11 @@ describe ThunderbirdDesktop::Testing::FakeProfile do
   it 'cuts a long body where Thunderbird does' do
     with_fake do |fake, reader|
       cap = ThunderbirdDesktop::Gloda::PART_CAP
-      body = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Long', body: 'š' * cap)).body
-      assert_includes cap..(cap + 4), body.bytesize
-      assert_predicate body, :valid_encoding?
+      message = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Long', body: 'š' * cap))
+      assert_includes cap..(cap + 4), message.body.bytesize
+      assert_predicate message.body, :valid_encoding?
+      assert_predicate message, :cut?
+      refute_predicate reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Short', body: 'š')), :cut?
     end
   end
 

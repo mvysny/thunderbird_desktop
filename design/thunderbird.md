@@ -177,7 +177,7 @@ So search only when the file exists *and* the setting isn't known to be off
   `MimeMessageEmitter.sys.mjs`), so a longer body is cut mid-sentence
   (testbed's `house-rules`: 20632 bytes kept), and an HTML part is cut
   before its markup is stripped. The cap is
-  {ThunderbirdDesktop::Gloda::PART_CAP}.
+  {ThunderbirdDesktop::Gloda::PART_CAP}, which {ThunderbirdDesktop::Mailbox::Message#cut?} goes by.
 - **The FTS subject drops `Re:`** — a reply's `c1subject` is the bare subject,
   so a search by subject can't tell a thread's replies from its opener.
 - A `messages` row with a null `folderID` is a **ghost**: Gloda's placeholder
@@ -536,6 +536,10 @@ no other part of the home. An `.eml` and an `.ics` in a folder of its profile op
     `> ` lines into a quote block: they go out as real quote lines.
   - Thunderbird reads the file once, at open, and never writes or deletes it;
     Send still works after it is gone, so reap-at-exit holds.
+
+- **A draft's file that isn't there raises an alert** in Thunderbird, which waits for the user to close it
+  (testbed, Thunderbird 160, 2026-11-23). So {ThunderbirdDesktop::Outbox} is closed when the program exits,
+  not after the launch.
 
 All only open a window; the user reviews and commits.
 

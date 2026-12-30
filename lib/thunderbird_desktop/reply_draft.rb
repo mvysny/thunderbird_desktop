@@ -97,7 +97,7 @@ module ThunderbirdDesktop
       on = date ? "On #{date.getlocal.strftime('%Y-%m-%d %H:%M')}, " : ''
       wrote = "#{on}#{author.gsub(/[[:cntrl:]]/, ' ')} wrote:"
       lines = text.strip.split(/\r?\n/).map { _1.rstrip.empty? ? '>' : "> #{_1.rstrip}" }
-      lines << '> […]' if text.bytesize >= Gloda::PART_CAP
+      lines << '> […]' if Gloda.cut?(text)
       [wrote, *lines].join("\n")
     end
 

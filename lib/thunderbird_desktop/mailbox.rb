@@ -62,7 +62,8 @@ module ThunderbirdDesktop
     #   @return [Array<AttachmentInfo>] in the order {Mailbox#attachment} numbers
     #     them; empty means "none" only when {#downloaded?}
     # @!attribute [r] body
-    #   @return [String] decoded to plain text, cut by Gloda at {Gloda::PART_CAP} a part
+    #   @return [String] decoded to plain text; Thunderbird keeps about 20 KB of
+    #     each part, see {#cut?}
     # @!attribute [r] downloaded
     #   @return [Boolean] see {#downloaded?}
     class Message < Data.define(:id, :date, :from, :to, :subject, :folder, :folder_uris, :attachments, :body,
@@ -75,6 +76,14 @@ module ThunderbirdDesktop
       #
       # @return [Boolean]
       def downloaded? = downloaded
+
+      # Whether +body+ probably lacks the end of the mail, to tell the user so.
+      # Its length is the only sign. A long HTML mail can be cut and not show it,
+      # as its markup counted too, and several short parts can add up to the length
+      # of a cut one.
+      #
+      # @return [Boolean]
+      def cut? = Gloda.cut?(body)
 
       # @return [Boolean] whether the original has a +Message-ID+, by which
       #   its stored copy is found and a reply names it.

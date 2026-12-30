@@ -71,6 +71,10 @@ module ThunderbirdDesktop
     # @return [Integer] bytes
     PART_CAP = 20 * 1024
 
+    # @param text [String] a mail's body, as Gloda keeps it.
+    # @return [Boolean] whether it looks cut at {PART_CAP}.
+    def self.cut?(text) = text.bytesize >= PART_CAP
+
     # A literal +undefined+ right after an address, closing +>+ or bare.
     #
     # @return [Regexp]

@@ -122,6 +122,11 @@ module ThunderbirdDesktop
     PART_CAP: Integer
     UNDEFINED_AFTER_ADDRESS: Regexp
 
+    # _@param_ `text` — a mail's body, as Gloda keeps it.
+    # 
+    # _@return_ — whether it looks cut at {PART_CAP}.
+    def self.cut?: (String text) -> bool
+
     # Removes the literal +undefined+ Gloda writes after every address in
     # +c3author+ / +c4recipients+ but the owner's own as author:
     # 
@@ -1073,7 +1078,8 @@ module ThunderbirdDesktop
     #   @return [Array<AttachmentInfo>] in the order {Mailbox#attachment} numbers
     #     them; empty means "none" only when {#downloaded?}
     # @!attribute [r] body
-    #   @return [String] decoded to plain text, cut by Gloda at {Gloda::PART_CAP} a part
+    #   @return [String] decoded to plain text; Thunderbird keeps about 20 KB of
+    #     each part, see {#cut?}
     # @!attribute [r] downloaded
     #   @return [Boolean] see {#downloaded?}
     class Message < ::Data
@@ -1088,6 +1094,12 @@ module ThunderbirdDesktop
       # parsed message without them has an empty string (+IndexMsg.sys.mjs+,
       # Thunderbird 159).
       def downloaded?: () -> bool
+
+      # Whether +body+ probably lacks the end of the mail, to tell the user so.
+      # Its length is the only sign. A long HTML mail can be cut and not show it,
+      # as its markup counted too, and several short parts can add up to the length
+      # of a cut one.
+      def cut?: () -> bool
 
       # _@return_ — whether the original has a +Message-ID+, by which
       # its stored copy is found and a reply names it.
@@ -1118,7 +1130,8 @@ module ThunderbirdDesktop
       # them; empty means "none" only when {#downloaded?}
       attr_reader attachments: ::Array[AttachmentInfo]
 
-      # _@return_ — decoded to plain text, cut by Gloda at {Gloda::PART_CAP} a part
+      # _@return_ — decoded to plain text; Thunderbird keeps about 20 KB of
+      # each part, see {#cut?}
       attr_reader body: String
 
       # _@return_ — see {#downloaded?}

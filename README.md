@@ -51,8 +51,23 @@ reader.mail.folders.map(&:path)
 ```ruby
 message = reader.mail.read(page.hits.first.id)
 puts message.subject, message.body         # plain text, also of an HTML mail
+message.cut?                               # whether the end is probably missing: Thunderbird keeps some 20 KB
 message.attachments.map(&:name)            # => ["invoice-4471.pdf", "terms.pdf"]
 reader.mail.attachment(message.id, '1').bytes # the first one's content
+```
+
+### Read a forwarded mail
+
+One that is attached to another as a whole.
+
+```ruby
+forward = reader.mail.attachment(message.id, '2')
+if forward.content_type == 'message/rfc822'
+  inside = ThunderbirdDesktop::ForwardedMail.parse(forward.bytes)
+  puts inside.mail.subject, inside.body_parts.map(&:decoded) # each part plain text or HTML
+  inside.attachments.map(&:name)                  # => ["terms.pdf"]
+  reader.mail.attachment(message.id, '2.1').bytes # the first one's content
+end
 ```
 
 ### Write a new mail
