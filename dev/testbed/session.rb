@@ -12,15 +12,20 @@ class Testbed
   class Session
     # @param home [String]
     # @param profile_dir [String]
+    # @param options [Hash{Symbol => Object}] see {#initialize}.
     # @return [Session]
     # @raise [RuntimeError] when Thunderbird doesn't come up.
-    def self.start(home:, profile_dir:) = new(home:, profile_dir:).tap(&:start)
+    def self.start(home:, profile_dir:, **options) = new(home:, profile_dir:, **options).tap(&:start)
 
     # @param home [String]
     # @param profile_dir [String]
-    def initialize(home:, profile_dir:)
+    # @param command [Array<String>] what starts Thunderbird.
+    # @param env [Hash{String => String}] what the command needs in its environment.
+    def initialize(home:, profile_dir:, command: ['thunderbird'], env: {})
       @home = home
       @profile_dir = profile_dir
+      @command = command
+      @env = env
     end
 
     # @return [void]
@@ -28,9 +33,9 @@ class Testbed
       env = { 'HOME' => @home, 'XDG_CONFIG_HOME' => "#{@home}/.config", 'XDG_CACHE_HOME' => "#{@home}/.cache",
               'XDG_DATA_HOME' => "#{@home}/.local/share", 'MOZ_CRASHREPORTER_DISABLE' => '1',
               # Without it a script gets no more than a web page may.
-              'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS' => '1' }
+              'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS' => '1', **@env }
       # A process group of its own, so that #stop reaches its child processes.
-      @pid = Process.spawn(env, 'thunderbird', '--headless', '--no-remote', '--marionette', '-profile', @profile_dir,
+      @pid = Process.spawn(env, *@command, '--headless', '--no-remote', '--marionette', '-profile', @profile_dir,
                            pgroup: true, in: File::NULL, out: log, err: %i[child out])
       @port = wait_for_port
     rescue StandardError

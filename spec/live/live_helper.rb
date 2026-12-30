@@ -10,6 +10,7 @@ abort "The live specs can't run as root: dovecot refuses to." if Process.uid.zer
 require 'etc'
 require 'fileutils'
 require 'tmpdir'
+require_relative 'flatpak'
 require_relative 'marionette'
 
 # Runs this machine's own Thunderbird, headless, in a home that is thrown away
@@ -19,7 +20,7 @@ require_relative 'marionette'
 #
 #   it 'opens a mail' do
 #     profile = start_with_account
-#     ThunderbirdDesktop::Launcher.new.launch('mailto:a@x.example')
+#     launcher.launch('mailto:a@x.example')
 #     wait_for('compose window') { windows(profile).find { _1['type'] == 'msgcompose' } }
 #   end
 #
@@ -28,6 +29,12 @@ require_relative 'marionette'
 # snapd takes the home from the user database and ignores +HOME+, so the snap
 # would open the developer's own profile. The snap therefore runs only where the
 # real home is a throwaway one: with +CI+ set, and no Thunderbird data in it.
+#
+# == A Flatpak
+#
+# +THUNDERBIRD_FLATPAK=org.mozilla.thunderbird_esr+ runs that {Flatpak} instead,
+# even beside another Thunderbird. The gem neither finds nor starts a Flatpak
+# yet (+design/ideas/flatpak.md+), so {#roots} and {#launcher} say how.
 module LiveThunderbird
   # @param program [String]
   # @return [String, nil] its path, when it's on the PATH.
@@ -36,8 +43,14 @@ module LiveThunderbird
        .find { File.file?(_1) && File.executable?(_1) }
   end
 
+  # @return [Flatpak, nil] the one to test, when it isn't the installed Thunderbird.
+  FLATPAK = ENV['THUNDERBIRD_FLATPAK'].to_s.empty? ? nil : Flatpak.new(ENV.fetch('THUNDERBIRD_FLATPAK'))
+
+  # @return [String] the program that starts it.
+  PROGRAM = FLATPAK ? 'flatpak' : 'thunderbird'
+
   # Program => the Fedora package it comes in.
-  NEEDED = { 'thunderbird' => 'thunderbird', 'dovecot' => 'dovecot', 'setsid' => 'util-linux' }.freeze
+  NEEDED = { PROGRAM => PROGRAM, 'dovecot' => 'dovecot', 'setsid' => 'util-linux' }.freeze
 
   missing = NEEDED.reject { |program, _| which(program) }
   unless missing.empty?
@@ -45,9 +58,14 @@ module LiveThunderbird
           "sudo dnf install #{missing.values.join(' ')}\nSee CONTRIBUTING.md, \"Developing\"."
   end
 
+  if FLATPAK && !FLATPAK.installed?
+    abort "The Flatpak #{FLATPAK.id} isn't installed:\n  flatpak install --user flathub #{FLATPAK.id}\n" \
+          'See CONTRIBUTING.md, "On the Flatpak".'
+  end
+
   # @return [Boolean] whether a Thunderbird snap is installed, even beside
   #   another: Ubuntu's deb is a script that starts the snap.
-  SNAP = %w[/snap/bin /var/lib/snapd/snap/bin].any? { File.exist?(File.join(_1, 'thunderbird')) }
+  SNAP = !FLATPAK && %w[/snap/bin /var/lib/snapd/snap/bin].any? { File.exist?(File.join(_1, 'thunderbird')) }
 
   # What a snap's Thunderbird leaves in the home, or it or {#roots} would pick a
   # profile up from.
@@ -131,7 +149,15 @@ module LiveThunderbird
   def roots
     { snap: "#{home}/snap/thunderbird/common/.thunderbird",
       snap_xdg: "#{home}/snap/thunderbird/current/.config/thunderbird",
-      apt: "#{home}/.thunderbird", xdg: "#{home}/.config/thunderbird" }
+      apt: "#{home}/.thunderbird", xdg: "#{home}/.config/thunderbird",
+      **(FLATPAK ? { flatpak: FLATPAK.root(home) } : {}) }
+  end
+
+  # @return [ThunderbirdDesktop::Launcher] of the Thunderbird under test.
+  def launcher
+    return ThunderbirdDesktop::Launcher.new unless FLATPAK
+
+    ThunderbirdDesktop::Launcher.new(thunderbird_bin: FLATPAK.write_launcher(home))
   end
 
   # @param seconds [Integer]
@@ -150,8 +176,9 @@ module LiveThunderbird
   # @param arg [String]
   # @return [ThunderbirdDesktop::Profile]
   def first_start(arg = 'mailto:nobody@example.com')
+    thunderbird = launcher
     began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    ThunderbirdDesktop::Launcher.new.launch(arg)
+    thunderbird.launch(arg)
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 5, 'the launch waited for Thunderbird'
     wait_for('profile with an index') do
       found = begin
@@ -170,6 +197,9 @@ module LiveThunderbird
     stop
     File.write(File.join(profile.dir, 'user.js'),
                ACCOUNT.map { |name, value| "user_pref(#{name.to_json}, #{value.to_json});\n" }.join)
+    # Not before: without {ACCOUNT}'s port it takes a fixed one, and of two
+    # Thunderbirds started at the same time, one quits.
+    ENV['MOZ_MARIONETTE'] = '1'
     profile
   end
 
@@ -208,7 +238,7 @@ module LiveThunderbird
   # @return [void]
   def in_throwaway_home(&)
     kept = ENV.to_h
-    ENV.update('MOZ_HEADLESS' => '1', 'MOZ_CRASHREPORTER_DISABLE' => '1', 'MOZ_MARIONETTE' => '1',
+    ENV.update('MOZ_HEADLESS' => '1', 'MOZ_CRASHREPORTER_DISABLE' => '1',
                'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS' => '1')
     Dir.mktmpdir('thunderbird-live-cache-') do |dir|
       @cache_dir = dir
@@ -222,7 +252,8 @@ module LiveThunderbird
   def in_temporary_home
     Dir.mktmpdir('thunderbird-live-') do |home|
       @home = home
-      ENV.update('HOME' => home, 'XDG_CONFIG_HOME' => "#{home}/.config", 'XDG_CACHE_HOME' => "#{home}/.cache")
+      ENV.update('HOME' => home, 'XDG_CONFIG_HOME' => "#{home}/.config", 'XDG_CACHE_HOME' => "#{home}/.cache",
+                 **(FLATPAK ? FLATPAK.env : {}))
       assert_isolated
       yield
     ensure
@@ -257,5 +288,7 @@ module LiveThunderbird
     ThunderbirdDesktop::Launcher.new(thunderbird_bin: stand_in).launch('')
     wait_for('stand-in', seconds: 5) { File.exist?(seen) }
     assert_equal "#{home}|#{home}/.config|1", File.read(seen).chomp
+    # The stand-in isn't confined, so Flatpak is asked too.
+    assert_equal home, FLATPAK.seen_home if FLATPAK
   end
 end

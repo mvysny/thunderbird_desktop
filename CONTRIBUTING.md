@@ -48,6 +48,26 @@ CI=1 bundle exec rake live
 
 `sudo snap refresh thunderbird --channel=…` switches the channel.
 
+### On the Flatpak
+
+CI runs the live specs on Flathub's two Thunderbirds too, the latest and the latest ESR. Here they are safe
+beside your own Thunderbird, a Flatpak included: a Flatpak follows `HOME`, so it gets a throwaway one, as
+Fedora's package does. Once, about 1.3 GB on disk with the runtime they share:
+
+```sh
+sudo dnf install flatpak dovecot        # Ubuntu: sudo apt install flatpak dovecot-imapd
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.mozilla.thunderbird org.mozilla.thunderbird_esr
+```
+
+```sh
+bundle exec rake live:flatpak                                        # both, at the same time
+THUNDERBIRD_FLATPAK=org.mozilla.thunderbird_esr bundle exec rake live   # one
+```
+
+`flatpak update --user` gets the newest, which is what CI tests. Tried on Ubuntu 26.04 (2026-12-30, with
+3 GB of memory).
+
 ## Releasing
 
 `0.2.0` stands for the new version. The first release, 0.1.0, needs a few things more:

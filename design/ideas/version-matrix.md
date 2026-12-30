@@ -22,6 +22,7 @@ first three already.
 | 153.9.0 ESR, the latest ESR | Debian unstable (testing has 153.7.0) | podman |
 | 140.12.0 ESR, the one before | Debian 13, stable | podman |
 | 163.0 beta | the snap's `latest/beta` channel | GitHub's Ubuntu runner: in CI now |
+| 162.0, 153.9.0 ESR | Flathub, `org.mozilla.thunderbird` and `…_esr` | GitHub's Ubuntu runner: in CI now |
 | 153.9.0 ESR | the snap's `esr/stable` channel | GitHub's Ubuntu runner: in CI now |
 
 So Debian brings the ESR from a distro's own repo, and Mozilla's tarballs aren't needed. It is also a

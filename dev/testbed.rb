@@ -35,19 +35,25 @@ class Testbed
   #
   # @param home [String] an empty folder, Thunderbird's home; the caller deletes it.
   # @param account [Account]
+  # @param options [Hash{Symbol => Object}] see {#initialize}.
   # @return [Testbed]
   # @raise [RuntimeError] when dovecot or Thunderbird doesn't get there.
-  def self.start(home:, account:) = new(home:, account:).tap(&:start)
+  def self.start(home:, account:, **options) = new(home:, account:, **options).tap(&:start)
 
   # @return [String]
   attr_reader :profile_dir
 
   # @param home [String]
   # @param account [Account]
-  def initialize(home:, account:)
+  # @param command [Array<String>] what starts Thunderbird, as +%w[flatpak run org.mozilla.thunderbird]+.
+  # @param env [Hash{String => String}] what the command needs in its environment.
+  # @param profile_dir [String] in +home+; a sandboxed Thunderbird doesn't see all of it.
+  def initialize(home:, account:, command: ['thunderbird'], env: {}, profile_dir: File.join(home, 'profile'))
     @home = home
     @account = account
-    @profile_dir = File.join(home, 'profile')
+    @command = command
+    @env = env
+    @profile_dir = profile_dir
   end
 
   # @return [void]
@@ -55,7 +61,7 @@ class Testbed
     @dovecot = Dovecot.start(accounts: [@account])
     FileUtils.mkdir_p(@profile_dir)
     File.write(File.join(@profile_dir, 'user.js'), UserJs.render(account: @account, port: @dovecot.port))
-    @session = Session.start(home: @home, profile_dir: @profile_dir)
+    @session = Session.start(home: @home, profile_dir: @profile_dir, command: @command, env: @env)
     sync
   rescue StandardError
     stop
