@@ -48,11 +48,10 @@ module ThunderbirdDesktop
       ATTRIBUTES = %w[from to recipients].freeze
       private_constant :ATTRIBUTES
 
-      # An address in a {.plain} header, and what closes it. That of
-      # <tt>'bob@x.example' <bob@x.example></tt> is one.
+      # An address in a {.plain} header, and what closes it.
       #
       # @return [Regexp]
-      ADDRESS = /(?<![^\s<>,;:()"'])([^\s<>,;:()"'][^\s<>,;:()"]*@[^\s<>,;:()"']+)(?:["']\s+<\1(?=>))?[>"',;)]*/
+      ADDRESS = /(?<![^\s<>,;:()"'])([^\s<>,;:()"'][^\s<>,;:()"]*@[^\s<>,;:()"']+)[>"',;)]*/
       private_constant :ADDRESS
 
       # @param db [SQLite3::Database] {Gloda#with_fresh_db}'s.
@@ -151,7 +150,12 @@ module ThunderbirdDesktop
 
         text.scan(ADDRESS) do |(address)|
           missing.delete(address)
-          return cell[0, Regexp.last_match.end(0)] if missing.empty?
+          next unless missing.empty?
+
+          # Not in ADDRESS, where a \1 for the 'bob@x.example' <bob@x.example> would make the scan quadratic.
+          last = Regexp.last_match
+          again = text.match(/\G["']+\s+<#{Regexp.escape(address)}>[>"',;)]*/, last.end(1))
+          return cell[0, (again || last).end(0)]
         end
         nil
       end

@@ -205,8 +205,11 @@ So search only when the file exists *and* the setting isn't known to be off
   Gloda takes over that row: `jsonAttributes` and the body are the new mail's, `c3author` and `c4recipients` stay the
   old one's (`GlodaDatastore.sys.mjs`; seen when a mail in Drafts was replaced by one in Sent with other recipients,
   162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-31). Thunderbird's own drafts get a new `Message-ID` each time they are
-  saved or sent (162.0-1.fc45), so it takes another program that keeps it. A name after an `undefined` is then
-  nobody's, but nothing tells that a `Bcc` was changed from Tomas to Bea: she is found by the name on his card.
+  saved or sent (162.0-1.fc45), so it takes another program that keeps it. An only recipient gets no name that
+  starts with `undefined`: in `xen@x.example undefined Tomas Berg`, Tomas's is nobody's. But if the text ends in as
+  many `undefined` as the new mail has recipients, only those come off: of `xen@x.example undefined Tomas Berg undefined`,
+  `to` keeps Tomas's name, and Xen is found by it. And nothing tells that a `Bcc` was changed from Tomas to Bea: she
+  is found by the name on his card.
 - **Odd headers leave odd people.** `To: Recipients` gives the address `Recipients`, `Bob bob@x.example` gives
   `"bob bob"@x.example`, and an unencoded `jörg@bücher.example` has U+FFFD for its `ö` and `ü`. An empty group gives
   nobody, and `<mailto:bob@x.example>` gives `bob@x.example` (same spec, both versions). Letters beyond Latin-1 become

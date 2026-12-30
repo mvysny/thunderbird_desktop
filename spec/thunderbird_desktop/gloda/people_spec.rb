@@ -103,8 +103,8 @@ describe ThunderbirdDesktop::Gloda::People do
 
   it 'reads a hostile header of any length at once' do
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    ['@', ':', ',', '<', '< ', ', ', ':a', '"', '(', ' ', 'x', 'x (', ' undefined', "'a@x.example", 'a@x.example ',
-     'a@x.example (', 'a@x.example <'].each do |text|
+    ['@', ':', ',', '<', '< ', ', ', ':a', '"', '(', ' ', 'x', 'x (', ' undefined', "a'", "'a@x.example",
+     'a@x.example ', 'a@x.example (', 'a@x.example <'].each do |text|
       people = mail_to(nameless('a@x.example', 'x', 'b@x.example'))
       people.to_header("#{text * 60_000}@")
       people.to_header("#{text * 60_000} undefined undefined undefined")
@@ -116,6 +116,7 @@ describe ThunderbirdDesktop::Gloda::People do
     assert_equal to, people.to_header(to + (' undefined' * all.size)).text
     assert_equal to, people.to_header("#{to}#{' undefined' * (all.size - 1)} Later").text
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+    assert Regexp.linear_time?(described_class.const_get(:ADDRESS))
   end
 
   it 'reads the people of each mail from the index' do

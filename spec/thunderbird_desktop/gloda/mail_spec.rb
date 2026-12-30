@@ -158,6 +158,8 @@ describe ThunderbirdDesktop::Gloda::Mail do
       'ann@x.example, bob@x.example, Ann <ann@x.example> Ann Lee undefined' =>
         ['ann@x.example, bob@x.example,', 'ann@x.example', 'bob@x.example'],
       "'ann@x.example' <ann@x.example> Ann Lee" => ["'ann@x.example' <ann@x.example>", 'ann@x.example'],
+      %("'ann@x.example'" <ann@x.example> Ann Lee) => [%("'ann@x.example'" <ann@x.example>), 'ann@x.example'],
+      "'ann@x.example' <ann@old.example> Ann Lee" => ["'ann@x.example'", 'ann@x.example'], # the card's is another
       "'ann@x.example' <ann@x.example>, bob@x.example Ann Lee undefined" =>
         ["'ann@x.example' <ann@x.example>, bob@x.example", 'ann@x.example', 'bob@x.example'],
       'ann@x.example (Ann (work) Lee) Lee, Ann' => ['ann@x.example', 'ann@x.example'] }

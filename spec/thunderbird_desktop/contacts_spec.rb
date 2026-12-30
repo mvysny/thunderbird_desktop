@@ -204,11 +204,13 @@ describe ThunderbirdDesktop::Contacts do
   it 'finds the only recipient by their card after an address that is in quotes too' do
     with_fake do |fake, contacts|
       { "'ann@x.example' <ann@x.example> Ann Lee" => 'ann@x.example',
+        %("'cid@x.example'" <cid@x.example> Cid Lee) => 'cid@x.example',
         '"bob@x.example" <Bob@x.example> Bob Lee' => 'bob@x.example' }.each do |text, address|
         fake.mail(from: 'eve@x.example', to: [address], subject: 'subj')
         write(fake, 'c4recipients', text)
       end
-      assert_equal %w[ann@x.example bob@x.example], contacts.search(query: 'lee', limit: 9).hits.map(&:address)
+      assert_equal %w[ann@x.example bob@x.example cid@x.example],
+                   contacts.search(query: 'lee', limit: 9).hits.map(&:address)
     end
   end
 
