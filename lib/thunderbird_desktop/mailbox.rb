@@ -322,6 +322,8 @@ module ThunderbirdDesktop
     # @return [String] as {Attachment#bytes}.
     # @raise [::Mail::UnknownEncodingType]
     def content_of(part)
+      return MimeParts.source(part).gsub("\r\n", "\n") if part.multipart?
+
       raw = part.body.decoded.b
       return raw unless part.text?
 

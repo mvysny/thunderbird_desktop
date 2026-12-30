@@ -4,34 +4,34 @@ Subject: Minutes of the meeting
 Message-ID: <minutes@horak.example>
 Date: Mon, 07 Dec 2026 15:05:00 +0100
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="minutes-9d0e"
+Content-Type: multipart/mixed; boundary="minúty-9d0e"
 
---minutes-9d0e
+--minúty-9d0e
 Content-Type: text/plain; charset=utf-8
 
 The minutes are attached.
---minutes-9d0e
+--minúty-9d0e
 
---minutes-9d0e
---minutes-9d0e
+--minúty-9d0e
+--minúty-9d0e
 Content-Type: application/pdf; name="no-empty-line.pdf"
---minutes-9d0e
+--minúty-9d0e
 Content-Type: application/pdf; name="minutes.pdf"
 Content-Disposition: attachment; filename="minutes.pdf"
 Content-Transfer-Encoding: base64
 
 JVBERi0xLjQKbWludXRlcwo=
---minutes-9d0e
+--minúty-9d0e
 Content-Type: application/octet-stream
 Content-Transfer-Encoding: base64
 
 AE1JTlVURVP/
---minutes-9d0e
+--minúty-9d0e
 
---minutes-9d0e
+--minúty-9d0e
 Content-Type: image/png; name="plan.png"
 Content-Disposition: attachment; filename="plan.png"
 Content-Transfer-Encoding: base64
 
 iVBORw0KGgpwbGFu
---minutes-9d0e--
+--minúty-9d0e--

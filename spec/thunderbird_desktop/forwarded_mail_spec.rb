@@ -188,6 +188,15 @@ describe ThunderbirdDesktop::ForwardedMail do
     assert_equal ['terms.pdf', 'Part 1.2'], listed(tree)
   end
 
+  it 'takes a header of encoded words beside raw Latin-1' do
+    name = "=?UTF-8?Q?=C5=A1?=\xE9.pdf".b
+    { "Content-Disposition: attachment; filename=\"#{name}\"" => "š\uFFFD.pdf",
+      "Content-Type: application/pdf\nContent-Location: #{name}" => 'Part 1.1' }.each do |headers, name_listed|
+      tree = "Content-Type: multipart/mixed; boundary=\"A\"\n\n--A\n#{headers}\n\n%PDF\n--A--\n".b
+      assert_equal [name_listed], listed(tree), headers.inspect
+    end
+  end
+
   # @param html [String]
   # @param parts [Array<String>] each a type, a name and a Content-ID.
   # @return [String]
@@ -218,6 +227,17 @@ describe ThunderbirdDesktop::ForwardedMail do
     end
     # Two with one id: the last is shown.
     assert_equal ['a.png'], listed(related('<img src="cid:i@x">', 'image/png a.png i@x', 'image/png b.png i@x'))
+  end
+
+  it 'takes a text without a Content-Type for the body, of the whole mail or of a part' do
+    { "\nš, as it is" => 'š, as it is',
+      "Content-Transfer-Encoding: base64\n\n#{['š in base64'].pack('m0')}" => 'š in base64',
+      "Content-Transfer-Encoding: quoted-printable\n\n=C5=A1 quoted" => 'š quoted' }.each do |text, body|
+      [text, "Content-Type: multipart/mixed; boundary=\"A\"\n\n--A\n#{text}\n--A--\n"].each do |tree|
+        assert_empty listed(tree)
+        assert_equal([body.b], described_class.parse(mail(tree)).body_parts.map { _1.decoded.b.strip })
+      end
+    end
   end
 
   it "doesn't list an invitation's unnamed text/calendar alternative" do

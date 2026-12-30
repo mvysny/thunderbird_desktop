@@ -26,6 +26,16 @@ describe ThunderbirdDesktop::MimeParts do
     assert_equal %w[a --bc], parts("\na", "\n--bc")
   end
 
+  it 'finds a boundary that is not ASCII, in any charset' do
+    ["\xC3\xA9(", "\xE9\xFF"].map(&:b).each do |boundary|
+      ["boundary=\"#{boundary}\"", "charset=x;\r\n boundary=#{boundary}"].each do |parameter|
+        mail = Mail.new("Subject: x\r\nContent-Type: multipart/mixed; ".b + parameter +
+                        "\r\n\r\n--#{boundary}\r\n\r\na\r\n--#{boundary}--\r\n".b)
+        assert_equal(%w[a], described_class.of(mail).map { _1.body.decoded.strip }, parameter)
+      end
+    end
+  end
+
   it 'has none for what is no multipart, or names no boundary' do
     assert_empty described_class.of(Mail.new("Subject: x\r\n\r\n--b\r\n"))
     assert_empty described_class.of(Mail.new("Content-Type: multipart/mixed\r\n\r\n--b\r\n\r\nhi\r\n--b--"))

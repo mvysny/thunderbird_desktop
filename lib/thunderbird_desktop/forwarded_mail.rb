@@ -97,6 +97,9 @@ module ThunderbirdDesktop
       name = part.filename
       name = part.header[:content_type]&.filename if name == ''
       name unless name == ''
+    rescue EncodingError # an encoded word beside raw bytes, which the mail gem can't join
+      name = Utf8.of(part.header[:content_disposition]&.value)[/filename\s*=\s*"?([^";]+)/i, 1]
+      ::Mail::Encodings.value_decode(name) if name
     end
     private_class_method :file_name
 
@@ -201,7 +204,7 @@ module ThunderbirdDesktop
     # A file name, or +Content-Disposition: attachment+ alone, makes an
     # attachment of anything but an image that the HTML shows. An unnamed leaf that
     # is not text is one too (Gloda's "Part 1.5"), unless it is an +alternative+'s
-    # rendition, or an image under +related+.
+    # rendition, or an image under +related+. One without a type is text.
     #
     # @param part [::Mail::Part]
     # @param related [Boolean]
@@ -211,8 +214,10 @@ module ThunderbirdDesktop
     #   +:hidden+.
     def self.kind(part, related:, alternative:, shown:)
       return :hidden if shown
-      return :attachment if file_name(part) || part.content_disposition.to_s.downcase.start_with?('attachment')
-      return :body if %w[text/plain text/html].include?(part.mime_type)
+
+      disposition = part.header[:content_disposition]&.value.to_s.b
+      return :attachment if file_name(part) || disposition.match?(/\Aattachment/i)
+      return :body if [nil, 'text/plain', 'text/html'].include?(part.mime_type)
 
       alternative || (related && part.mime_type.to_s.match?(%r{\A(?:image|text)/}i)) ? :hidden : :attachment
     end

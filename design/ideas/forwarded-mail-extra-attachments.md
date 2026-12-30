@@ -14,10 +14,6 @@ be, or a name is another one.
 
 ## To decide or measure
 
-- `Q_no_content_type`: the one with more harm, so perhaps first and on its own. A forwarded mail without any
-  `Content-Type`, as a simple script may send, has its text listed as `Part 1`, and `body_parts` is empty:
-  who shows only the body shows nothing. `kind` in `forwarded_mail.rb` could take a missing type as text/plain,
-  as `attachment` there does already.
 - `Q_real_signature`: 162.0 and 153.7.0 seemed to differ on the attachments beside a signed text, but the
   signatures were made up. A mail with a real one, PGP and S/MIME, comes first. If the two still differ, which one
   to follow?

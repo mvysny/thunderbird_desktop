@@ -15,13 +15,32 @@ module ThunderbirdDesktop
     # @param part [::Mail::Message, ::Mail::Part]
     # @return [Array<::Mail::Part>] empty when it isn't a multipart.
     def self.of(part)
-      return [] unless part.multipart? && part.boundary
+      name = boundary(part) if part.multipart?
+      return [] unless name
 
-      boundary = "(?:\\A|\\r?\\n)--#{Regexp.escape(part.boundary.b)}".b
-      raw = part.body.raw_source.b
-      raw = raw[0...raw.index(/#{boundary}--[ \t]*(?=\r?\n|\z)/n)]
-      _preamble, *parts = raw.split(/#{boundary}[ \t]*(?=\r?\n|\z)/n, -1)
+      delimiter = "(?:\\A|\\r?\\n)--#{Regexp.escape(name)}".b
+      raw = source(part)
+      raw = raw[0...raw.index(/#{delimiter}--[ \t]*(?=\r?\n|\z)/n)]
+      _preamble, *parts = raw.split(/#{delimiter}[ \t]*(?=\r?\n|\z)/n, -1)
       parts.grep(/\n\r?(?:\n|\z)/n).map { ::Mail::Part.new(_1) }
     end
+
+    # A multipart's content as the sender wrote it. Not +part.body+, which raises
+    # an +EncodingError+ for a boundary that isn't ASCII.
+    #
+    # @param part [::Mail::Message, ::Mail::Part]
+    # @return [String] binary.
+    def self.source(part) = part.raw_source.b.lstrip.split(/\r?\n[ \t]*\r?\n/n, 2)[1] || ''.b
+
+    # @param part [::Mail::Message, ::Mail::Part]
+    # @return [String, nil] binary; from the header's source if the +mail+ gem
+    #   can't read that, as in Latin-1.
+    def self.boundary(part)
+      return part.boundary.b if part.boundary
+
+      type = part.header.raw_source.b[/^Content-Type:.*(?:\n[ \t].*)*/ni]
+      type&.slice(/;\s*boundary\s*=\s*("[^"]+"|[^\s;"]+)/ni, 1)&.delete('"')
+    end
+    private_class_method :boundary
   end
 end

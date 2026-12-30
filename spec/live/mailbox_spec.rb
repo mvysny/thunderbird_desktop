@@ -88,7 +88,7 @@ describe 'a mailbox the installed Thunderbird wrote',
     fwd_lunch = forward('fwd-lunch', mail('lunch').first, name: '')
     rules = (1..900).map { "#{_1}. Schodište ostáva voľné." } + ['The last one is about marmalade.']
     [*originals.values, *forwards.values, forward('fwd-fwd-claim', forwards[:claim], name: 'correspondence.eml'),
-     fwd_lunch, forward('fwd-fwd-lunch', fwd_lunch),
+     fwd_lunch, forward('fwd-fwd-lunch', fwd_lunch), forward('fwd-reply', mail('lunch-reply').first),
      long('long', rules), long('whole', rules.last(650)), long('html', rules.map { "<p>#{_1}</p>" }, type: 'text/html'),
      long('emoji', ['🙂' * 10] * 1100), long('even', ['x' * 39] * 600)]
   end
@@ -135,8 +135,8 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'has every message in its index, and its search on' do
     health = @reader.health
     puts "Thunderbird #{health.thunderbird_version}, Gloda schema #{health.schemas[:mail]}, #{health.messages} messages"
-    assert_equal [:on, :present, 25], [health.search_setting, health.index, health.messages]
-    assert_equal 25, @reader.mail.stats.downloaded
+    assert_equal [:on, :present, 26], [health.search_setting, health.index, health.messages]
+    assert_equal 26, @reader.mail.stats.downloaded
     assert health.profile.mail_account?
   end
 
@@ -196,12 +196,20 @@ describe 'a mailbox the installed Thunderbird wrote',
     assert_equal expected, attachments('fwd-offer@brandt.example', forward: '1')
   end
 
+  # Its boundary isn't ASCII either.
   it 'counts an empty part, unless no empty line ends its headers, so that a number opens the right one' do
     expected = [['minutes.pdf', 'application/pdf', "%PDF-1.4\nminutes\n"],
                 ['Part 1.4', 'application/octet-stream', "\x00MINUTES\xFF".b],
                 ['plan.png', 'image/png', "\x89PNG\r\n\x1A\nplan".b]]
     assert_equal expected, attachments('minutes@horak.example')
     assert_equal expected, attachments('fwd-minutes@brandt.example', forward: '1')
+  end
+
+  it 'takes the text of a mail without a Content-Type for its body, in a forward too' do
+    message = @reader.mail.read('lunch-2@inbox.example')
+    assert_equal ['Count me in.', []], [message.body, message.attachments]
+    forward = ThunderbirdDesktop::ForwardedMail.parse(@reader.mail.attachment('fwd-reply@brandt.example', '1').bytes)
+    assert_equal [['Count me in.'], []], [forward.body_parts.map { _1.decoded.strip }, forward.attachments]
   end
 
   it 'names a forward without a file name by its subject if its Content-Type has a charset, in a forward too' do

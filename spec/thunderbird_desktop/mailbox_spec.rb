@@ -257,9 +257,20 @@ describe ThunderbirdDesktop::Mailbox do
     end
 
     it 'gives a multipart whole where the index lists an attachment' do
-      part = "Content-Type: multipart/mixed; boundary=\"D\"\r\n\r\n--D\r\nContent-Type: text/plain\r\n\r\nHi\r\n--D--"
       invite = "Content-Type: application/ics; name=\"invite.ics\"\r\n\r\nBEGIN:VCALENDAR"
-      assert_includes bytes_with(invite, part, handle: '6'), "Hi\n--D--"
+      %w[D é].each do |boundary|
+        part = "Content-Type: multipart/mixed; boundary=\"#{boundary}\"\r\n\r\n--#{boundary}\r\n" \
+               "Content-Type: text/plain\r\n\r\nHi\r\n--#{boundary}--"
+        assert_includes bytes_with(invite, part, handle: '6'), "Hi\n--#{boundary}--".b
+      end
+    end
+
+    it 'opens one of a mail whose boundary is not ASCII, in a forward too' do
+      stored = stored_message.gsub(/^--[BC](?=\r|--)/) { "#{_1}é" }.gsub(/boundary="([BC])"/, 'boundary="\\1é"')
+      with_mailbox(stored:) do |mailbox|
+        assert_equal "line one\ncafé two", mailbox.attachment('att@x', '1').bytes
+        assert_equal 'Ask Mira at Lumo.', mailbox.attachment('att@x', '4.1').bytes.strip
+      end
     end
 
     it 'walks into a forwarded mail, and one a forward deeper' do

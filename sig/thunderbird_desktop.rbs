@@ -2896,6 +2896,20 @@ module ThunderbirdDesktop
     # 
     # _@return_ — empty when it isn't a multipart.
     def self.of: ((::Mail::Message | ::Mail::Part) part) -> ::Array[::Mail::Part]
+
+    # A multipart's content as the sender wrote it. Not +part.body+, which raises
+    # an +EncodingError+ for a boundary that isn't ASCII.
+    # 
+    # _@param_ `part`
+    # 
+    # _@return_ — binary.
+    def self.source: ((::Mail::Message | ::Mail::Part) part) -> String
+
+    # _@param_ `part`
+    # 
+    # _@return_ — binary; from the header's source if the +mail+ gem
+    # can't read that, as in Latin-1.
+    def self.boundary: ((::Mail::Message | ::Mail::Part) part) -> String?
   end
 
   # The message is in the index, but its copy has left the offline store since
@@ -3641,7 +3655,7 @@ module ThunderbirdDesktop
     # A file name, or +Content-Disposition: attachment+ alone, makes an
     # attachment of anything but an image that the HTML shows. An unnamed leaf that
     # is not text is one too (Gloda's "Part 1.5"), unless it is an +alternative+'s
-    # rendition, or an image under +related+.
+    # rendition, or an image under +related+. One without a type is text.
     # 
     # _@param_ `part`
     # 

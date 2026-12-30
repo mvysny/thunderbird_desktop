@@ -247,7 +247,7 @@ So search only when the file exists *and* the setting isn't known to be off
     names: 162.0 lists them, 153.7.0 doesn't; JPEG XL is the other way round. The gem lists all of these.
     An image `inline` under `mixed` is always listed.
   - An **unnamed leaf** is body when it is text/plain or text/html, under
-    `mixed` too (a trailing footer). Of the others tried, `application/*` and `audio/*`
+    `mixed` too (a trailing footer), or has no `Content-Type`, as a whole mail may. Of the others tried, `application/*` and `audio/*`
     are listed. Not listed, unless marked as an attachment: `image/*`, `text/*` (calendar, enriched, markdown, x-vcard),
     `message/delivery-status`, `message/global`, `message/news`, and anything but a forward that is an `alternative`'s rendition,
     like an invitation's `text/calendar`. So the HTML half of a newsletter's `alternative` is never listed.
@@ -256,11 +256,12 @@ So search only when the file exists *and* the setting isn't known to be off
   - **`ForwardedMail` still differs** in these: it lists the unnamed leaves that Gloda leaves out, but for those under
     `related`, and the signatures, so a forwarded bounce has a `Part 1.2` before the returned mail. It doesn't list a forward
     that is an `alternative`'s rendition. A mail that is one unnamed file is `Part 1` to it, and to Gloda
-    `""`, or `attachment.txt` for a text. It lists a mail without any `Content-Type` as `Part 1` too, where Gloda
-    has it as the body. Each of its numbers opens what it lists under it.
+    `""`, or `attachment.txt` for a text. A file name with raw Latin-1 in it, which only a `Content-Type`
+    gives, is none to it. Each of its numbers opens what it lists under it.
   - **An empty part counts** in the part numbers if an empty line ends its headers. One without that line, with or
-    without headers, doesn't count, nor does what follows the closing boundary. The `mail` gem counts
-    otherwise, so {ThunderbirdDesktop::MimeParts} splits a multipart.
+    without headers, doesn't count, nor does what follows the closing boundary. A boundary may be of any bytes, not only
+    ASCII. The `mail` gem counts otherwise and raises for such a boundary, so {ThunderbirdDesktop::MimeParts}
+    splits a multipart.
   - A forward's text body is appended to the outer message's `c0body`
     with no separator, at any depth, as is any further text part of a mail.
 - Ignore: `imConversations*`, `ext_mimeTypes`.
