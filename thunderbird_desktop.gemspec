@@ -35,7 +35,7 @@ Gem::Specification.new do |spec|
 
   # Not always there with Ruby: Fedora packages json apart, and from 4.0 on
   # Bundler hides logger unless a gem names it.
-  spec.add_dependency 'json', '~> 2.7'
+  spec.add_dependency 'json', '~> 3.3'
   spec.add_dependency 'logger', '~> 1.6'
 
   # Gloda and the calendar stores are SQLite. The gem's SQLite has FTS5, which
