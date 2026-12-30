@@ -313,8 +313,9 @@ module ThunderbirdDesktop
       raise UnreadableAttachment.new(handle, :undecodable)
     end
 
-    # Not +part.decoded+, which puts U+FFFD for each byte that doesn't fit the
-    # sender's charset, and leaves a text without one binary.
+    # Not +part.decoded+ alone, which leaves a text without a charset binary, and
+    # turns every accent of a mislabelled one into U+FFFD. A charset that reads
+    # some of the non-ASCII is the right one, and only its few odd bytes are lost.
     #
     # @param part [::Mail::Part]
     # @return [String] as {Attachment#bytes}.
@@ -327,7 +328,9 @@ module ThunderbirdDesktop
       return text if text && !text.include?("\uFFFD")
 
       utf8 = raw.dup.force_encoding(Encoding::UTF_8)
-      utf8.valid_encoding? ? utf8 : raw
+      return utf8 if utf8.valid_encoding?
+
+      text&.match?(/[^\u0000-\u007F\uFFFD]/) ? text : raw
     end
 
     # @param part [::Mail::Part]

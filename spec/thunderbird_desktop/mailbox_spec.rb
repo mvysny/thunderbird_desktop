@@ -222,7 +222,7 @@ describe ThunderbirdDesktop::Mailbox do
       with_mailbox(stored:) { |mailbox| return mailbox.attachment('att@x', handle).bytes }
     end
 
-    it 'gives a text in UTF-8, or as the sender wrote it, but never with characters lost' do
+    it 'gives a mislabelled text in UTF-8, or as the sender wrote it, but never with characters lost' do
       charset = '; charset=iso-8859-1'
       latin1 = "line one\ncaf\xE9 two".b
       content = [latin1].pack('m0')
@@ -233,6 +233,16 @@ describe ThunderbirdDesktop::Mailbox do
         assert_equal utf8, bytes_with(/#{charset}(.*?)#{Regexp.escape(content)}/m, in_utf8), label
       end
       assert_equal latin1, bytes_with(charset, '; charset=utf-8')
+    end
+
+    it 'loses only the bytes that do not fit the charset, not the rest of the text' do
+      { 'windows-1252' => ["K\xF6ln \x81 M\xFCnchen", "Köln \uFFFD München"],
+        'shift_jis' => ["\x93\xFA\x96\x7B\x87\x40\x8C\xEA", "日本\uFFFD語"] }.each do |charset, (raw, text)|
+        part = "charset=#{charset}; name=\"notes.txt\"\r\n" \
+               "Content-Transfer-Encoding: base64\r\n\r\n#{[raw.b].pack('m0')}"
+        latin1 = Regexp.escape(["line one\ncaf\xE9 two".b].pack('m0'))
+        assert_equal text, bytes_with(/charset=iso-8859-1(.*?)#{latin1}/m, part), charset
+      end
     end
 
     it 'says so of an encoding it does not know, in a forward too' do

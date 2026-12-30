@@ -991,8 +991,9 @@ module ThunderbirdDesktop
     # _@param_ `content_type` — lowercased.
     def decode: (String handle, String name, String content_type) { () -> ::Mail::Part } -> Attachment
 
-    # Not +part.decoded+, which puts U+FFFD for each byte that doesn't fit the
-    # sender's charset, and leaves a text without one binary.
+    # Not +part.decoded+ alone, which leaves a text without a charset binary, and
+    # turns every accent of a mislabelled one into U+FFFD. A charset that reads
+    # some of the non-ASCII is the right one, and only its few odd bytes are lost.
     # 
     # _@param_ `part`
     # 
@@ -2714,9 +2715,9 @@ module ThunderbirdDesktop
   # @!attribute [r] content_type
   #   @return [String] lowercased, and only the sender's claim.
   # @!attribute [r] bytes
-  #   @return [String] decoded: UTF-8 for a text part, binary otherwise. Also
-  #     binary, as the sender wrote it, for a text that is neither in the charset
-  #     it names nor in UTF-8.
+  #   @return [String] decoded: UTF-8 for a text part, with U+FFFD for a byte that
+  #     doesn't fit the charset it names, binary otherwise. Also binary, as the
+  #     sender wrote it, for a text that is neither in that charset nor in UTF-8.
   class Attachment < ::Data
     def self.new: (handle: String, name: String, content_type: String, bytes: String) -> instance
                 | (String handle, String name, String content_type, String bytes) -> instance
@@ -2732,9 +2733,9 @@ module ThunderbirdDesktop
     # _@return_ — lowercased, and only the sender's claim.
     attr_reader content_type: String
 
-    # _@return_ — decoded: UTF-8 for a text part, binary otherwise. Also
-    # binary, as the sender wrote it, for a text that is neither in the charset
-    # it names nor in UTF-8.
+    # _@return_ — decoded: UTF-8 for a text part, with U+FFFD for a byte that
+    # doesn't fit the charset it names, binary otherwise. Also binary, as the
+    # sender wrote it, for a text that is neither in that charset nor in UTF-8.
     attr_reader bytes: String
   end
 
