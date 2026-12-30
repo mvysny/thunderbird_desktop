@@ -126,7 +126,8 @@ module ThunderbirdDesktop
     #
     # @param fts [Boolean] whether the block queries the +fts+ table, which is
     #   then built first if need be.
-    # @yield [SQLite3::Database] the fresh snapshot connection.
+    # @yieldparam db [SQLite3::Database] the fresh snapshot connection.
+    # @yieldreturn [Object]
     # @return [Object] the block's value.
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] when Thunderbird is busy and no copy exists yet.

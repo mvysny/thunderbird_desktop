@@ -158,7 +158,7 @@ module ThunderbirdDesktop
     # _@param_ `fts` — whether the block queries the +fts+ table, which is then built first if need be.
     # 
     # _@return_ — the block's value.
-    def with_fresh_db: (?fts: bool) -> Object
+    def with_fresh_db: (?fts: bool) { (SQLite3::Database db) -> Object } -> Object
 
     # _@return_ — whether the index holds no message a search could
     # return: Thunderbird is still to build it, or its search is off
@@ -441,7 +441,12 @@ module ThunderbirdDesktop
       #   @return [String, nil] {MailFolder.path_of} the folder
       # @!attribute [r] snippet
       #   @return [String] empty for a message Thunderbird has only the headers of
-      class Hit
+      class Hit < ::Data
+        def self.new: (id: String, date: Time?, from: String?, to: String?, subject: String?, folder: String?, snippet: String) -> instance
+                    | (String id, Time? date, String? from, String? to, String? subject, String? folder, String snippet) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
         # _@return_ — what {#read} takes: the +Message-ID+ without its angle
         # brackets, or +"gloda:7"+ for a message that has none.
         attr_reader id: String
@@ -488,7 +493,12 @@ module ThunderbirdDesktop
       #   @return [String] decoded to plain text, cut by Gloda at {PART_CAP} a part
       # @!attribute [r] downloaded
       #   @return [Boolean] see {#downloaded?}
-      class Message
+      class Message < ::Data
+        def self.new: (id: String, date: Time?, from: String?, to: String?, subject: String?, folder: String?, folder_uris: ::Array[String], attachments: ::Array[Gloda::Attachment], body: String, downloaded: bool) -> instance
+                    | (String id, Time? date, String? from, String? to, String? subject, String? folder, ::Array[String] folder_uris, ::Array[Gloda::Attachment] attachments, String body, bool downloaded) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
         # Whether Gloda saw the body. It parses the MIME only for a message in a
         # local folder or one whose IMAP body is offline; any other it indexes
         # from headers alone, leaving body and attachment names NULL, where a
@@ -542,7 +552,12 @@ module ThunderbirdDesktop
       #   @return [Integer] its +indexingPriority+
       # @!attribute [r] messages
       #   @return [Integer] how many a search can return
-      class FolderRow
+      class FolderRow < ::Data
+        def self.new: (uri: String, name: String, priority: Integer, messages: Integer) -> instance
+                    | (String uri, String name, Integer priority, Integer messages) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
         # _@return_ — its +folderURI+
         attr_reader uri: String
 
@@ -568,7 +583,12 @@ module ThunderbirdDesktop
       #   @return [Integer] how many of the folders Gloda skips
       # @!attribute [r] newest
       #   @return [Time, nil] the latest message's date
-      class Stats
+      class Stats < ::Data
+        def self.new: (messages: Integer, downloaded: Integer, folders: Integer, never_indexed: Integer, newest: Time?) -> instance
+                    | (Integer messages, Integer downloaded, Integer folders, Integer never_indexed, Time? newest) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
         # _@return_ — those a search can return, copies counted one by one
         attr_reader messages: Integer
 
@@ -739,7 +759,12 @@ module ThunderbirdDesktop
       #   @return [Integer] how many of those the user sent
       # @!attribute [r] score
       #   @return [Integer] what they are ranked by
-      class Contact
+      class Contact < ::Data
+        def self.new: (address: String, name: String?, count: Integer, sent: Integer, score: Integer) -> instance
+                    | (String address, String? name, Integer count, Integer sent, Integer score) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
         # _@return_ — lowercased
         attr_reader address: String
 
@@ -781,7 +806,12 @@ module ThunderbirdDesktop
     # @!attribute [r] external
     #   @return [Boolean] whether the bytes live at a remote URL, not in the
     #     message
-    class Attachment
+    class Attachment < ::Data
+      def self.new: (name: String, content_type: String, size: Integer, part: String, external: bool) -> instance
+                  | (String name, String content_type, Integer size, String part, bool external) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       # _@param_ `entry` — one +attachmentInfos+ element.
       def self.from_gloda: (::Array[untyped] entry) -> Gloda::Attachment
 
@@ -840,7 +870,12 @@ module ThunderbirdDesktop
   #   @return [String] the original's display name, else its address
   # @!attribute [r] own
   #   @return [Boolean] see {#own?}
-  class Reply
+  class Reply < ::Data
+    def self.new: (from: Accounts::Identity?, to: ::Array[String], cc: ::Array[String], subject: String, thread: ::Array[String], author: String, own: bool) -> instance
+                | (Accounts::Identity? from, ::Array[String] to, ::Array[String] cc, String subject, ::Array[String] thread, String author, bool own) -> instance
+    alias self.[] self.new
+    def self.members: () -> ::Array[Symbol]
+
     # _@param_ `id` — a {Gloda::Mail::Hit}'s.
     # 
     # _@param_ `backend`
@@ -1115,7 +1150,12 @@ module ThunderbirdDesktop
     # @!attribute [r] schemas
     #   @return [Hash{Symbol => Integer, nil}] the versions of the +:mail+ and
     #     +:calendar+ stores, 30 and 23 in Thunderbird 162; +nil+ without a store
-    class Health
+    class Health < ::Data
+      def self.new: (profile: Profile, thunderbird_version: String?, search_setting: Symbol, index: Symbol, messages: Integer, newest: Time?, events: Integer, schemas: ::Hash[Symbol, Integer?]) -> instance
+                  | (Profile profile, String? thunderbird_version, Symbol search_setting, Symbol index, Integer messages, Time? newest, Integer events, ::Hash[Symbol, Integer?] schemas) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       attr_reader profile: Profile
 
       # _@return_ — {Profile#thunderbird_version}
@@ -1243,7 +1283,7 @@ module ThunderbirdDesktop
     # _@param_ `name`
     # 
     # _@param_ `content_type` — lowercased.
-    def decode: (String handle, String name, String content_type) ?{ () -> ::Mail::Part } -> Attachment
+    def decode: (String handle, String name, String content_type) { () -> ::Mail::Part } -> Attachment
 
     # _@param_ `message`
     # 
@@ -1263,7 +1303,12 @@ module ThunderbirdDesktop
     #   @return [Array<String>] the accounts whose Trash isn't indexed, see
     #     {UnsearchedTrash}. On every page, as the hits don't tell: a search for
     #     a deleted mail usually still finds something else
-    class Page
+    class Page < ::Data
+      def self.new: (hits: ::Array[Gloda::Mail::Hit], more: bool, excluded_folders: ::Array[MailFolder], unsearched_trash: ::Array[String]) -> instance
+                  | (::Array[Gloda::Mail::Hit] hits, bool more, ::Array[MailFolder] excluded_folders, ::Array[String] unsearched_trash) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       # _@return_ — whether more matched than +limit+. Of a mail under
       # many Gmail labels, copies can hide that there is more.
       def more?: () -> bool
@@ -1620,7 +1665,12 @@ module ThunderbirdDesktop
     #   @return [String] as +prefs.js+ spells it
     # @!attribute [r] name
     #   @return [String] the display name; empty when unset
-    class Identity
+    class Identity < ::Data
+      def self.new: (email: String, name: String) -> instance
+                  | (String email, String name) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       # _@return_ — as +prefs.js+ spells it
       attr_reader email: String
 
@@ -1759,7 +1809,7 @@ module ThunderbirdDesktop
     def delete_snapshot: () -> void
 
     # _@return_ — the block's value.
-    def with_fresh_dbs: () ?{ (::Array[SQLite3::Database] dbs) -> void } -> Object
+    def with_fresh_dbs: () { (::Array[SQLite3::Database] dbs) -> Object } -> Object
 
     # (Re)snapshot + reopen each store whose source generation moved. While
     # Thunderbird is busy writing, the older copy keeps serving.
@@ -2031,7 +2081,12 @@ module ThunderbirdDesktop
     #   @return [Boolean]
     # @!attribute [r] location
     #   @return [String, nil]
-    class Hit
+    class Hit < ::Data
+      def self.new: (id: String, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?) -> instance
+                  | (String id, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       # _@return_ — whether it takes whole days, not hours.
       def all_day?: () -> bool
 
@@ -2089,7 +2144,12 @@ module ThunderbirdDesktop
     #   @return [String, nil] iCalendar's, e.g. +"CONFIRMED"+
     # @!attribute [r] attendees
     #   @return [Array<IcalLine::Attendee>] the organizer first
-    class Event
+    class Event < ::Data
+      def self.new: (id: String, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?, description: String?, status: String?, attendees: ::Array[IcalLine::Attendee]) -> instance
+                  | (String id, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location, String? description, String? status, ::Array[IcalLine::Attendee] attendees) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       # _@return_ — whether it takes whole days, not hours.
       def all_day?: () -> bool
 
@@ -2247,7 +2307,12 @@ module ThunderbirdDesktop
     #   @return [String, nil] raw +CUTYPE+ (+"INDIVIDUAL"+, +"RESOURCE"+…).
     # @!attribute [r] organizer
     #   @return [Boolean] whether the line was an +ORGANIZER+, not an +ATTENDEE+.
-    class Attendee
+    class Attendee < ::Data
+      def self.new: (name: String, email: String, status: String?, role: String?, cutype: String?, organizer: bool) -> instance
+                  | (String name, String email, String? status, String? role, String? cutype, bool organizer) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       # _@return_ — the ORGANIZER (vs a plain attendee).
       def organizer?: () -> bool
 
@@ -2284,7 +2349,12 @@ module ThunderbirdDesktop
     #   @return [Hash{String => String}] param name (upcased) → unquoted value.
     # @!attribute [r] value
     #   @return [String] the text after the first unquoted +:+ (+""+ if none).
-    class Parsed
+    class Parsed < ::Data
+      def self.new: (name: String, params: ::Hash[String, String], value: String) -> instance
+                  | (String name, ::Hash[String, String] params, String value) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       # _@return_ — the property name, upcased (e.g. +"ATTENDEE"+).
       attr_reader name: String
 
@@ -2408,7 +2478,12 @@ module ThunderbirdDesktop
   #   @return [String] lowercased, and only the sender's claim.
   # @!attribute [r] bytes
   #   @return [String] decoded: UTF-8 for a text part, binary otherwise.
-  class Attachment
+  class Attachment < ::Data
+    def self.new: (handle: String, name: String, content_type: String, bytes: String) -> instance
+                | (String handle, String name, String content_type, String bytes) -> instance
+    alias self.[] self.new
+    def self.members: () -> ::Array[Symbol]
+
     # _@return_ — what it was asked for by, e.g. +"2.1"+.
     attr_reader handle: String
 
@@ -2638,7 +2713,12 @@ module ThunderbirdDesktop
   #     not deduped
   # @!attribute [r] searched
   #   @return [Boolean] false when Thunderbird keeps it out of Gloda
-  class MailFolder
+  class MailFolder < ::Data
+    def self.new: (uri: String, account: String, path: String, also: ::Array[String], role: Symbol?, messages: Integer, searched: bool) -> instance
+                | (String uri, String account, String path, ::Array[String] also, Symbol? role, Integer messages, bool searched) -> instance
+    alias self.[] self.new
+    def self.members: () -> ::Array[Symbol]
+
     # Every folder Gloda knows, by account, in the order Thunderbird first
     # indexed them.
     # 
@@ -2964,7 +3044,12 @@ module ThunderbirdDesktop
   # @!attribute [r] body_parts
   #   @return [Array<::Mail::Part>] the plain-text and HTML leaves shown as its
   #     text, in order
-  class ForwardedMail
+  class ForwardedMail < ::Data
+    def self.new: (mail: ::Mail::Message, attachments: ::Array[ForwardedMail::Attachment], body_parts: ::Array[::Mail::Part]) -> instance
+                | (::Mail::Message mail, ::Array[ForwardedMail::Attachment] attachments, ::Array[::Mail::Part] body_parts) -> instance
+    alias self.[] self.new
+    def self.members: () -> ::Array[Symbol]
+
     # _@param_ `bytes` — the +message/rfc822+ part's decoded body.
     def self.parse: (String bytes) -> ForwardedMail
 
@@ -2994,7 +3079,7 @@ module ThunderbirdDesktop
                      String path,
                      related: bool,
                      alternative: bool
-                   ) ?{ (::Mail::Part leaf, String path, Symbol kind) -> void } -> void
+                   ) { (::Mail::Part leaf, String path, Symbol kind) -> void } -> void
 
     # Classifies a leaf the way Gloda's +attachmentInfos+ does:
     # 
@@ -3037,7 +3122,12 @@ module ThunderbirdDesktop
     #     +"Part 1.5"+, after its part path
     # @!attribute [r] content_type
     #   @return [String] lowercased, from the part's own header
-    class Attachment
+    class Attachment < ::Data
+      def self.new: (part: ::Mail::Part, name: String, content_type: String) -> instance
+                  | (::Mail::Part part, String name, String content_type) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
       # _@return_ — its bytes via +part.decoded+
       attr_reader part: ::Mail::Part
 

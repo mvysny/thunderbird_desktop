@@ -283,6 +283,7 @@ module ThunderbirdDesktop
     private
 
     # @yieldparam dbs [Array<SQLite3::Database>] a current copy of each store.
+    # @yieldreturn [Object]
     # @return [Object] the block's value.
     # @raise [UnsupportedSchema]
     def with_fresh_dbs
