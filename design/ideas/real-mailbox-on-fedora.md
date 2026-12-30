@@ -14,10 +14,4 @@ This file is the work for 2026-12-30: what gives a wrong answer. The rest is in
 
 ## Next, a case at a time
 
-1. **People who are in the address book.** Gloda adds their names to `c4recipients` after the last address
-   (`GlodaFundAttr.sys.mjs`, not tried on a real Thunderbird). On a made-up profile with the cell
-   `Mira Koskinen <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined`, a contact search for "mira"
-   also finds `tomas@garden.example`, named Mira Koskinen: the wrong person's address. `Hit#to` shows the name
-   after Tomas too. It takes a last recipient without a name, and somebody on the mail with a card.
-   First a live spec, with a card in the testbed's address book. Lean for the fix: ignore what follows the last
-   address in `c4recipients`.
+Both cases that were here are done.

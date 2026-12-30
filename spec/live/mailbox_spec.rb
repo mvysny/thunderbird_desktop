@@ -114,13 +114,16 @@ describe 'a mailbox the installed Thunderbird wrote',
     account = Testbed::Account.new(
       address: 'alex@novak.example', name: 'Alex Novak',
       folders: { 'INBOX' => mail('invoice', 'lunch', 'lunch-reply', 'stranger-1', 'stranger-2'),
-                 'Sent' => mail('kiln-day'), 'Kôš' => mail('kettle-tips'), 'Junk' => mail('kettle-prize'),
-                 'Shapes' => shapes, 'Insurance' => mail('claim-outlook') },
+                 'Sent' => mail('kiln-day', 'kiln-rules'), 'Kôš' => mail('kettle-tips'),
+                 'Junk' => mail('kettle-prize'), 'Shapes' => shapes, 'Insurance' => mail('claim-outlook') },
       special_use: { 'Sent' => '\Sent', 'Kôš' => '\Trash', 'Junk' => '\Junk' }
     )
     subscribed = [Testbed::NetworkCalendar.new(name: 'Work', ics: calendar('work'), offline: true),
                   Testbed::NetworkCalendar.new(name: 'Family', ics: calendar('family'), offline: false)]
-    @testbed = Testbed.start(home: @home, account:, calendar: calendar('home'), network_calendars: subscribed,
+    # Of a mail's first recipient, a Bcc one, and an author whose mail has no name.
+    cards = { 'mira@lumo-studio.example' => 'Mira Koskinen', 'pia@lind.example' => 'pia@old.example',
+              'juha.salo@inbox.example' => 'Juha Salo' }
+    @testbed = Testbed.start(home: @home, account:, cards:, calendar: calendar('home'), network_calendars: subscribed,
                              **confinement)
     profile = ThunderbirdDesktop::Profile.discover(profile_dir: @testbed.profile_dir)
     @reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{@home}/snapshot")
@@ -135,8 +138,8 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'has every message in its index, and its search on' do
     health = @reader.health
     puts "Thunderbird #{health.thunderbird_version}, Gloda schema #{health.schemas[:mail]}, #{health.messages} messages"
-    assert_equal [:on, :present, 26], [health.search_setting, health.index, health.messages]
-    assert_equal 26, @reader.mail.stats.downloaded
+    assert_equal [:on, :present, 27], [health.search_setting, health.index, health.messages]
+    assert_equal 27, @reader.mail.stats.downloaded
     assert health.profile.mail_account?
   end
 
@@ -304,29 +307,41 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'tells the people a mail went to, and nothing that Gloda adds' do
     hit = @reader.mail.search(subject: 'kiln day', limit: 5).hits.first
     assert_equal '"Koskinen, Mira" <mira@lumo-studio.example>, Virtánen, Jana <jana@pottery.example>, ' \
-                 'tomas@garden.example', hit.to
+                 "tomas@garden.example, sean.o'brien@acme.example", hit.to
     assert_equal hit.to, @reader.mail.read(hit.id).to
-    # Ilse is in its Cc, Noor in its Bcc.
+    # Ilse is in its Cc, Noor and Pia in its Bcc.
     %w[jana ilse noor@haddad].each do |to|
       assert_equal [hit.id], @reader.mail.search(to:, limit: 5).hits.map(&:id), to
     end
+    # To nobody but a Bcc.
+    assert_equal 'undisclosed-recipients: ;', @reader.mail.search(subject: 'kiln rules', limit: 5).hits.first.to
   end
 
   it "finds a person's address, and puts whom the user wrote to before a stranger of the same name" do
     # The stranger wrote twice, and the user to Jana once.
     assert_equal [['jana@pottery.example', 'Virtánen, Jana', 1, 1],
                   ['jana.virtanen@prizes.example', 'Jana Virtánen', 2, 0]], people('jana virtanen')
-    # An author, a recipient, and "Koskinen, Mira" beside others.
-    assert_equal [['mira@lumo-studio.example', 'Mira Koskinen', 3, 1]], people('koskinen')
-    # An address without a name.
+    # An author, a recipient, "Koskinen, Mira" beside others, and in a Bcc.
+    assert_equal [['mira@lumo-studio.example', 'Mira Koskinen', 4, 2]], people('koskinen')
+    # An address without a name, and the last one, with an apostrophe.
     assert_equal [['tomas@garden.example', nil, 1, 1]], people('tomas')
+    assert_equal [["sean.o'brien@acme.example", nil, 1, 1]], people('brien')
     # In a Cc and a Bcc.
     assert_equal [['ilse@berg.example', 'Ilse Berg', 1, 1]], people('ilse')
     assert_equal [['noor@haddad.example', 'Noor Haddad', 1, 1]], people('noor')
+    # Her card has an old address for a name, to which no mail went.
+    assert_equal [['pia@lind.example', 'pia@old.example', 2, 2]], people('pia')
+  end
+
+  it 'gives the name on a card to the author alone, as it can be any recipient\'s' do
+    assert_equal [['juha.salo@inbox.example', 'Juha Salo', 1, 0]], people('juha')
+    hit = @reader.mail.search(subject: 'lunch on friday', from: 'juha salo', limit: 5).hits.first
+    assert_equal ['juha.salo@inbox.example Juha Salo', 'Mira Koskinen <mira@lumo-studio.example>'], [hit.from, hit.to]
   end
 
   it 'tells the domains the user has sent mail to from those that only wrote' do
-    domains = %w[prizes.example garden.example lumo-studio.example kettle.example berg.example haddad.example]
+    domains = %w[prizes.example garden.example lumo-studio.example kettle.example berg.example haddad.example
+                 old.example]
     assert_equal %w[garden.example lumo-studio.example berg.example haddad.example],
                  @reader.contacts.domains_sent_to(domains)
   end
