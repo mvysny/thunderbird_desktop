@@ -33,11 +33,13 @@ describe ThunderbirdDesktop::MailtoUri do
 
   it 'refuses a recipient that is not one bare address' do
     ['a@x.com, eve@evil.com', 'a@x.com;eve@evil.com', 'A <a@x.com>', "a@x.com\nb@y.com", 'a@x.com b@y.com', 'mira', '',
-     "a\xFF@x.com"].each do |bad|
+     "a\xFF@x.com", 'a%40x.com%2Ceve@evil.com', '=?utf-8?q?eve=40evil.com=2C?=a@x.com',
+     'a@=?utf-8?q?x.com=2Ceve?=.evil.com'].each do |bad|
       %i[to cc bcc].each do |field|
         assert_raises(ThunderbirdDesktop::InvalidAddress, bad) { Uri.build(**{ to: [] }, field => ['ok@x.com', bad]) }
       end
     end
+    assert_equal 'mailto:a%3Db.com@x.com', Uri.build(to: ['a=b.com@x.com'])
     assert_equal "mailto:o'b+tag@x.com".sub("'", '%27').sub('+', '%2B'), Uri.build(to: ["o'b+tag@x.com"])
   end
 end

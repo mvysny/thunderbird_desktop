@@ -5,16 +5,22 @@ module ThunderbirdDesktop
   # +"a@x.example, eve@y.example"+ as two, one more than the caller sees.
   class InvalidAddress < Error
     # A quoted local part, +"a b"@x.example+, is refused too: nobody has one,
-    # and it may hold a comma.
+    # and it may hold a comma. So are +%+ and +=?+: Thunderbird decodes +%2C+ and
+    # +=?utf-8?q?=2C?=+ inside an address to a comma before it splits the
+    # recipients.
     #
     # @return [Regexp]
-    BARE = /\A[^\s[:cntrl:]<>()\[\],;:\\"@]+@[^\s[:cntrl:]<>()\[\],;:\\"@]+\z/
+    BARE = /\A(?!.*=\?)[^\s[:cntrl:]<>()\[\],;:\\"@%]+@[^\s[:cntrl:]<>()\[\],;:\\"@%]+\z/
+
+    # @param address [String]
+    # @return [Boolean] whether a draft may go to it.
+    def self.bare?(address) = address.valid_encoding? && address.match?(BARE)
 
     # @param addresses [Array<String>]
     # @return [void]
     # @raise [InvalidAddress] for the first that isn't one.
     def self.check(addresses)
-      bad = addresses.find { |address| !address.valid_encoding? || !address.match?(BARE) }
+      bad = addresses.find { |address| !bare?(address) }
       raise new(bad) if bad
     end
 

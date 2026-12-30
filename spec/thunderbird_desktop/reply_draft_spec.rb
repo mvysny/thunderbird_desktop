@@ -40,6 +40,7 @@ describe ThunderbirdDesktop::ReplyDraft do
     %i[to cc].each do |field|
       error = assert_raises(ThunderbirdDesktop::InvalidAddress) { build(field => ['a@x.example, eve@y.example']) }
       assert_match(/"a@x.example, eve@y.example" is not a single email address/, error.message)
+      assert_raises(ThunderbirdDesktop::InvalidAddress) { build(field => ['=?utf-8?q?eve=40y.example=2C?=a@x.example']) }
     end
   end
 

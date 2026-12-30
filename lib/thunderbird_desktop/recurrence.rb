@@ -60,8 +60,8 @@ module ThunderbirdDesktop
     # @return [Integer] seconds: the longest window expanded, two years.
     MAX_SPAN = 731 * 86_400
 
-    # @return [Integer] the most dates a +BYSETPOS+ rule may choose from; ice_cube
-    #   takes 0.2 s for them.
+    # @return [Integer] the most dates a series' +BYSETPOS+ rules may choose from,
+    #   all together; ice_cube takes 0.2 s for them.
     MAX_CANDIDATES = 5000
 
     # A +BYSETPOS+ rule, +FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=1+ being the
@@ -114,7 +114,12 @@ module ThunderbirdDesktop
       wall_from = wall_of(from, @zone) - SLACK
       wall_to = wall_of(to, @zone) + SLACK
       walls = schedule.occurrences_between(wall_from, wall_to).map { |occurrence| Time.at(occurrence.to_i).utc }
-      walls.concat(@positioned.flat_map { |set| positioned(set, wall_from, wall_to) })
+      seen = 0
+      walls.concat(@positioned.flat_map do |set|
+        positioned(set, wall_from, wall_to) do |size|
+          raise Unexpandable, "BYSETPOS over #{MAX_CANDIDATES} dates" if (seen += size) > MAX_CANDIDATES
+        end
+      end)
       walls = (walls + [@start] + @rdates).uniq.reject { |w| @exdates.include?(w) || @exdays.include?(w.to_date) }
       walls.map { |w| instant_of(w, @zone) }.uniq
            .select { |t| t.between?(from, to) && !@overridden.include?(t.to_i) }
@@ -222,7 +227,9 @@ module ThunderbirdDesktop
     # @param to [Time]
     # @return [Array<Time>] wall clocks from DTSTART on, a few outside the window
     #   included.
-    # @raise [Unexpandable] past {MAX_CANDIDATES}.
+    # @yieldparam size [Integer] how many dates the next period has, before it
+    #   picks from them; the caller raises to stop it.
+    # @yieldreturn [void]
     def positioned(set, from, to)
       first = period(set, @start)
       schedule = IceCube::Schedule.new(first)
@@ -232,13 +239,10 @@ module ThunderbirdDesktop
       dates = if set.count then schedule.all_occurrences_enumerator
               else schedule.occurrences_between([first, period(set, from)].max, last)
               end
-      seen = 0
       picked = []
       dates.lazy.map { |date| Time.at(date.to_i).utc }.slice_when { |a, b| period(set, a) != period(set, b) }
            .each do |choice|
-        seen += choice.size
-        raise Unexpandable, "BYSETPOS over #{MAX_CANDIDATES} dates" if seen > MAX_CANDIDATES
-
+        yield choice.size
         picked.concat(pick(set, choice))
         break if set.count && picked.size >= set.count
       end

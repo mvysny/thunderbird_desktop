@@ -458,6 +458,11 @@ no other part of the home. An `.eml` and an `.ics` in a folder of its profile op
   value must be percent-encoded so an attacker-authored body can't smuggle a
   hidden `&bcc=` — see {ThunderbirdDesktop::MailtoUri}. It is launched
   detached ({ThunderbirdDesktop::Launcher}).
+- **One address in a draft can open as two.** An encoded word is decoded before the recipients are split
+  at commas: `=?utf-8?q?eve=40evil.example=2C?=a@x.example` opens as `eve@evil.example, a@x.example`, in a
+  `mailto:`'s `to` and `bcc`. Its `to`, but not its `bcc`, is also percent-decoded a second time:
+  `a%2540x.example%252Ceve@evil.example` opens as `a@x.example, eve@evil.example`. So
+  {ThunderbirdDesktop::InvalidAddress} refuses `=?` and `%` (162.0, over Marionette, 2026-12-30).
 - **Create event → `.ics` import (built).** `thunderbird <path.ics>` opens TB's
   "Import Calendar file" wizard as a new tab (running-instance reuse): a 4-step
   flow ending in **Confirm**, with a **target-calendar picker** at step 3.

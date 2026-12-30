@@ -119,6 +119,13 @@ describe ThunderbirdDesktop::Recurrence do
     assert_equal [28, 29, 30].map { |d| Time.utc(2011, 12, d, 19) }, got
   end
 
+  it 'bounds the dates of all its BYSETPOS rules together' do
+    rule = 'RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS=1;COUNT=100'
+    window = { start: Time.utc(2010, 1, 1), tz: 'UTC', after: Time.utc(2018, 4, 1), before: Time.utc(2018, 4, 30) }
+    assert_equal [Time.utc(2018, 4, 1)], starts(lines: [rule], **window)
+    assert_raises(Recurrence::Unexpandable) { starts(lines: [rule] * 2, **window) }
+  end
+
   it 'refuses a BYSETPOS or a yearly weekday it would get wrong' do
     all = 'BYDAY=MO,TU,WE,TH,FR,SA,SU'
     ['FREQ=WEEKLY;BYDAY=MO,TU;BYSETPOS=1', 'FREQ=MONTHLY;BYDAY=MO;BYHOUR=8,9;BYSETPOS=1', 'FREQ=YEARLY;BYDAY=1MO',

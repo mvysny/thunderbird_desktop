@@ -119,26 +119,17 @@ module ThunderbirdDesktop
       # Block form: the returned strings are used literally, sidestepping
       # gsub's backreference interpretation of a replacement String. Backslash
       # first, so the escapes introduced below aren't themselves re-escaped.
-      utf8(value).b.delete(CONTROL).force_encoding(Encoding::UTF_8)
-                 .gsub('\\') { '\\\\' }
-                 .gsub(';') { '\\;' }
-                 .gsub(',') { '\\,' }
-                 .gsub(/\r\n|\r|\n/) { '\\n' }
+      Utf8.of(value).b.delete(CONTROL).force_encoding(Encoding::UTF_8)
+          .gsub('\\') { '\\\\' }
+          .gsub(';') { '\\;' }
+          .gsub(',') { '\\,' }
+          .gsub(/\r\n|\r|\n/) { '\\n' }
     end
     private_class_method :escape
 
-    # @param value [String] in any encoding; binary counts as UTF-8.
-    # @return [String] valid UTF-8, with U+FFFD for what doesn't convert.
-    def self.utf8(value)
-      text = value.to_s
-      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
-      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
-    end
-    private_class_method :utf8
-
     # @param value [String, nil]
     # @return [Boolean]
-    def self.present?(value) = !utf8(value).strip.empty?
+    def self.present?(value) = !Utf8.of(value).strip.empty?
     private_class_method :present?
   end
 end

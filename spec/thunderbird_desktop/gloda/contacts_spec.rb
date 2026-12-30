@@ -184,6 +184,48 @@ describe ThunderbirdDesktop::Gloda::Contacts do
     end
   end
 
+  # @return [Hash{String => Array}] per query, the addresses and names it finds in the cell.
+  def found_in(cell, *queries)
+    with_authors(cell) do |contacts|
+      return queries.to_h { |query| [query, contacts.resolve(query, limit: 9).map { [_1.address, _1.name] }] }
+    end
+  end
+
+  it "never credits a name to the next recipient's address" do
+    mira = ['mk@x.example', 'Koskinen, Mira']
+    bob = ['bob@x.example', 'Bob']
+    assert_equal({ 'mira' => [mira], 'bob' => [bob] },
+                 found_in('"Koskinen, Mira" <mk@x.example> Koskinen, Mira, Bob <bob@x.example>', 'mira', 'bob'))
+    assert_equal({ 'jane' => [], 'bob' => [bob] }, found_in('Jane Doe, Bob <bob@x.example>', 'jane', 'bob'))
+    assert_equal({ 'jane' => [], 'al' => [], 'bob' => [bob] },
+                 found_in('Jane, Al, Bob <bob@x.example>', 'jane', 'al', 'bob'))
+    assert_equal({ 'jane' => [] }, found_in('Jane, bob@x.example', 'jane'))
+    assert_equal({ 'jane' => [] }, found_in('Jane; Bob <bob@x.example>', 'jane'))
+  end
+
+  it 'keeps recipients apart whatever quotes their names hold' do
+    jane = { 'jane' => [['j@x.example', 'Jane']] }
+    assert_equal jane, found_in('Bob 5" <b@x.example>, Jane <j@x.example>, Al 6" <al@x.example>', 'jane')
+    assert_equal jane, found_in('"Bob 5\" Lee" <b@x.example>, Jane <j@x.example>, "Al" <al@x.example>', 'jane')
+    assert_equal({ 'lee' => [['b@x.example', 'Lee, Bob']] },
+                 found_in(%q("Lee, \"Bob\"" <b@x.example>, Jane <j@x.example>), 'lee'))
+  end
+
+  it 'splits a cell of stray quotes in no time' do
+    cell = "#{'\\"' * 50_000} <b@x.example>"
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal ['b@x.example'], found_in(cell, 'b')['b'].map(&:first)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
+  it 'takes a query in any encoding' do
+    with_authors('Lea Mäkinen <lea@x.example>') do |contacts|
+      ['lea'.b, 'Mäkinen'.b, 'Mäkinen'.encode('ISO-8859-1'), 'Mäkinen'.encode('UTF-16LE'), "lea\xFF"].each do |query|
+        assert_equal ['lea@x.example'], contacts.resolve(query, limit: 5).map(&:address), query.inspect
+      end
+    end
+  end
+
   it 'matches a name with or without its accents' do
     with_authors('Lea Mäkinen <lea@x.example>', 'Jose Garcia <jose@x.example>') do |contacts|
       %W[makinen MÄKINEN Ma\u0308kinen].each do |query|

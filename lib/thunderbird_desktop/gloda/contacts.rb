@@ -47,6 +47,19 @@ module ThunderbirdDesktop
       # @return [Regexp]
       EMAIL_RE = /[^\s<>,;"']+@[^\s<>,;"']+/
 
+      # What stands between two separators, and the separator. One inside quotes
+      # doesn't count, but quotes never reach over an address: the +"+ of
+      # +Bob 5" <bob@x.example>+ is a stray one. Quotes open only a word, or a cell
+      # of nothing but +\"+ would take quadratic time.
+      #
+      # @return [Regexp]
+      PIECE = /((?>(?<![^\s,;])"(?>(?:\\.|[^"\\<>@])*)"|[^,;])+)([,;]|\z)/m
+
+      # The +Koskinen+ of an unquoted +Koskinen, Mira <…>+.
+      #
+      # @return [Regexp]
+      SURNAME = /\A\s*[\p{L}\p{M}'’.-]+\s*\z/
+
       # One candidate of {#resolve}.
       #
       # @!attribute [r] address
@@ -93,7 +106,7 @@ module ThunderbirdDesktop
       # @raise [EmptyIndex] when nothing matches because there is no mail.
       def resolve(query, limit:)
         # Composed, as an accent of its own would split the word.
-        terms = query.to_s.unicode_normalize(:nfc).scan(/[[:alnum:]]+/)
+        terms = Utf8.of(query).unicode_normalize(:nfc).scan(/[[:alnum:]]+/)
         return [] if terms.empty?
 
         rows = @gloda.with_fresh_db(fts: true) do |db|
@@ -226,15 +239,36 @@ module ThunderbirdDesktop
 
       # The recipients of a cell, one string each. A comma also stands inside a
       # name, which Gloda quotes or not, by how the sender encoded it
-      # (Thunderbird 162), so a piece without an address belongs to the next one:
+      # (Thunderbird 162), so a surname belongs to the first name and address after it:
       #
       #   entries('"Koskinen, Mira" <mk@x.example>, Novák, Bob <bob@x.example>')
       #   # => ['"Koskinen, Mira" <mk@x.example>', ' Novák, Bob <bob@x.example>']
       #
+      # A piece that may be someone else's name goes to nobody, as a person missed
+      # is better than a stranger's address: the rest of a name that trails the
+      # address before, or a recipient without an address.
+      #
+      #   entries('mk@x.example Koskinen, Mira, Bob <bob@x.example>')
+      #   # => ['mk@x.example Koskinen', ' Bob <bob@x.example>']
+      #   entries('Jane Doe, Bob <bob@x.example>')  # => [' Bob <bob@x.example>']
+      #
       # @param cell [String]
       # @return [Array<String>] each with an address in it.
       def entries(cell)
-        cell.scan(/(?:"[^"]*"|[^,;])+/).slice_after(EMAIL_RE).map { |pieces| pieces.join(',') }.grep(EMAIL_RE)
+        surname = nil
+        free = true # whether a surname may stand here
+        cell.scan(PIECE).filter_map do |piece, separator|
+          before, *, after = piece.split(EMAIL_RE, -1)
+          if after
+            entry = surname && before.match?(/\p{L}/) ? "#{surname},#{piece}" : piece
+            surname = nil
+            free = !after.match?(/[[:alnum:]]/)
+          else
+            surname = (piece if free && separator == ',' && piece.match?(SURNAME))
+            free = separator == ';'
+          end
+          entry
+        end
       end
 
       # Without case and accents, which the FTS5 index ignores too.
@@ -261,7 +295,7 @@ module ThunderbirdDesktop
       # @return [String] +text+ with brackets/quotes removed and whitespace
       #   collapsed.
       def clean_name(text)
-        text.to_s.gsub(/[<>"]/, ' ').gsub(/\s+/, ' ').strip
+        text.to_s.gsub(/\\"|[<>"]/, ' ').gsub(/\s+/, ' ').strip
       end
 
       # Pick the most-seen non-empty display name and compute the final score.

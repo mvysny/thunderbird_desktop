@@ -10,6 +10,7 @@ module ThunderbirdDesktop
   #   reply.from     # => #<data Identity email="me@example.com", name="Me Myself">, the address the mail reached
   #   reply.to       # => ["mira@lumo.example"], its Reply-To, else its From
   #   reply.cc       # => ["ilse@example.com"], everyone else it went to, but the user
+  #   reply.skipped  # => [], whom {Drafts#reply} would refuse, so in neither of the two
   #   reply.subject  # => "Re: Plans"
   #   reply.thread   # => ["plan-1@lumo.example", "plan-2@example.com", "plan-3@lumo.example"]
   #   reply.author   # => "Mira Koskinen", for ReplyDraft.quote
@@ -25,9 +26,13 @@ module ThunderbirdDesktop
   #   @return [Accounts::Identity, nil] +nil+ when no account sends from there
   # @!attribute [r] to
   #   @return [Array<String>] bare addresses; empty when the original names no
-  #     readable one
+  #     usable one
   # @!attribute [r] cc
   #   @return [Array<String>] empty unless asked for +all+
+  # @!attribute [r] skipped
+  #   @return [Array<String>] the original's addresses that belong in +to+ or
+  #     +cc+ but aren't one bare address ({InvalidAddress}), like +root+ or
+  #     +"john.doe"@x.example+. Tell the user: the reply doesn't reach them.
   # @!attribute [r] subject
   #   @return [String]
   # @!attribute [r] thread
@@ -37,7 +42,7 @@ module ThunderbirdDesktop
   #   @return [String] the original's display name, else its address
   # @!attribute [r] own
   #   @return [Boolean] see {#own?}
-  class Reply < Data.define(:from, :to, :cc, :subject, :thread, :author, :own)
+  class Reply < Data.define(:from, :to, :cc, :skipped, :subject, :thread, :author, :own)
     # @param id [String] a {Gloda::Mail::Hit}'s.
     # @param backend [Gloda::Mail]
     # @param profile [Profile] whose +prefs.js+ names the user's addresses, and
@@ -59,8 +64,9 @@ module ThunderbirdDesktop
       mine = accounts.identities.map { _1.email.downcase }
       sender = addresses(header, 'From')
       to = addresses(header, 'Reply-To').then { _1.empty? ? sender : _1 }
-      new(from: identity(header, message.folder_uris.first, accounts), to:,
-          cc: all ? others(header, to + mine) : [],
+      cc = all ? others(header, to + mine) : []
+      to, cc, skipped = usable(to, cc)
+      new(from: identity(header, message.folder_uris.first, accounts), to:, cc:, skipped:,
           subject: "Re: #{message.subject}".strip,
           thread: ReplyDraft.references([*chain(header), message.id]),
           author: author(header, sender), own: sender.any? { mine.include?(_1.downcase) })
@@ -82,6 +88,20 @@ module ThunderbirdDesktop
       field.field.respond_to?(:addresses) ? field.addresses.compact : []
     end
     private_class_method :addresses
+
+    # One odd address must not keep the rest from an answer, so it is set aside.
+    # A +Reply-To+ that is one isn't replaced by the +From+: the sender asked for
+    # mail elsewhere.
+    #
+    # @param to [Array<String>]
+    # @param cc [Array<String>]
+    # @return [Array(Array<String>, Array<String>, Array<String>)] +to+, +cc+ and
+    #   {#skipped}.
+    def self.usable(to, cc)
+      skipped = (to + cc).reject { InvalidAddress.bare?(_1) }
+      [to - skipped, cc - skipped, skipped]
+    end
+    private_class_method :usable
 
     # @param header [::Mail::Message]
     # @param sender [Array<String>] its From addresses.
