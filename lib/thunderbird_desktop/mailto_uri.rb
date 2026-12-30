@@ -8,7 +8,7 @@ module ThunderbirdDesktop
   #
   #   MailtoUri.build(to: ['a@x.com'], subject: 'Re: hi',
   #                   body: "Line 1\nLine 2 & more")
-  #   # => "mailto:a@x.com?subject=Re:%20hi&body=Line%201%0ALine%202%20%26%20more"
+  #   # => "mailto:a@x.com?subject=Re%3A%20hi&body=Line%201%0ALine%202%20%26%20more"
   #
   # Multiple recipients ride comma-separated (the commas stay literal — they
   # delimit addresses; each address is encoded individually). The caller

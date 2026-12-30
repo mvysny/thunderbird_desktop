@@ -13,12 +13,14 @@ jobs:
   # The doc layer on its own, so a drifted doc fails in seconds; needs only bash and git.
   design-tripwires:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - run: design/verify_design_tripwires.sh
 
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -34,9 +36,10 @@ jobs:
   # Fedora's own Thunderbird and Ruby. GitHub has no Fedora runner, but this is the real package.
   fedora:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     container: fedora:45
     steps:
-      - run: dnf -y --setopt=install_weak_deps=False install thunderbird ruby ruby-devel rubygem-bundler rubygem-json gcc make redhat-rpm-config git procps-ng util-linux tzdata
+      - run: dnf -y --setopt=install_weak_deps=False install thunderbird ruby ruby-devel rubygem-bundler gcc make redhat-rpm-config git procps-ng util-linux tzdata
       - uses: actions/checkout@v7
       # The checkout belongs to another user than the container's root, which git refuses.
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"

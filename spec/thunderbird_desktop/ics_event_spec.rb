@@ -43,6 +43,12 @@ describe ThunderbirdDesktop::IcsEvent do
     assert_match(/^DTEND;VALUE=DATE:20260721\r$/, out) # single day → +1
   end
 
+  it 'ends an all-day event a day later on days of 25 and 23 hours too' do
+    ENV['TZ'] = 'Europe/Helsinki'
+    assert_match(/^DTEND;VALUE=DATE:20261026\r$/, build(title: 'x', start: Time.local(2026, 10, 25), all_day: true))
+    assert_match(/^DTEND;VALUE=DATE:20260330\r$/, build(title: 'x', start: Time.local(2026, 3, 29), all_day: true))
+  end
+
   it 'treats an all-day end as the inclusive last day (DTEND = last + 1)' do
     out = build(title: 'Trip', start: Time.parse('2026-07-20'), finish: Time.parse('2026-07-22'), all_day: true)
     assert_match(/^DTEND;VALUE=DATE:20260723\r$/, out)

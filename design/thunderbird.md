@@ -341,7 +341,10 @@ tell "no events" from "nothing cached" ({ThunderbirdDesktop::Calendar#event_coun
   (`pikuri:D_recurrence_expansion`).
 
 Companions: `cal_todos` (VTODO, same shape); `cal_properties(item_id, key,
-value)` (DESCRIPTION, LOCATION, …); `cal_recurrence(item_id, cal_id,
+value, recurrence_id, recurrence_id_tz, cal_id)` (DESCRIPTION, LOCATION, …), where an
+edited occurrence has a complete set of its own under its `recurrence_id`, what the edit left
+alone included, and a NULL `value` for a property it removed (testbed, Thunderbird
+162.0-1.fc45, edited over Marionette, 2026-12-30); `cal_recurrence(item_id, cal_id,
 icalString)` holds a series' `RRULE` / `EXDATE` / `RDATE` content lines
 verbatim, one per row, `EXDATE` and `RDATE` with their `TZID` param;
 `cal_attendees`/`cal_alarms`/`cal_relations`/`cal_attachments` are likewise

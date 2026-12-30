@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
+require 'date'
 require 'securerandom'
-require 'time'
 
 module ThunderbirdDesktop
   # Builds the iCalendar (+.ics+) text of one event, for
@@ -83,9 +83,8 @@ module ThunderbirdDesktop
     def self.date_lines(start, finish, all_day)
       return timed_lines(start, finish) unless all_day
 
-      last = finish || start
-      ["DTSTART;VALUE=DATE:#{date_stamp(start)}",
-       "DTEND;VALUE=DATE:#{date_stamp(last + 86_400)}"] # exclusive: last day + 1
+      ["DTSTART;VALUE=DATE:#{date_stamp(local_date(start))}",
+       "DTEND;VALUE=DATE:#{date_stamp(local_date(finish || start) + 1)}"] # exclusive: last day + 1
     end
     private_class_method :date_lines
 
@@ -101,8 +100,13 @@ module ThunderbirdDesktop
     private_class_method :utc_stamp
 
     # @param time [Time]
-    # @return [String] +"YYYYMMDD"+ (local date, for all-day VALUE=DATE).
-    def self.date_stamp(time) = time.getlocal.strftime('%Y%m%d')
+    # @return [Date] its day, machine-local.
+    def self.local_date(time) = time.getlocal.to_date
+    private_class_method :local_date
+
+    # @param date [Date]
+    # @return [String] +"YYYYMMDD"+ (for all-day VALUE=DATE).
+    def self.date_stamp(date) = date.strftime('%Y%m%d')
     private_class_method :date_stamp
 
     # RFC 5545 §3.3.11 TEXT escaping + control-byte strip (the injection

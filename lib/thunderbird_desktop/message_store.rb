@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'uri'
-
 module ThunderbirdDesktop
   # Finds one message's raw RFC 822 bytes in Thunderbird's offline store: an
   # mbox file per folder, under +ImapMail/<server>/+ (IMAP) or +Mail/+ (local

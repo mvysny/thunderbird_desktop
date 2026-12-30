@@ -84,12 +84,22 @@ module ThunderbirdDesktop
     #   # => "Mira <mira@lumo.example>, bob@x.example"
     #
     # Only the word right after an address goes, so a person named
-    # "Undefined" survives. A +LIKE+ filter on the raw column needs no
+    # "Undefined" survives. A substring filter on the raw column needs no
     # stripping: the suffix never stops a substring from matching.
     #
     # @param cell [String, nil] a +c3author+ or +c4recipients+ value.
     # @return [String, nil] +cell+ without the suffix; +nil+ stays +nil+.
     def self.strip_undefined(cell) = cell&.gsub(UNDEFINED_AFTER_ADDRESS, '\1')
+
+    # Folds the case of any script, where SQLite's +LIKE+ and +lower+ know only
+    # ASCII. {#with_fresh_db}'s connection has it as an SQL function:
+    #
+    #   Gloda.casefold('MÄKINEN')  # => "mäkinen"
+    #   db.execute('SELECT … WHERE instr(casefold(c3author), ?) > 0', ['mäkinen'])
+    #
+    # @param text [String]
+    # @return [String]
+    def self.casefold(text) = text.scrub.unicode_normalize(:nfc).downcase(:fold)
 
     # @param gloda_path [String] path to +global-messages-db.sqlite+.
     # @param cache_dir [String] private 0700 dir for the snapshot copy. Must
@@ -196,6 +206,7 @@ module ThunderbirdDesktop
     # @return [void]
     def open_and_index
       @db = SQLite3::Database.new(@snapshot.path)
+      @db.create_function('casefold', 1) { |func, text| func.result = text && Gloda.casefold(text.to_s) }
       @db.execute(<<~SQL)
         CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
           c0body, c1subject, c2attachmentNames, c3author, c4recipients,

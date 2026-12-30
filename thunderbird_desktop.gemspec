@@ -33,6 +33,11 @@ Gem::Specification.new do |spec|
 
   spec.add_dependency 'zeitwerk', '~> 2.7'
 
+  # Not always there with Ruby: Fedora packages json apart, and from 4.0 on
+  # Bundler hides logger unless a gem names it.
+  spec.add_dependency 'json', '~> 2.7'
+  spec.add_dependency 'logger', '~> 1.6'
+
   # Gloda and the calendar stores are SQLite. The gem's SQLite has FTS5, which
   # the mail index needs; Gloda's own fts3 table, behind Thunderbird's
   # mozporter tokenizer, it can't open.
@@ -44,7 +49,7 @@ Gem::Specification.new do |spec|
 
   # Expands a recurring event's RRULE into its dates within a search window.
   # 0.17.0 audited: no network, IPC, eval or file writes; it has no loop
-  # guard of its own, so Recurrence bounds frequency, COUNT and the window.
+  # guard of its own, so Recurrence bounds what it expands.
   spec.add_dependency 'ice_cube', '~> 0.17'
 
   # The event's Olson zone, so a 10:00 Helsinki weekly stays 10:00 across

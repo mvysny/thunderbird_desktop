@@ -57,6 +57,21 @@ describe ThunderbirdDesktop::Profile do
       assert_equal :apt, profile.variant
     end
 
+    it 'finds a profile with an accent in its path in a program without a locale' do
+      dir = File.join(roots[:apt], 'défaut')
+      FileUtils.mkdir_p(dir)
+      File.write(File.join(roots[:apt], 'profiles.ini'), "[Profile0]\nPath=défaut\nIsRelative=1\n")
+      external = Encoding.default_external
+      verbose = $VERBOSE
+      $VERBOSE = nil # Ruby warns when the encoding changes
+      Encoding.default_external = Encoding::US_ASCII
+      assert_equal dir, Profile.discover(roots: roots).dir
+      assert_includes Profile.survey(roots: roots), 'défaut (no mail index)'
+    ensure
+      Encoding.default_external = external
+      $VERBOSE = verbose
+    end
+
     it 'finds a profile in the xdg root, passing over a ~/.thunderbird without one' do
       FileUtils.mkdir_p(roots[:apt])
       make_root(roots[:xdg])

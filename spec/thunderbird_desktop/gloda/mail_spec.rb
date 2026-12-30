@@ -148,6 +148,26 @@ describe ThunderbirdDesktop::Gloda::Mail do
     end
   end
 
+  it 'filters by a literal substring in any case, a % or _ included' do
+    with_mail do |_, dir|
+      db = SQLite3::Database.new(File.join(dir, 'global-messages-db.sqlite'))
+      [['100% off', 'a_b@x.example'], ['1000 off', 'axb@x.example'], ['ÁRVÍZ', 'MÄKINEN <m@x.example>']]
+        .each_with_index do |(subject, author), i|
+          db.execute("INSERT INTO messagesText_content VALUES (?,'',?,'',?,'ŽOFIA <z@x.example>')", [20 + i, subject, author])
+          db.execute('INSERT INTO messages VALUES (?,1,1,?,0,NULL)', [20 + i, "n#{i}@x"])
+        end
+      db.close
+      gloda = Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'), cache_dir: File.join(dir, 'cache2'))
+      ids = ->(**filter) { GlodaMail.new(gloda:).search(query: '', limit: 10, **filter).map { |h| h[:message_id] }.sort }
+      assert_equal ['n0@x'], ids[from: 'A_B@']
+      assert_equal ['n0@x'], ids[subject: '100%']
+      assert_equal ['n2@x'], ids[from: 'mäkinen', subject: 'árvíz']
+      assert_equal %w[n0@x n1@x n2@x], ids[to: 'žofia']
+    ensure
+      gloda&.close
+    end
+  end
+
   it "strips Gloda's literal undefined from author and recipients, in search and read" do
     with_mail do |mail|
       hit = mail.search(query: 'lunch', limit: 10, from: 'bob').first

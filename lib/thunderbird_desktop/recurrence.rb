@@ -32,9 +32,10 @@ module ThunderbirdDesktop
   #
   # A stranger's invitation can write a rule into the calendar, and ice_cube
   # has no loop guard: a +COUNT+ rule walks from DTSTART whatever the window,
-  # and an +HOURLY+ or finer one yields a date per step. So only +DAILY+ and
-  # coarser rules expand, +COUNT+ stops at {MAX_COUNT}, and the window spans
-  # at most {MAX_SPAN}; past those, {Unexpandable}.
+  # and an +HOURLY+ or finer one yields a date per step, as does a +DAILY+ one
+  # that lists every +BYHOUR+ and +BYMINUTE+. So only +DAILY+ and coarser rules
+  # expand, at most {MAX_PER_DAY} times a day, +COUNT+ stops at {MAX_COUNT}, and
+  # the window spans at most {MAX_SPAN}; past those, {Unexpandable}.
   #
   # Immutable.
   class Recurrence
@@ -48,6 +49,10 @@ module ThunderbirdDesktop
     # @return [Integer] the largest +COUNT+ that expands; a 0.2 s walk at
     #   100,000, so well below.
     MAX_COUNT = 1000
+
+    # @return [Integer] the most times a day a series may fall on, all its rules
+    #   together; hourly over {MAX_SPAN} is a 0.4 s walk.
+    MAX_PER_DAY = 24
 
     # @return [Integer] seconds: the longest window expanded, two years.
     MAX_SPAN = 731 * 86_400
@@ -72,6 +77,7 @@ module ThunderbirdDesktop
       @exdates = Set.new
       @exdays = Set.new
       @rdates = []
+      @per_day = 0
       lines.each { |raw| read_line(raw) }
     end
 
@@ -119,6 +125,9 @@ module ThunderbirdDesktop
       parts = value.split(';').to_h { |part| part.split('=', 2).then { |k, v| [k.to_s.upcase, v.to_s] } }
       raise Unexpandable, "FREQ=#{parts['FREQ']}" unless FREQUENCIES.include?(parts['FREQ'])
       raise Unexpandable, "COUNT=#{parts['COUNT']}" if parts['COUNT'].to_i > MAX_COUNT
+
+      @per_day += parts.values_at('BYHOUR', 'BYMINUTE', 'BYSECOND').compact.map { |list| list.split(',').size }.reduce(1, :*)
+      raise Unexpandable, "over #{MAX_PER_DAY} times a day" if @per_day > MAX_PER_DAY
 
       until_value = parts.delete('UNTIL')
       rule = IceCube::Rule.from_ical(parts.map { |k, v| "#{k}=#{v}" }.join(';'))

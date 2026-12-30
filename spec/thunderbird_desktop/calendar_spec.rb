@@ -20,7 +20,7 @@ describe ThunderbirdDesktop::Calendar do
         event_start INTEGER, event_end INTEGER,
         event_start_tz TEXT, event_end_tz TEXT,
         flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-      CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+      CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
       CREATE TABLE cal_attendees(item_id TEXT, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT, icalString TEXT);
       CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
     SQL
@@ -34,8 +34,8 @@ describe ThunderbirdDesktop::Calendar do
     ev.execute('c1', 'e4', 'Weekly sync', E4.to_i * 1_000_000, (E4.to_i + 1800) * 1_000_000,
                'UTC', 'UTC', 278, 'CONFIRMED', nil) # 278 = 262 | 16 (HAS_RECURRENCE); master row
     ev.close
-    db.execute("INSERT INTO cal_properties VALUES ('e1','LOCATION','Zoom room A')")
-    db.execute("INSERT INTO cal_properties VALUES ('e1','DESCRIPTION','daily engineering standup')")
+    db.execute("INSERT INTO cal_properties VALUES ('e1','LOCATION','Zoom room A',NULL,NULL,'c1')")
+    db.execute("INSERT INTO cal_properties VALUES ('e1','DESCRIPTION','daily engineering standup',NULL,NULL,'c1')")
     # e1 attendees exercise the parser: an organizer (CN + EMAIL param), a
     # quoted CN with an interior comma, an OPT-PARTICIPANT, and a plain row
     # whose address lives only in the mailto: value (no CN/EMAIL param).
@@ -97,12 +97,12 @@ describe ThunderbirdDesktop::Calendar do
           event_start INTEGER, event_end INTEGER,
           event_start_tz TEXT, event_end_tz TEXT,
           flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
         CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
         INSERT INTO cal_events VALUES
           ('c1','a1','Hammer Dröp on a boat',#{E3.to_i * 1_000_000},#{(E3.to_i + 3600) * 1_000_000},
            'UTC','UTC',262,'CONFIRMED',NULL);
-        INSERT INTO cal_properties VALUES ('a1','LOCATION','Café Zürich');
+        INSERT INTO cal_properties VALUES ('a1','LOCATION','Café Zürich',NULL,NULL,'c1');
       SQL
       db.close
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'cache'))
@@ -139,7 +139,7 @@ describe ThunderbirdDesktop::Calendar do
       db.execute_batch(<<~SQL)
         CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
           event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
         CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
         INSERT INTO cal_events VALUES
           ('c1','both','Kickoff for the big meeting',#{E1.to_i * 1_000_000},#{(E1.to_i + 3600) * 1_000_000},
@@ -169,14 +169,14 @@ describe ThunderbirdDesktop::Calendar do
       db.execute_batch(<<~SQL)
         CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
           event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
         CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
         INSERT INTO cal_events VALUES
           ('c1','phrase','Hammer Dröp hang around',#{E1.to_i * 1_000_000},#{(E1.to_i + 3600) * 1_000_000},
            'UTC','UTC',262,'CONFIRMED',NULL),
           ('c1','noise','Quarterly Product Release',#{E3.to_i * 1_000_000},#{(E3.to_i + 3600) * 1_000_000},
            'UTC','UTC',262,'CONFIRMED',NULL);
-        INSERT INTO cal_properties VALUES ('noise','DESCRIPTION','This time around we review the results');
+        INSERT INTO cal_properties VALUES ('noise','DESCRIPTION','This time around we review the results',NULL,NULL,'c1');
       SQL
       db.close
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
@@ -204,7 +204,7 @@ describe ThunderbirdDesktop::Calendar do
       db.execute_batch(<<~SQL)
         CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
           event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
         CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
         INSERT INTO cal_events VALUES
           ('c1','#{base}','Weekly hangout',#{E1.to_i * 1_000_000},#{(E1.to_i + 3600) * 1_000_000},
@@ -261,7 +261,7 @@ describe ThunderbirdDesktop::Calendar do
       db.execute_batch(<<~SQL)
         CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
           event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
         CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
       SQL
       uid = 'series@google.com'
@@ -309,7 +309,7 @@ describe ThunderbirdDesktop::Calendar do
       db.execute_batch(<<~SQL)
         CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
           event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
         CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
       SQL
       us = ->(t) { t.to_i * 1_000_000 }
@@ -354,7 +354,7 @@ describe ThunderbirdDesktop::Calendar do
       db.execute_batch(<<~SQL)
         CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
           event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
         CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
       SQL
       us = ->(t) { t.to_i * 1_000_000 }
@@ -401,7 +401,7 @@ describe ThunderbirdDesktop::Calendar do
       db.execute_batch(<<~SQL)
         CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
           event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value TEXT);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
         CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
         CREATE TABLE cal_attendees(item_id TEXT, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT, icalString TEXT);
       SQL
@@ -431,6 +431,49 @@ describe ThunderbirdDesktop::Calendar do
         assert_equal [Time.utc(2026, 11, 24, 10), Time.utc(2026, 11, 24, 11)], [read[:start], read[:end]]
         assert read[:recurring]
         assert_equal Time.utc(2026, 11, 30, 9), cal.read(event_id: 'weekly', now: Time.utc(2026, 11, 25, 12))[:start]
+      ensure
+        cal.close
+      end
+    end
+  end
+
+  it 'describes an edited occurrence, and the rest of its series, each by its own properties' do
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'cache.sqlite')
+      db = SQLite3::Database.new(path)
+      db.execute_batch(<<~SQL)
+        CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
+          event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
+        CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
+        CREATE TABLE cal_recurrence(item_id TEXT, cal_id TEXT, icalString TEXT);
+        CREATE TABLE cal_attendees(item_id TEXT, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT, icalString TEXT);
+        INSERT INTO cal_recurrence VALUES ('sync','c1','RRULE:FREQ=WEEKLY');
+      SQL
+      us = ->(day, hour) { Time.utc(2026, 12, day, hour).to_i * 1_000_000 }
+      ev = db.prepare("INSERT INTO cal_events VALUES (?,'sync',?,?,?,'UTC','UTC',?,?,?)")
+      prop = db.prepare("INSERT INTO cal_properties VALUES ('sync','LOCATION',?,?,'UTC',?)")
+      # Tuesdays 09:00; the 8th is held elsewhere, the 15th lost its location.
+      ev.execute('c1', 'Sync', us[1, 9], us[1, 10], 16, 'CONFIRMED', nil)
+      prop.execute('Room 1', nil, 'c1')
+      ev.execute('c1', 'Sync out', us[8, 11], us[8, 12], 0, 'TENTATIVE', us[8, 9])
+      prop.execute('Offsite cafe', us[8, 9], 'c1')
+      ev.execute('c1', 'Sync', us[15, 9], us[15, 10], 0, 'CONFIRMED', us[15, 9])
+      prop.execute(nil, us[15, 9], 'c1')
+      # The same UID in another calendar.
+      ev.execute('c2', 'Copy', us[2, 9], us[2, 10], 0, 'CONFIRMED', nil)
+      prop.execute('Elsewhere', nil, 'c2')
+      [ev, prop].each(&:close)
+      db.close
+      cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
+      begin
+        hits = cal.search(query: '', limit: 9, after: Time.utc(2026, 12, 1), before: Time.utc(2026, 12, 23))
+        assert_equal [['Sync', 'Room 1'], %w[Copy Elsewhere], ['Sync out', 'Offsite cafe'], ['Sync', nil], ['Sync', 'Room 1']],
+                     hits.map { |h| h.values_at(:title, :location) }
+        assert_equal 1, cal.search(query: 'room', limit: 9, now: Time.utc(2026, 12, 3)).size
+
+        read = ->(day) { cal.read(event_id: 'sync', now: Time.utc(2026, 12, day, 12)).values_at(:title, :start, :location, :status, :recurring) }
+        assert_equal ['Sync out', Time.utc(2026, 12, 8, 11), 'Offsite cafe', 'TENTATIVE', true], read[3]
+        assert_equal ['Sync', Time.utc(2026, 12, 22, 9), 'Room 1', 'CONFIRMED', true], read[18]
       ensure
         cal.close
       end

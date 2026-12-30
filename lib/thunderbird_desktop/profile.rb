@@ -147,7 +147,7 @@ module ThunderbirdDesktop
       ini_path = File.join(root, 'profiles.ini')
       return 'no profiles.ini' unless File.file?(ini_path)
 
-      profiles = parse_ini(File.read(ini_path)).select { |name, s| name.start_with?('Profile') && s['Path'] }.values
+      profiles = read_ini(ini_path).select { |name, s| name.start_with?('Profile') && s['Path'] }.values
       return 'no profile in its profiles.ini' if profiles.empty?
 
       profiles.map { |s| "#{s['Path']} (#{new(dir: section_dir(s, ini_path), variant: :override).index_label})" }
@@ -253,7 +253,7 @@ module ThunderbirdDesktop
     # @raise [DiscoveryError] on an unresolvable / ambiguous ini.
     def self.resolve_within(root)
       ini_path = File.join(root, 'profiles.ini')
-      sections = parse_ini(File.read(ini_path))
+      sections = read_ini(ini_path)
       profiles = sections.select { |name, _| name.start_with?('Profile') }.values
       raise DiscoveryError, "#{ini_path}: no [Profile…] sections." if profiles.empty?
 
@@ -329,12 +329,12 @@ module ThunderbirdDesktop
     # Minimal INI parse: +[Section]+ headers + +key=value+ lines. Blank
     # lines and +;+/+#+ comments ignored; values keep their case.
     #
-    # @param text [String]
+    # @param path [String] a file in UTF-8, whatever this program's locale.
     # @return [Hash{String => Hash{String => String}}]
-    def self.parse_ini(text)
+    def self.read_ini(path)
       sections = {}
       current = nil
-      text.each_line do |line|
+      File.foreach(path, encoding: 'UTF-8') do |line|
         line = line.strip
         next if line.empty? || line.start_with?(';', '#')
 
@@ -346,7 +346,7 @@ module ThunderbirdDesktop
       end
       sections
     end
-    private_class_method :parse_ini
+    private_class_method :read_ini
 
     private
 

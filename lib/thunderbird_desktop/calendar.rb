@@ -34,6 +34,11 @@ module ThunderbirdDesktop
   # instant. So a date bound or "today", a machine-local instant, dates a
   # timed event as is and an all-day one by its wall clock ({#floating}).
   #
+  # == Edited occurrences
+  #
+  # An edited occurrence is a row of its own with a complete set of properties,
+  # so a location it lacks was removed: never fill it in from the master.
+  #
   # {#close} closes the snapshot connections.
   #
   # == Sharing
@@ -149,8 +154,9 @@ module ThunderbirdDesktop
             .first(limit).map { |h| h.except(:score, :phrase) }
     end
 
-    # Full event detail for one event UID; a recurring one is dated at its
-    # current occurrence (see {#current_of}).
+    # Full event detail for one event UID; for a recurring one, that of its
+    # current occurrence (see {#current_of}), edits included. The guest list is
+    # always the series'.
     #
     # @param event_id [String] the {#search} handle (the event UID).
     # @param now [Time] the clock {#current_of} reads.
@@ -163,21 +169,22 @@ module ThunderbirdDesktop
           # A recurring UID has several rows (master + occurrence exceptions);
           # prefer the master (recurrence_id NULL sorts first) for a stable read.
           rows = db.execute(<<~SQL, [event_id])
-            SELECT id, title, event_start, event_end, event_start_tz, event_end_tz, flags, cal_id, recurrence_id
+            SELECT id, title, event_start, event_end, event_start_tz, event_end_tz, flags, cal_id, recurrence_id, ical_status
             FROM cal_events WHERE id = ?
             ORDER BY (recurrence_id IS NOT NULL)
           SQL
           next if rows.empty?
 
-          master = build_event(rows.first)
-          if master[:recurring]
+          cal_id = rows.first[7]
+          event, *edited = rows.select { |r| r[7] == cal_id }.map { |r| build_event(r).merge(row: r) }
+          if event[:recurring]
             today = local_midnight(now)
-            cal_id = rows.first[7]
-            edited = rows.drop(1).select { |r| r[7] == cal_id }.map { |r| build_event(r) }
-            current = pick_current([current_of(master, cal_id, series_data(db, [cal_id, event_id]), today), *edited], today)
-            master = master.merge(start: current[:start], end: current[:end])
+            master = current_of(event, cal_id, series_data(db, [cal_id, event_id]), today)
+            event = pick_current([master, *edited], today).merge(recurring: true)
           end
-          return master.merge(properties(db, event_id), attendees: attendees(db, event_id))
+          recurrence_id, status = event[:row].last(2)
+          return event.except(:row).merge(properties(db, cal_id, event_id, recurrence_id),
+                                          status:, attendees: attendees(db, cal_id, event_id))
         end
       end
       nil
@@ -273,7 +280,7 @@ module ThunderbirdDesktop
       series = nil
 
       events.flat_map do |row|
-        loc, desc = text[row[0]]
+        loc, desc = text[[row[8], row[0], row[7]]]
         # recurrence_id is set only on a recurring series' occurrence rows
         # (NULL on a master or a single event); it's what marks the flood
         # rows so #fold_series can class the series recurring even though the
@@ -464,15 +471,18 @@ module ThunderbirdDesktop
     end
 
     # One flat scan of the LOCATION/DESCRIPTION properties (vs. a correlated
-    # subquery per event), indexed by event id for the Ruby-side match.
+    # subquery per event), indexed by event row for the Ruby-side match.
     #
-    # @return [Hash{String => Array(String, String)}] +id => [location, description]+.
+    # @return [Hash{Array(String, String, Integer) => Array(String, String)}]
+    #   +[cal_id, id, recurrence_id] => [location, description]+.
     def searchable_text(db)
-      by_id = Hash.new { |h, k| h[k] = [nil, nil] }
-      db.execute("SELECT item_id, key, value FROM cal_properties WHERE key IN ('LOCATION','DESCRIPTION')") do |item_id, key, value|
-        by_id[item_id][key == 'LOCATION' ? 0 : 1] = value
+      by_row = Hash.new { |h, k| h[k] = [nil, nil] }
+      db.execute(<<~SQL) do |cal_id, item_id, recurrence_id, key, value|
+        SELECT cal_id, item_id, recurrence_id, key, value FROM cal_properties WHERE key IN ('LOCATION','DESCRIPTION')
+      SQL
+        by_row[[cal_id, item_id, recurrence_id]][key == 'LOCATION' ? 0 : 1] = value
       end
-      by_id
+      by_row
     end
 
     # @param row [Array] +[id, title, start_us, end_us, start_tz, end_tz, flags]+
@@ -495,18 +505,21 @@ module ThunderbirdDesktop
     # overrides. Organizer(s) sort first, attendees keep file order.
     #
     # @return [Array<IcalLine::Attendee>] +[]+ for an event with no guests.
-    def attendees(db, event_id)
-      rows = db.execute('SELECT icalString FROM cal_attendees WHERE item_id = ? AND recurrence_id IS NULL', [event_id])
+    def attendees(db, cal_id, event_id)
+      rows = db.execute('SELECT icalString FROM cal_attendees WHERE cal_id = ? AND item_id = ? AND recurrence_id IS NULL',
+                        [cal_id, event_id])
       people = rows.filter_map { |(ical)| IcalLine.attendee(ical) unless ical.to_s.strip.empty? }
       orgs, guests = people.partition(&:organizer?)
       orgs + guests
     end
 
-    # @return [Hash] +{location:, description:, status:}+ from cal_properties.
-    def properties(db, event_id)
-      props = db.execute('SELECT key, value FROM cal_properties WHERE item_id = ?', [event_id]).to_h
-      status = db.get_first_value('SELECT ical_status FROM cal_events WHERE id = ? LIMIT 1', [event_id])
-      { location: props['LOCATION'], description: props['DESCRIPTION'], status: status }
+    # @param recurrence_id [Integer, nil] the row's own; +nil+ for a master or
+    #   a single event.
+    # @return [Hash] +{location:, description:}+ of one +cal_events+ row.
+    def properties(db, cal_id, event_id, recurrence_id)
+      props = db.execute('SELECT key, value FROM cal_properties WHERE cal_id = ? AND item_id = ? AND recurrence_id IS ?',
+                         [cal_id, event_id, recurrence_id]).to_h
+      { location: props['LOCATION'], description: props['DESCRIPTION'] }
     end
 
     # @return [Time, nil]

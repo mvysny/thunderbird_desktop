@@ -55,9 +55,10 @@ module ThunderbirdDesktop
       # @param query [String] free text over body/subject/author/recipients/
       #   attachment-names.
       # @param limit [Integer] max hits after dedup.
-      # @param from [String, nil] substring match on the author.
-      # @param to [String, nil] substring match on the recipients.
-      # @param subject [String, nil] substring match on the subject.
+      # @param from [String, nil] substring match on the author, in any case;
+      #   no character is a wildcard.
+      # @param to [String, nil] the same on the recipients.
+      # @param subject [String, nil] the same on the subject.
       # @param after [Time, nil] only messages on/after this instant.
       # @param before [Time, nil] only messages on/before this instant.
       # @param folder_uris [Array<String>, nil] only messages in one of these
@@ -245,9 +246,9 @@ module ThunderbirdDesktop
       #
       # @return [void]
       def append_filters(clauses, binds, from:, to:, subject:, after:, before:, folder_uris:)
-        add_like(clauses, binds, 'c.c3author', from)
-        add_like(clauses, binds, 'c.c4recipients', to)
-        add_like(clauses, binds, 'c.c1subject', subject)
+        add_substring(clauses, binds, 'c.c3author', from)
+        add_substring(clauses, binds, 'c.c4recipients', to)
+        add_substring(clauses, binds, 'c.c1subject', subject)
         if after
           clauses << 'm.date >= ?'
           binds << to_prtime(after)
@@ -263,11 +264,11 @@ module ThunderbirdDesktop
       end
 
       # @return [void]
-      def add_like(clauses, binds, column, needle)
+      def add_substring(clauses, binds, column, needle)
         return if needle.nil? || needle.to_s.empty?
 
-        clauses << "#{column} LIKE '%' || ? || '%'"
-        binds << needle.to_s
+        clauses << "instr(casefold(#{column}), ?) > 0"
+        binds << Gloda.casefold(needle.to_s)
       end
 
       # Build the FTS5 MATCH expression: OR of the query's terms, each
