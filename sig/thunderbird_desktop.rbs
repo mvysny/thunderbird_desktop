@@ -1674,7 +1674,7 @@ module ThunderbirdDesktop
   # 
   #   cal = Calendar.new(profile:, cache_dir: dir)
   #   page = cal.search(query: 'standup', limit: 10)
-  #   page.unsearched_calendars   # => ["Family"], for the user to know
+  #   page.unsearched_calendars.map(&:name)   # => ["Family"], for the user to know
   #   cal.read(page.hits.first.id)
   # 
   # Only what Thunderbird shows is found: no event of a calendar that is switched
@@ -1725,9 +1725,20 @@ module ThunderbirdDesktop
     def initialize: (profile: Profile, cache_dir: String) -> void
 
     # _@return_ — the events that a search can find, across all stores. Zero
-    # can mean that no calendar could be searched; {Page#unsearched_calendars}
-    # names those.
+    # can mean that no calendar could be searched; {#unsearched_calendars} lists
+    # those.
     def event_count: () -> Integer
+
+    # The calendars that no search sees, for a check of the user's setup; it runs no search:
+    # 
+    #   cal.unsearched_calendars.map { |c| [c.name, c.reason] }
+    #   # => [["Family", :not_stored], ["Work", :switched_off]]
+    # 
+    # One that the user switched off isn't listed, as they know that Thunderbird doesn't
+    # show its events.
+    # 
+    # _@return_ — two of the same name and reason are listed once.
+    def unsearched_calendars: () -> ::Array[Unsearched]
 
     # _@return_ — the version of the stores' schema, 23 in
     # Thunderbird 162; +nil+ without a store.
@@ -1806,6 +1817,11 @@ module ThunderbirdDesktop
     # (Re)snapshot + reopen each store whose source generation moved. While
     # Thunderbird is busy writing, the older copy keeps serving.
     def ensure_fresh: () -> void
+
+    # _@param_ `dbs`
+    # 
+    # _@return_ — the ids of the calendars with events in a store.
+    def stored: (::Array[SQLite3::Database] dbs) -> ::Array[String]
 
     # Casefold + strip diacritics (NFD-decompose, drop the combining marks),
     # so a folded needle substring-matches a folded haystack accent-blind.
@@ -2174,6 +2190,41 @@ module ThunderbirdDesktop
       attr_reader location: String?
     end
 
+    # A calendar that no search sees, and why, as the user has to do something else about
+    # each:
+    # 
+    #   { not_stored: 'turn on its Offline Support',
+    #     switched_off: 'switch it on again, or bring back its add-on' }[calendar.reason]
+    # 
+    # @!attribute [r] name
+    #   @return [String] the calendar's name in Thunderbird, e.g. +"Family"+
+    # @!attribute [r] reason
+    #   @return [Symbol] +:not_stored+ when Thunderbird keeps its events in memory only,
+    #     until the user turns on its Offline Support. An add-on's calendar that is always
+    #     on disk can be listed so too, while it has no events. +:switched_off+ when
+    #     Thunderbird switched it off by itself, for example after a failed login or
+    #     another error from its server, or without its add-on. Only Thunderbird can
+    #     switch the latter on, and does once the add-on is back. Either can turn
+    #     +:not_stored+ once on, if its events aren't on disk
+    class Unsearched < ::Data
+      def self.new: (name: String, reason: Symbol) -> instance
+                  | (String name, Symbol reason) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # _@return_ — the calendar's name in Thunderbird, e.g. +"Family"+
+      attr_reader name: String
+
+      # _@return_ — +:not_stored+ when Thunderbird keeps its events in memory only,
+      # until the user turns on its Offline Support. An add-on's calendar that is always
+      # on disk can be listed so too, while it has no events. +:switched_off+ when
+      # Thunderbird switched it off by itself, for example after a failed login or
+      # another error from its server, or without its add-on. Only Thunderbird can
+      # switch the latter on, and does once the add-on is back. Either can turn
+      # +:not_stored+ once on, if its events aren't on disk
+      attr_reader reason: Symbol
+    end
+
     # What a search found.
     # 
     # @!attribute [r] hits
@@ -2181,13 +2232,11 @@ module ThunderbirdDesktop
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
     # @!attribute [r] unsearched_calendars
-    #   @return [Array<String>] the calendars, by name, that no search sees. Thunderbird
-    #     keeps their events in memory until the user turns on their Offline Support, or
-    #     it switched them off by itself, after a failed login or without their add-on.
-    #     On every page, so that a caller doesn't take "nothing found" for a free day
+    #   @return [Array<Unsearched>] {Calendar#unsearched_calendars}. On every page, so that
+    #     a caller doesn't take "nothing found" for a free day
     class Page < ::Data
-      def self.new: (hits: ::Array[Hit], more: bool, unsearched_calendars: ::Array[String]) -> instance
-                  | (::Array[Hit] hits, bool more, ::Array[String] unsearched_calendars) -> instance
+      def self.new: (hits: ::Array[Hit], more: bool, unsearched_calendars: ::Array[Unsearched]) -> instance
+                  | (::Array[Hit] hits, bool more, ::Array[Unsearched] unsearched_calendars) -> instance
       alias self.[] self.new
       def self.members: () -> ::Array[Symbol]
 
@@ -2200,11 +2249,9 @@ module ThunderbirdDesktop
       # _@return_ — see {#more?}
       attr_reader more: bool
 
-      # _@return_ — the calendars, by name, that no search sees. Thunderbird
-      # keeps their events in memory until the user turns on their Offline Support, or
-      # it switched them off by itself, after a failed login or without their add-on.
-      # On every page, so that a caller doesn't take "nothing found" for a free day
-      attr_reader unsearched_calendars: ::Array[String]
+      # _@return_ — {Calendar#unsearched_calendars}. On every page, so that
+      # a caller doesn't take "nothing found" for a free day
+      attr_reader unsearched_calendars: ::Array[Unsearched]
     end
 
     # One event in full.
@@ -3870,7 +3917,8 @@ module ThunderbirdDesktop
   #   registry = CalendarRegistry.read(profile)
   #   registry.shown?('5e0c1bd0-…')        # => true, unless switched off or removed
   #   registry.name('5e0c1bd0-…')          # => "Work"
-  #   registry.unsearched(['5e0c1bd0-…'])  # => ["Family"], a CalDAV one without Offline Support
+  #   registry.unsearched(['5e0c1bd0-…'])
+  #   # => [#<data … name="Family", reason=:not_stored>], a CalDAV one without Offline Support
   # 
   # A fresh read per call, so a calendar added while the program runs is seen.
   # Reads only the +calendar.registry.*+ lines.
@@ -3906,8 +3954,9 @@ module ThunderbirdDesktop
     # 
     # _@param_ `stored` — the ids of those with events in a store. These are on disk whatever +prefs.js+ says: an add-on's calendar can be one that is always cached, which only the add-on's code tells.
     # 
-    # _@return_ — their names.
-    def unsearched: (::Array[String] stored) -> ::Array[String]
+    # _@return_ — one that is switched off and not on disk
+    # either is +:switched_off+.
+    def unsearched: (::Array[String] stored) -> ::Array[Calendar::Unsearched]
 
     # _@param_ `prefs`
     def leftover?: (::Hash[String, Object] prefs) -> bool
@@ -4366,6 +4415,7 @@ module ThunderbirdDesktop
       CALENDAR_SCHEMA: String
       CALENDAR: String
       CALENDAR_NAME: String
+      UNSEARCHED: ::Hash[Symbol, ::Hash[String, String]]
 
       # _@param_ `dir` — a folder that is empty or not there yet.
       def self.create: (String dir) { (FakeProfile fake) -> void } -> Profile
@@ -4475,14 +4525,17 @@ module ThunderbirdDesktop
                    ?id: String?
                  ) -> String
 
-      # Adds a network calendar without Offline Support. Thunderbird keeps the events
-      # of such a one in memory, so a search only names it:
+      # Adds a network calendar without Offline Support, or one that Thunderbird switched
+      # off after a failed login. A search finds no events of either, and lists it:
       # 
       #   fake.unsearched_calendar('Family')
-      #   reader.calendar.search(limit: 5).unsearched_calendars  # => ["Family"]
+      #   fake.unsearched_calendar('Work', reason: :switched_off)
+      #   reader.calendar.unsearched_calendars.map(&:reason)  # => [:not_stored, :switched_off]
       # 
       # _@param_ `name`
-      def unsearched_calendar: (String name) -> void
+      # 
+      # _@param_ `reason` — {Calendar::Unsearched#reason}.
+      def unsearched_calendar: (String name, ?reason: Symbol) -> void
 
       # Opened anew for each write: an open connection could hold a lock that the
       # reader's copy then has to wait for.

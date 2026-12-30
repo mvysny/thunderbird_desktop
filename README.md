@@ -103,7 +103,9 @@ reader.contacts.search(query: 'mira', limit: 5).hits.each { |person| puts "#{per
 today = Time.now
 week = reader.calendar.search(after: today, before: today + (7 * 24 * 3600), limit: 20) # or query: 'standup'
 week.hits.each { |event| puts "#{event.start.getlocal}  #{event.title}  (#{event.calendar})" } # those under way too
-week.unsearched_calendars # the calendars that couldn't be searched, for the user to know
+# The calendars that couldn't be searched, for the user to know; the reason is :not_stored or :switched_off.
+week.unsearched_calendars.each { |calendar| puts "not searched: #{calendar.name}, #{calendar.reason}" }
+reader.calendar.unsearched_calendars # the same without a search, for a check of the user's setup
 reader.calendar.read(week.hits.first.id).attendees.map(&:email) # of a series, the occurrence found
 ```
 

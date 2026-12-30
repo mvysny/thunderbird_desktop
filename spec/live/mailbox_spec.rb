@@ -421,7 +421,7 @@ describe 'a mailbox the installed Thunderbird wrote',
 
   it 'names a network calendar without Offline Support, whose events it cannot find' do
     page = @reader.calendar.search(query: 'birthday', limit: 5)
-    assert_equal [[], ['Family']], [page.hits, page.unsearched_calendars]
+    assert_equal [[], [['Family', :not_stored]]], [page.hits, page.unsearched_calendars.map { [_1.name, _1.reason] }]
   end
 
   # Nested, as RSpec runs these after all of the above, whose mailbox they change.
