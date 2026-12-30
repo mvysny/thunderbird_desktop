@@ -38,4 +38,4 @@ as junk after it was indexed, which stayed in the index when tried, against the 
 writes; an upgrade from the ESR to the latest on one profile; a maildir store, which `MessageStore` refuses
 today; this mailbox on the snap, which sees neither our `/tmp` nor a home we give it.
 
-No Containerfile: CI's Fedora job is a container already. `version-matrix.md` may want one, for Debian.
+No Containerfile: CI's Fedora and Debian jobs are containers already.
