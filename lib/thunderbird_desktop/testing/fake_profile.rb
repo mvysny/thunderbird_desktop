@@ -93,6 +93,11 @@ module ThunderbirdDesktop
       # @return [String] its name, which a new profile's one has in English.
       CALENDAR_NAME = 'Home'
 
+      # @return [Hash{Symbol => Hash{String => String}}] by {Calendar::Unsearched#reason}, the
+      #   prefs Thunderbird writes for it; the strings are its own, where a user's choice is +true+.
+      UNSEARCHED = { not_stored: {}, switched_off: { 'disabled' => 'true', 'auto-enabled' => 'true' } }.freeze
+      private_constant :UNSEARCHED
+
       # @return [Profile] what {ThunderbirdDesktop.open} and {Drafts} take.
       attr_reader :profile
 
@@ -237,18 +242,22 @@ module ThunderbirdDesktop
         "#{CALENDAR}/#{id}"
       end
 
-      # Adds a network calendar without Offline Support. Thunderbird keeps the events
-      # of such a one in memory, so a search only names it:
+      # Adds a network calendar without Offline Support, or one that Thunderbird switched
+      # off after a failed login. A search finds no events of either, and lists it:
       #
       #   fake.unsearched_calendar('Family')
-      #   reader.calendar.search(limit: 5).unsearched_calendars  # => ["Family"]
+      #   fake.unsearched_calendar('Work', reason: :switched_off)
+      #   reader.calendar.unsearched_calendars.map(&:reason)  # => [:not_stored, :switched_off]
       #
       # @param name [String]
+      # @param reason [Symbol] {Calendar::Unsearched#reason}.
       # @return [void]
-      def unsearched_calendar(name)
+      # @raise [ArgumentError] for a reason that isn't one of the two.
+      def unsearched_calendar(name, reason: :not_stored)
+        prefs = UNSEARCHED[reason] or raise ArgumentError, "no such reason: #{reason.inspect}"
         id = "unsearched-calendar-#{@unsearched += 1}"
-        append_prefs("calendar.registry.#{id}.name" => name, "calendar.registry.#{id}.type" => 'caldav',
-                     "calendar.registry.#{id}.uri" => "https://dav.example.com/#{id}/")
+        append_prefs({ 'name' => name, 'type' => 'caldav', 'uri' => "https://dav.example.com/#{id}/", **prefs }
+                       .transform_keys { |pref| "calendar.registry.#{id}.#{pref}" })
       end
 
       private
