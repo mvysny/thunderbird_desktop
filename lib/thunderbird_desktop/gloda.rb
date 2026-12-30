@@ -81,14 +81,29 @@ module ThunderbirdDesktop
     ADDRESS_END = />|@[^\s<>,;"']+/
     private_constant :ADDRESS_END
 
+    # An address that a word follows, where a comma or the end belongs, so the
+    # last one in the header: the +@garden.example+ of
+    # +mira@lumo.example, tomas@garden.example Mira Koskinen+. One that stands in the
+    # name of another, +mira@lumo.example via List <list@x.example>+, isn't.
+    #
+    # @return [Regexp]
+    LAST_ADDRESS = /@[^\s<>,;"']+>?(?=\s+[^\s,;<(])(?![^,;<>@]*<[^\s<>@]+@)/
+    private_constant :LAST_ADDRESS
+
+    # A +c4recipients+ up to its {LAST_ADDRESS}. One in a quoted name doesn't count.
+    #
+    # @return [Regexp]
+    HEADER = /\A(?:(?<![^\s,;])"(?>(?:\\.|[^"\\<>])*)"|(?!#{LAST_ADDRESS}).)*+#{LAST_ADDRESS}/m
+    private_constant :HEADER
+
     # Whom each mail went to, by +To+, +Cc+ and +Bcc+ alike, where +c4recipients+
     # has the +To+ ones only. {#with_fresh_db}'s connection has it as a view:
     #
     #   db.execute('SELECT address, name FROM recipients WHERE messageID = 7')
     #   # => [["mira@lumo.example", "Mira Koskinen"], ["bob@x.example", "bob@x.example"]]
     #
-    # The address is lowercased. The name is the one in the first mail that had
-    # the address, or the address. A user who sent a mail to themselves too isn't in it, as
+    # The address is lowercased. The name is from the first mail that had the address,
+    # if the address book had none then, or is the address. A user who sent a mail to themselves too isn't in it, as
     # Gloda doesn't tell the author from the others.
     #
     # The CROSS JOIN has SQLite pick the people first, so that a condition on them
@@ -110,23 +125,40 @@ module ThunderbirdDesktop
     private_constant :RECIPIENTS
 
     # Removes the literal +undefined+ that Gloda writes at the end of
-    # +c3author+ / +c4recipients+, once for each person without a name in the
-    # address book:
+    # +c3author+ when the author isn't in the address book, and keeps the name
+    # that stands there when they are:
     #
-    #   Gloda.strip_undefined('Mira <mira@lumo.example>, bob@x.example undefined undefined')
-    #   # => "Mira <mira@lumo.example>, bob@x.example"
+    #   Gloda.strip_undefined('Mira <mira@lumo.example> undefined')  # => "Mira <mira@lumo.example>"
+    #   Gloda.strip_undefined('juha@x.example Juha Salo')            # => "juha@x.example Juha Salo"
     #
-    # Only what follows the last address is touched, so a person named
+    # Only what follows the address is touched, so a person named
     # "undefined" survives. A substring filter on the raw column needs no
     # stripping: the suffix never stops a substring from matching.
     #
-    # @param cell [String, nil] a +c3author+ or +c4recipients+ value.
+    # @param cell [String, nil] a +c3author+ value; {strip_names} is for +c4recipients+.
     # @return [String, nil] +cell+ without the suffix; +nil+ stays +nil+.
     def self.strip_undefined(cell)
       return cell unless cell&.match?(ADDRESS_END)
 
       *start, rest = cell.rpartition(ADDRESS_END)
       [*start, rest.gsub(/ undefined\b/, '')].join
+    end
+
+    # Removes the address-book names that Gloda writes at the end of
+    # +c4recipients+, an +undefined+ for each person without one:
+    #
+    #   Gloda.strip_names('Mira <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined Ilse Berg')
+    #   # => "Mira <mira@lumo.example>, tomas@garden.example"
+    #
+    # They would read as the last recipient's, and nothing tells whose they are:
+    # Ilse is in the mail's +Cc+. Such a name can be an address too.
+    #
+    # @param cell [String, nil] a +c4recipients+ value.
+    # @return [String, nil] the +To+ header's part of it; +nil+ stays +nil+.
+    def self.strip_names(cell)
+      return cell unless cell&.match?(ADDRESS_END)
+
+      cell[HEADER] || cell.rpartition(ADDRESS_END).first(2).join
     end
 
     # Folds the case of any script, where SQLite's +LIKE+ and +lower+ know only

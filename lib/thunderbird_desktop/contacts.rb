@@ -182,7 +182,7 @@ module ThunderbirdDesktop
           AND instr(lower(c.c4recipients), ?) > 0
       SQL
       in_to = cells.any? do |(cell)|
-        cell.to_s.scan(EMAIL_RE).any? { |email| email.downcase.split('@', 2).last == domain }
+        Gloda.strip_names(cell).to_s.scan(EMAIL_RE).any? { |email| email.downcase.split('@', 2).last == domain }
       end
       in_to || !db.get_first_value(<<~SQL, ["@#{domain}", "@#{domain}", SENT_PRIORITY]).nil?
         SELECT 1 FROM recipients r
@@ -222,7 +222,7 @@ module ThunderbirdDesktop
       SQL
       rows.filter_map do |id, recipients, priority|
         address, name = people[id]
-        next if recipients.to_s.scan(EMAIL_RE).any? { |email| email.casecmp?(address) }
+        next if Gloda.strip_names(recipients).to_s.scan(EMAIL_RE).any? { |email| email.casecmp?(address) }
 
         [address, name == address ? '' : clean_name(name), priority]
       end
@@ -251,8 +251,8 @@ module ThunderbirdDesktop
     def tally(rows, copied, needles)
       agg = Hash.new { |h, k| h[k] = { address: k, names: Hash.new(0), count: 0, sent: 0 } }
       found = rows.flat_map do |author, recipients, priority|
-        [author, recipients].flat_map do |cell|
-          extract(Gloda.strip_undefined(cell), needles).map { |address, name| [address, name, priority] }
+        [Gloda.strip_undefined(author), Gloda.strip_names(recipients)].flat_map do |cell|
+          extract(cell, needles).map { |address, name| [address, name, priority] }
         end
       end
       (found + copied).each do |address, name, priority|
@@ -276,7 +276,7 @@ module ThunderbirdDesktop
     # recipients). Tolerates the real-data noise: missing brackets, quoted
     # nicknames.
     #
-    # @param cell [String, nil] with {Gloda.strip_undefined} applied.
+    # @param cell [String, nil] without what Gloda adds, but for an author's name.
     # @param needles [Array<String>] {#fold}ed query terms.
     # @return [Array<Array(String, String)>] +[address_downcased, name]+
     #   per email token found (name +""+ when none survives cleaning).
@@ -285,7 +285,7 @@ module ThunderbirdDesktop
         folded = fold(entry)
         next [] unless needles.all? { |n| folded.include?(n) }
 
-        emails = entry.scan(EMAIL_RE)
+        emails = entry.scan(EMAIL_RE).uniq(&:downcase) # an author's card can have it for a name
         emails.map { |e| [e.downcase, entry_name(entry, emails.first)] }
       end
     end

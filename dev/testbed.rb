@@ -14,9 +14,9 @@ require_relative 'testbed/user_js'
 #   testbed.stop
 #
 # It writes only what Thunderbird takes as input: the preferences, the mail,
-# which a dovecot of its own serves, and the events, as an +.ics+. Thunderbird
-# itself, headless, writes the stores this gem reads, so the specs test against
-# those and not against our idea of them.
+# which a dovecot of its own serves, the events, as an +.ics+, and who to add to
+# the address book. Thunderbird itself, headless, writes the stores this gem reads,
+# so the specs test against those and not against our idea of them.
 #
 # Thunderbird keeps running until {#stop}, as it does when the gem is used.
 class Testbed
@@ -66,16 +66,18 @@ class Testbed
 
   # @param home [String]
   # @param account [Account]
+  # @param cards [Hash{String => String}] who is in the address book, a display name by address.
   # @param calendar [String, nil] iCalendar text, whose events go to the local
   #   calendar that every new profile has.
   # @param network_calendars [Array<NetworkCalendar>]
   # @param command [Array<String>] what starts Thunderbird, as +%w[flatpak run org.mozilla.thunderbird]+.
   # @param env [Hash{String => String}] what the command needs in its environment.
   # @param profile_dir [String] in +home+; a sandboxed Thunderbird doesn't see all of it.
-  def initialize(home:, account:, calendar: nil, network_calendars: [], command: ['thunderbird'],
+  def initialize(home:, account:, cards: {}, calendar: nil, network_calendars: [], command: ['thunderbird'],
                  env: {}, profile_dir: File.join(home, 'profile'))
     @home = home
     @account = account
+    @cards = cards
     @calendar = calendar
     @network_calendars = network_calendars
     @command = command
@@ -89,6 +91,8 @@ class Testbed
     FileUtils.mkdir_p(@profile_dir)
     File.write(File.join(@profile_dir, 'user.js'), UserJs.render(account: @account, port: @dovecot.port))
     @session = Session.start(home: @home, profile_dir: @profile_dir, command: @command, env: @env)
+    # First, as Gloda looks a person up while it indexes the mail, and not again.
+    run('add-cards.js', @cards)
     sync
     run('add-events.js', @calendar) if @calendar
     @network_calendars.each { subscribe(_1) }

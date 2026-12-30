@@ -49,7 +49,10 @@ describe 'a mailbox the installed Thunderbird wrote',
     )
     subscribed = [Testbed::NetworkCalendar.new(name: 'Work', ics: calendar('work'), offline: true),
                   Testbed::NetworkCalendar.new(name: 'Family', ics: calendar('family'), offline: false)]
-    @testbed = Testbed.start(home: @home, account:, calendar: calendar('home'), network_calendars: subscribed,
+    # Of a mail's first recipient, its Bcc one, and an author whose mail has no name.
+    cards = { 'mira@lumo-studio.example' => 'Mira Koskinen', 'noor@haddad.example' => 'noor@haddad.example',
+              'juha.salo@inbox.example' => 'Juha Salo' }
+    @testbed = Testbed.start(home: @home, account:, cards:, calendar: calendar('home'), network_calendars: subscribed,
                              **confinement)
     profile = ThunderbirdDesktop::Profile.discover(profile_dir: @testbed.profile_dir)
     @reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{@home}/snapshot")
@@ -130,7 +133,13 @@ describe 'a mailbox the installed Thunderbird wrote',
     assert_equal [['tomas@garden.example', nil, 1, 1]], people('tomas')
     # In a Cc and a Bcc.
     assert_equal [['ilse@berg.example', 'Ilse Berg', 1, 1]], people('ilse')
-    assert_equal [['noor@haddad.example', 'Noor Haddad', 1, 1]], people('noor')
+    assert_equal [['noor@haddad.example', nil, 1, 1]], people('noor') # her card's name is her address
+  end
+
+  it 'gives the name on a card to the author alone, as it can be any recipient\'s' do
+    assert_equal [['juha.salo@inbox.example', 'Juha Salo', 1, 0]], people('juha')
+    hit = @reader.mail.search(subject: 'lunch on friday', from: 'juha salo', limit: 5).hits.first
+    assert_equal ['juha.salo@inbox.example Juha Salo', 'Mira Koskinen <mira@lumo-studio.example>'], [hit.from, hit.to]
   end
 
   it 'tells the domains the user has sent mail to from those that only wrote' do

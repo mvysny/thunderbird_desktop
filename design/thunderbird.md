@@ -173,8 +173,14 @@ So search only when the file exists *and* the setting isn't known to be off
   `c3author` / `c4recipients`. It stands for the address-book name of a person without one, and Gloda
   appends these at the end, one per person, `Cc` and `Bcc` included, not after each address:
   `Mira <…>, Jana <…> undefined undefined`. The owner as author gets none, as a recipient one
-  (`GlodaFundAttr.sys.mjs`, and seen on 162.0-1.fc45, 2026-12-30). Both views strip it
-  through {ThunderbirdDesktop::Gloda.strip_undefined}.
+  (`GlodaFundAttr.sys.mjs`, and seen on 162.0-1.fc45, 2026-12-30).
+- **A person with a card has its display name there instead**, whatever the mail calls them:
+  `juha.salo@inbox.example Juha Salo` as author, and as recipients
+  `Mira <…>, tomas@garden.example Mira Koskinen undefined undefined noor@haddad.example`, where Mira's name seems to
+  be Tomas's, and the last is no recipient but what a `Bcc` person's card has for a name. An empty name leaves
+  only the space. The card is looked up while the mail is indexed (testbed, the same on 162.0-1.fc45 and
+  ESR 153.7.0, 2026-12-30). So {ThunderbirdDesktop::Gloda.strip_undefined} keeps an author's, and
+  {ThunderbirdDesktop::Gloda.strip_names} drops all of the recipients'. `contacts.name` is the card's too.
 - **`c4recipients` has the `To` header only**, no `Cc` and no `Bcc` (`_indexRecipients` in
   `GlodaFundAttr.sys.mjs`; of those Gloda adds a display name from the address book, if there is one). Their
   addresses are in `messageAttributes`: the attribute `involves` has a row per person of a message, whose `value`
