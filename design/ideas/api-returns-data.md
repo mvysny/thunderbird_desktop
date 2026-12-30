@@ -25,7 +25,7 @@ page.unsearched_trash   # => ["alex@novak.example"]
 
 reader.mail.folders                      # => [Folder(account:, path:, also:, role:, messages:, searched:)]
 reader.mail.read(id)                     # => Message, or nil
-reader.mail.raw(id)                      # => the stored bytes, for a reply's threading headers
+reader.mail.reply_to(id, all: false)     # => Reply(from:, to:, cc:, subject:, thread:, author:, own:), or nil
 reader.mail.attachment(id, '2.1')        # => Attachment(name:, content_type:, bytes:)
 
 reader.contacts.resolve('jon', limit: 5)
@@ -44,12 +44,16 @@ drafts.close                                    # deletes the files it staged
 ```
 
 - **Every error is a `ThunderbirdDesktop::Error`**: `AmbiguousProfile`, `Busy` (now `TornError`),
-  `EmptyIndex`, `UnknownFolder` and `FolderNotIndexed` (both carrying the folders), `NotDownloaded`,
-  `UnsupportedSchema`. Each message can be shown to a user; a caller that talks to a model words its own.
+  `EmptyIndex`, `UnknownFolder` and `FolderNotIndexed` (both carrying the folders), `UnsupportedSchema`,
+  beside `NotDownloaded`, `NotStored` and `NoMessageId`, which are there. Each message can be shown to a user;
+  a caller that talks to a model words its own.
 - **`EmptyIndex` is an error, not an empty page**: "nothing found" would claim something about mail that
   nobody could see.
 - **`health` is cheap.** It never builds the full-text index. Puri's setup checks open a snapshot by hand
   today for that very reason, and would be its first user.
+- **`reply_to` is `Reply.for`**, which is there, and only needs `reader.mail` to call it. Its value goes on to
+  `Drafts#reply` with a body. The caller vets the addresses, and decides whether to answer the user's own mail
+  (`own?`).
 - **The walk to an attachment moves here**, out of pikuri's `MailAttachmentRead.descend`: by handle, into a
   forward of a forward, with a detached or encrypted part as a typed error.
 - **Reading and drafting stay apart**, so a program that only reads never writes beside the profile.

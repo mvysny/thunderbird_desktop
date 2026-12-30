@@ -38,7 +38,7 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 
 ## Module map
 
-- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things; `DatabaseSnapshot` copies; `Gloda` (mail, contacts), `MessageStore` (raw messages) and `Calendar` read; `MailtoUri`, `ReplyDraft` and `IcsEvent` build a draft, which `Outbox` and `Launcher` open.
+- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things; `DatabaseSnapshot` copies; `Gloda` (mail, contacts), `MessageStore` (raw messages) and `Calendar` read; `Reply` works out whom a reply goes to; `MailtoUri`, `ReplyDraft` and `IcsEvent` build a draft, which `Outbox` and `Launcher` open.
 - `spec/thunderbird_desktop/` — on fixtures; needs no Thunderbird.
 - `spec/live/` — against this machine's Thunderbird.
 
