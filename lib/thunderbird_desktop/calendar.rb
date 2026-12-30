@@ -58,6 +58,10 @@ module ThunderbirdDesktop
     #   for the master, same as {ALL_DAY_FLAG}.
     RECURRENCE_FLAG = 16
 
+    # @return [Integer] seconds.
+    DAY = 86_400
+    private_constant :DAY
+
     # One search result: a single event, or one occurrence of a series.
     #
     # @!attribute [r] id
@@ -399,7 +403,9 @@ module ThunderbirdDesktop
       filters = []
       binds = []
       # An end is exclusive, so it has to be past +after+; a start may be on it.
-      { 'max(event_start + 1, coalesce(event_end, event_start)) >' => after,
+      # A whole day is one also without an end, as in #build_event.
+      shortest = "CASE WHEN flags & #{ALL_DAY_FLAG} != 0 THEN #{DAY * 1_000_000} ELSE 1 END"
+      { "max(event_start + #{shortest}, coalesce(event_end, event_start)) >" => after,
         'event_start <=' => before }.each do |compared, bound|
         next unless bound
 
@@ -463,16 +469,15 @@ module ThunderbirdDesktop
 
       after = frame(hit, after)
       before = frame(hit, before)
-      duration = hit[:finish] ? hit[:finish] - hit[:start] : 0
-      # The first second to start in and still end past +after+.
-      from = after && duration.positive? ? Time.at((after - duration).to_i + 1).utc : after
-      recurrence(hit, cal_id, series)
-        .starts(after: from, before: before || (after + Recurrence::MAX_SPAN), limit: (limit if after))
-        .map { |start| starting_at(hit, start) }
+      rec = recurrence(hit, cal_id, series)
+      limit = nil unless after
+      rec.starts(after:, before: before || (after + Recurrence::MAX_SPAN), limit:, lasting: lasting(hit))
+         .map { |start| starting_at(hit, start, rec) }
     rescue Recurrence::Unexpandable => e
       log_unexpandable(cal_id, e)
       stored = at_stored_date(hit, cal_id, series)
-      overlaps = (from.nil? || hit[:start] >= from) && (before.nil? || hit[:start] <= before)
+      overlaps = (after.nil? || hit[:start] >= after || hit[:start] + lasting(hit) > after) &&
+                 (before.nil? || hit[:start] <= before)
       overlaps && !stored[:gone] ? [stored] : []
     end
 
@@ -492,12 +497,13 @@ module ThunderbirdDesktop
       return unless master && master[:start]
 
       begin
-        start = recurrence(master, master[:cal_id], series).starts(after: original, before: original).first
+        rec = recurrence(master, master[:cal_id], series)
+        start = rec.starts(after: original, before: original).first
+        start && starting_at(master, start, rec)
       rescue Recurrence::Unexpandable => e
         log_unexpandable(master[:cal_id], e)
-        start = original if master[:start] == original
+        at_stored_date(master, master[:cal_id], series) if master[:start] == original
       end
-      start && starting_at(master, start)
     end
 
     # @param hit [Hash] the hit of a master that {Recurrence} won't expand.
@@ -507,7 +513,7 @@ module ThunderbirdDesktop
     #   edited, as then it has a row of its own.
     def at_stored_date(hit, cal_id, series)
       edited = series.last[[cal_id, hit[:uid]]]&.include?(hit[:start].to_i)
-      edited ? hit.merge(gone: true) : starting_at(hit, hit[:start])
+      edited ? hit.merge(gone: true) : hit.merge(id: id_of(cal_id, hit[:uid], hit[:start]))
     end
 
     # A master's hit dated at the series' current occurrence: the first on
@@ -532,10 +538,8 @@ module ThunderbirdDesktop
       today = frame(hit, today)
       rec = recurrence(hit, cal_id, series)
       start = rec.starts(after: today, before: nil).first || rec.starts(after: nil, before: today - 1).last
-      return starting_at(hit, start) if start
-
-      first = rec.starts(after: hit[:start], before: hit[:start]).first
-      first ? starting_at(hit, first) : hit.merge(gone: true)
+      start ||= rec.starts(after: hit[:start], before: hit[:start]).first
+      start ? starting_at(hit, start, rec) : hit.merge(gone: true)
     rescue Recurrence::Unexpandable => e
       log_unexpandable(cal_id, e)
       at_stored_date(hit, cal_id, series)
@@ -572,11 +576,16 @@ module ThunderbirdDesktop
 
     # @param hit [Hash] a master's.
     # @param start [Time]
-    # @return [Hash] its occurrence at +start+: with that one's id, and as long.
-    def starting_at(hit, start)
-      duration = hit[:finish] - hit[:start] if hit[:finish]
-      hit.merge(id: id_of(hit[:cal_id], hit[:uid], start), start: start, finish: duration && (start + duration))
+    # @param rec [Recurrence] its series.
+    # @return [Hash] its occurrence at +start+: with that one's id and end.
+    def starting_at(hit, start, rec)
+      finish = rec.finish(start, lasting(hit)) if hit[:finish]
+      hit.merge(id: id_of(hit[:cal_id], hit[:uid], start), start:, finish:)
     end
+
+    # @param hit [Hash] a dated hit.
+    # @return [Numeric] seconds; 0 without an end.
+    def lasting(hit) = hit[:finish] ? hit[:finish] - hit[:start] : 0
 
     # @param cal_id [String]
     # @param uid [String]
@@ -707,10 +716,14 @@ module ThunderbirdDesktop
     #   the ranking hangs keys of its own on it.
     def build_event(row)
       uid, title, start_us, end_us, start_tz, finish_tz, flags, recurrence_id, cal_id = row
+      start = to_time(start_us)
+      finish = to_time(end_us)
+      all_day = (flags.to_i & ALL_DAY_FLAG) != 0
+      # Some programs write a one-day event's end as its start, and Thunderbird stores that.
+      finish = [finish, start + DAY].compact.max if all_day && start
       {
         id: id_of(cal_id, uid, to_time(recurrence_id)), cal_id:, uid:, title:,
-        start: to_time(start_us), finish: to_time(end_us), start_tz:, finish_tz:,
-        all_day: (flags.to_i & ALL_DAY_FLAG) != 0,
+        start:, finish:, start_tz:, finish_tz:, all_day:,
         recurring: (flags.to_i & RECURRENCE_FLAG) != 0
       }
     end

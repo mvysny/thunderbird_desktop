@@ -416,6 +416,47 @@ describe ThunderbirdDesktop::Calendar do
     ENV['TZ'] = old_tz
   end
 
+  it 'takes a whole-day event without an end, or that ends as it starts, for one day' do
+    day = Time.utc(2027, 1, 18)
+    with_fake do |fake, cal|
+      insert_event(fake, 'null', 'Birthday', day, nil, tz: 'floating', flags: 8)
+      insert_event(fake, 'same', 'Birthday', day, day, tz: 'floating', flags: 8)
+      # A series of them, a week earlier; and a timed one without a length, which stays an instant.
+      insert_event(fake, 'weekly', 'Birthday', day - (7 * 86_400), day - (7 * 86_400), tz: 'floating', flags: 24)
+      insert(fake, 'cal_recurrence', item_id: 'weekly', icalString: 'RRULE:FREQ=WEEKLY')
+      insert_event(fake, 'instant', 'Reminder', Time.local(2027, 1, 18), Time.local(2027, 1, 18))
+      found = lambda do |mday|
+        cal.search(limit: 9, after: Time.local(2027, 1, mday, 12), before: Time.local(2027, 1, mday, 13)).hits
+      end
+      assert_equal(%w[null same weekly], found[18].map { bare(_1) }.sort)
+      assert_equal([day + 86_400], found[18].map(&:finish).uniq)
+      assert_equal([day + 86_400], found[18].map { cal.read(_1.id).finish }.uniq)
+      assert_empty found[17]
+      assert_empty found[19]
+    end
+  end
+
+  it 'ends an overnight occurrence by the clock on the wall, also when the clocks change that night' do
+    with_fake do |fake, cal|
+      # 22:00 to 06:00 in Helsinki, which is 04:00 UTC in winter and 03:00 in summer.
+      fake.event(id: 'shift', title: 'Shift', start: Time.utc(2027, 1, 4, 20), finish: Time.utc(2027, 1, 5, 4),
+                 tz: 'Europe/Helsinki', repeats: 'FREQ=DAILY')
+      found = lambda do |*from|
+        after = Time.utc(*from)
+        cal.search(limit: 9, after:, before: after + 900).hits.map { |h| [h.start, h.finish, cal.read(h.id).finish] }
+      end
+      # The night of nine hours.
+      long = Time.utc(2027, 10, 31, 4)
+      assert_equal [[Time.utc(2027, 10, 30, 19), long, long]], found[2027, 10, 31, 3, 15]
+      assert_empty found[2027, 10, 31, 4]
+      # The night of seven.
+      short = Time.utc(2027, 3, 28, 3)
+      assert_equal [[Time.utc(2027, 3, 27, 20), short, short]], found[2027, 3, 28, 2, 30]
+      assert_empty found[2027, 3, 28, 3, 0]
+      assert_empty found[2027, 3, 28, 3, 30]
+    end
+  end
+
   it 'lists a long series for two years from an after, whatever its length' do
     with_fake do |fake, cal|
       start = Time.utc(2020, 1, 1)
@@ -584,6 +625,7 @@ describe ThunderbirdDesktop::Calendar do
         user_pref("calendar.registry.plain.cache.enabled", false);
         user_pref("calendar.registry.plain.name", "Family \\"us\\"");
         user_pref("calendar.registry.plain.type", "caldav");
+        user_pref("calendar.registry.plain.uri", "https://dav.example.com/us/");
         user_pref("calendar.registry.addon.name", "Always cached by its add-on");
         user_pref("calendar.registry.addon.type", "ext-calendar");
         user_pref("calendar.registry.off.name", "Switched off");
@@ -593,6 +635,11 @@ describe ThunderbirdDesktop::Calendar do
         user_pref("calendar.registry.failed.type", "caldav");
         user_pref("calendar.registry.failed.disabled", "true");
         user_pref("calendar.registry.nameless.type", "ics");
+        user_pref("calendar.registry.nameless.uri", "https://example.com/a.ics");
+        user_pref("calendar.registry.leftover.refreshInterval", "30");
+        user_pref("calendar.registry.typeless.uri", "https://example.com/b.ics");
+        user_pref("calendar.registry.nowhere.type", "caldav");
+        user_pref("calendar.registry.nowhere.uri", "");
       JS
       fake.event(id: 'a', title: 'A', start: ten)
       %w[cached addon removed].each_with_index { |cal_id, i| insert_event(fake, cal_id, 'B', ten + 1 + i, cal_id:) }

@@ -84,6 +84,15 @@ describe ThunderbirdDesktop::Recurrence do
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 10
   end
 
+  it 'finds what is still under way, without counting what is over towards the limit' do
+    series = Recurrence.new(start: Time.utc(2027, 1, 4, 20), tz: 'Europe/Helsinki', lines: ['RRULE:FREQ=DAILY'],
+                            overridden: Set.new)
+    nights = ->(after) { series.starts(after:, before: after + (5 * 86_400), limit: 2, lasting: 8 * 3600) }
+    assert_equal [Time.utc(2027, 10, 30, 19), Time.utc(2027, 10, 31, 20)], nights[Time.utc(2027, 10, 31, 3, 59, 59)]
+    assert_equal [Time.utc(2027, 10, 31, 20), Time.utc(2027, 11, 1, 20)], nights[Time.utc(2027, 10, 31, 4)]
+    assert_equal Time.utc(2027, 10, 31, 4), series.finish(Time.utc(2027, 10, 30, 19), 8 * 3600)
+  end
+
   it 'expands a rule falling several times a day, up to hourly' do
     day = { start: Time.utc(2026, 1, 1, 8), tz: 'UTC', after: Time.utc(2026, 1, 2),
             before: Time.utc(2026, 1, 2, 23, 59) }

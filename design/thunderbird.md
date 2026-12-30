@@ -400,7 +400,10 @@ start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search na
   512=recurrence-id-all-day. **All-day = bit 8** — airtight (a clean diagonal:
   126 rows, `flags&8` ⟺ midnight-aligned start ⟺ `tz=floating`, zero
   off-diagonal). All-day DTEND is iCal **exclusive** (1-day event spans exactly
-  1 day), so render `[start, end − 1 day]` and don't zone-convert.
+  1 day), so render `[start, end − 1 day]` and don't zone-convert. An event without a DTEND is stored
+  with one, a day after an all-day start; an all-day DTEND that equals its DTSTART, which RFC 5545
+  forbids, is stored as it is (source of 162.0, `CalEvent.sys.mjs`, 2026-12-30). `Calendar` takes
+  that for one day.
 - `ical_status`, `priority`, `privacy`, recurrence fields. **`recurrence_id`**
   is the fold key: a recurring series is stored as a *master* row
   (`recurrence_id` NULL, `flags & 16` set, RRULE in `cal_recurrence`) **plus one
@@ -418,6 +421,10 @@ start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search na
   instant it replaces, so the expansion drops that date and the row reports it
   (`D_recurrence_expansion`). It stays the same however often the occurrence is
   moved, so a hit's id names the occurrence by it.
+- An occurrence ends at its start's **wall clock** plus the master's length in elapsed time, so a 22:00–06:00
+  shift ends at 06:00 also on the nights the clocks change (source of 162.0, `createProxy` in `CalEvent.sys.mjs`,
+  its `Ical.sys.mjs` run on both nights, 2026-12-30). `Recurrence#finish` does the same. So where the *first*
+  night is the one of nine hours, every occurrence ends at 07:00, in Thunderbird too.
 
 Companions: `cal_todos` (VTODO, same shape); `cal_properties(item_id, key,
 value, recurrence_id, recurrence_id_tz, cal_id)` (DESCRIPTION, LOCATION, …), where an

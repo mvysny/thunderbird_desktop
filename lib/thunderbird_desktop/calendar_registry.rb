@@ -43,18 +43,23 @@ module ThunderbirdDesktop
 
     # The calendars whose events Thunderbird keeps in memory only, so that no search
     # sees them. One the user switched off is left out, as Thunderbird doesn't show
-    # its events either.
+    # its events either; so is one without a type or an address, left of a calendar
+    # that is gone, which Thunderbird deletes at its next start.
     #
     # @param stored [Array<String>] the ids of those with events in a store. They
     #   are searched whatever +prefs.js+ says: an add-on's calendar can be one that
     #   is always cached, which only the add-on's code tells.
     # @return [Array<String>] their names.
     def unsearched(stored)
-      @calendars.except(*stored).reject { |_, prefs| on_disk?(prefs) || switched_off?(prefs) }
+      @calendars.except(*stored).reject { |_, prefs| leftover?(prefs) || on_disk?(prefs) || switched_off?(prefs) }
                 .map { |id, prefs| prefs['name'] || id }.uniq
     end
 
     private
+
+    # @param prefs [Hash{String => Object}]
+    # @return [Boolean]
+    def leftover?(prefs) = prefs.values_at('type', 'uri').any? { |value| value.to_s.empty? }
 
     # @param prefs [Hash{String => Object}]
     # @return [Boolean]

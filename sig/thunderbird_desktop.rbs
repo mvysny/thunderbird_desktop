@@ -1675,6 +1675,7 @@ module ThunderbirdDesktop
   class Calendar
     ALL_DAY_FLAG: Integer
     RECURRENCE_FLAG: Integer
+    DAY: Integer
     ID: Regexp
 
     # _@param_ `profile` — a store it doesn't have is left out until it does, as Thunderbird can create one at any time.
@@ -1914,8 +1915,15 @@ module ThunderbirdDesktop
     # 
     # _@param_ `start`
     # 
-    # _@return_ — its occurrence at +start+: with that one's id, and as long.
-    def starting_at: (::Hash[untyped, untyped] hit, Time start) -> ::Hash[untyped, untyped]
+    # _@param_ `rec` — its series.
+    # 
+    # _@return_ — its occurrence at +start+: with that one's id and end.
+    def starting_at: (::Hash[untyped, untyped] hit, Time start, Recurrence rec) -> ::Hash[untyped, untyped]
+
+    # _@param_ `hit` — a dated hit.
+    # 
+    # _@return_ — seconds; 0 without an end.
+    def lasting: (::Hash[untyped, untyped] hit) -> Numeric
 
     # _@param_ `cal_id`
     # 
@@ -2908,8 +2916,25 @@ module ThunderbirdDesktop
     # 
     # _@param_ `limit` — only that many, the earliest.
     # 
+    # _@param_ `lasting` — how many seconds the series' event takes; with it, those are found too that start before +after+ and {#finish} past it.
+    # 
     # _@return_ — UTC start instants, ascending.
-    def starts: (after: Time?, before: Time?, ?limit: Integer?) -> ::Array[Time]
+    def starts: (
+                  after: Time?,
+                  before: Time?,
+                  ?limit: Integer?,
+                  ?lasting: Numeric
+                ) -> ::Array[Time]
+
+    # When an occurrence ends, by the clock on the wall as Thunderbird has it: a
+    # shift from 22:00 to 06:00 ends at 06:00 also on the night the clocks change.
+    # 
+    # _@param_ `start` — one of {#starts}.
+    # 
+    # _@param_ `lasting` — how many seconds the series' event takes.
+    # 
+    # _@return_ — in UTC.
+    def finish: (Time start, Numeric lasting) -> Time
 
     # _@param_ `from`
     # 
@@ -3648,12 +3673,16 @@ module ThunderbirdDesktop
 
     # The calendars whose events Thunderbird keeps in memory only, so that no search
     # sees them. One the user switched off is left out, as Thunderbird doesn't show
-    # its events either.
+    # its events either; so is one without a type or an address, left of a calendar
+    # that is gone, which Thunderbird deletes at its next start.
     # 
     # _@param_ `stored` — the ids of those with events in a store. They are searched whatever +prefs.js+ says: an add-on's calendar can be one that is always cached, which only the add-on's code tells.
     # 
     # _@return_ — their names.
     def unsearched: (::Array[String] stored) -> ::Array[String]
+
+    # _@param_ `prefs`
+    def leftover?: (::Hash[String, Object] prefs) -> bool
 
     # _@param_ `prefs`
     def on_disk?: (::Hash[String, Object] prefs) -> bool

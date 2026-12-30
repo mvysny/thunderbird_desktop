@@ -117,19 +117,30 @@ module ThunderbirdDesktop
     # @param before [Time, nil] inclusive upper bound; at least one of the two.
     #   Without the other, the window is {MAX_SPAN} long.
     # @param limit [Integer, nil] only that many, the earliest.
+    # @param lasting [Numeric] how many seconds the series' event takes; with it,
+    #   those are found too that start before +after+ and {#finish} past it.
     # @return [Array<Time>] UTC start instants, ascending.
-    def starts(after:, before:, limit: nil)
-      from, to = window(after, before)
+    def starts(after:, before:, limit: nil, lasting: 0)
+      # The slack is for a night that a clock change makes longer.
+      from, to = window(after && lasting.positive? ? after - lasting - SLACK : after, before)
       found = []
       while from <= to
         upto = @counted ? to : [to, from + MAX_SPAN].min
-        found |= expand(from, upto)
+        found |= expand(from, upto).select { |t| after.nil? || t >= after || finish(t, lasting) > after }
         break if upto == to || (limit && found.size >= limit)
 
         from = upto
       end
       limit ? found.first(limit) : found
     end
+
+    # When an occurrence ends, by the clock on the wall as Thunderbird has it: a
+    # shift from 22:00 to 06:00 ends at 06:00 also on the night the clocks change.
+    #
+    # @param start [Time] one of {#starts}.
+    # @param lasting [Numeric] how many seconds the series' event takes.
+    # @return [Time] in UTC.
+    def finish(start, lasting) = instant_of(wall_of(start, @zone) + lasting, @zone)
 
     private
 
