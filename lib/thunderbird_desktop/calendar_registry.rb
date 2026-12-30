@@ -2,9 +2,10 @@
 
 module ThunderbirdDesktop
   # The calendars the user has in Thunderbird, by +prefs.js+: what each is called,
-  # and whether its events are on disk.
+  # and whether Thunderbird shows its events and has them on disk.
   #
   #   registry = CalendarRegistry.read(profile)
+  #   registry.shown?('5e0c1bd0-…')        # => true, unless switched off or removed
   #   registry.name('5e0c1bd0-…')          # => "Work"
   #   registry.unsearched(['5e0c1bd0-…'])  # => ["Family"], a CalDAV one without Offline Support
   #
@@ -38,8 +39,16 @@ module ThunderbirdDesktop
     end
 
     # @param id [String] a store's +cal_id+.
-    # @return [String, nil] +nil+ for a calendar that was removed.
-    def name(id) = @calendars.dig(id, 'name')
+    # @return [Boolean] whether Thunderbird shows its events: not of a calendar that
+    #   was switched off or removed, whose rows can still be in the store.
+    def shown?(id)
+      prefs = @calendars[id]
+      !prefs.nil? && !leftover?(prefs) && !switched_off?(prefs)
+    end
+
+    # @param id [String] a store's +cal_id+.
+    # @return [String] the id itself for a calendar without a name.
+    def name(id) = @calendars.dig(id, 'name') || id
 
     # The calendars whose events Thunderbird keeps in memory only, so that no search
     # sees them. One the user switched off is left out, as Thunderbird doesn't show
@@ -52,7 +61,7 @@ module ThunderbirdDesktop
     # @return [Array<String>] their names.
     def unsearched(stored)
       @calendars.except(*stored).reject { |_, prefs| leftover?(prefs) || on_disk?(prefs) || switched_off?(prefs) }
-                .map { |id, prefs| prefs['name'] || id }.uniq
+                .map { |id, _| name(id) }.uniq
     end
 
     private

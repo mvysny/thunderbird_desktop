@@ -16,6 +16,8 @@ const [ics, resolve] = arguments;
   const calendar = local();
   // It is off until the user turns it on.
   calendar.setProperty("disabled", false);
+  // By itself it saves that to prefs.js, which the gem goes by, only a moment later.
+  Services.prefs.savePrefFile(null);
 
   // Puts an edited occurrence into its series. It only logs what it can't read.
   const parser = new CalIcsParser();

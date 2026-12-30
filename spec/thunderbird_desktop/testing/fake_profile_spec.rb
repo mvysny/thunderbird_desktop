@@ -172,6 +172,23 @@ describe ThunderbirdDesktop::Testing::FakeProfile do
     end
   end
 
+  it 'has guests who replied, or not, and an organizer' do
+    with_fake do |fake, reader|
+      id = fake.event(title: 'Review', start: Time.utc(2026, 10, 21, 7), organizer: 'Ann Boss <ann@acme.example>',
+                      attendees: ['"Vysny, Martin" <martin@example.com>',
+                                  { address: 'jon@acme.example', status: 'TENTATIVE', role: 'OPT-PARTICIPANT' },
+                                  { address: 'Room 3 <room3@acme.example>', status: nil, cutype: 'RESOURCE' }])
+      guests = reader.calendar.read(id).attendees.map { _1.to_h.values }
+      assert_equal [['Ann Boss', 'ann@acme.example', nil, nil, nil, true],
+                    ['Vysny, Martin', 'martin@example.com', 'ACCEPTED', 'REQ-PARTICIPANT', nil, false],
+                    ['jon@acme.example', 'jon@acme.example', 'TENTATIVE', 'OPT-PARTICIPANT', nil, false],
+                    ['Room 3', 'room3@acme.example', nil, 'REQ-PARTICIPANT', 'RESOURCE', false]], guests
+      assert_raises(ArgumentError) do
+        fake.event(title: 'Typo', start: Time.utc(2026), attendees: [{ address: 'a@x.example', reply: 'DECLINED' }])
+      end
+    end
+  end
+
   it 'names a calendar that no search sees' do
     with_fake do |fake, reader|
       fake.event(title: 'Standup', start: Time.utc(2026, 10, 21))

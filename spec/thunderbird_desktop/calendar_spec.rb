@@ -48,6 +48,13 @@ describe ThunderbirdDesktop::Calendar do
                                event_end_tz: tz, flags:, ical_status:, **more)
   end
 
+  # Has Thunderbird's settings name another calendar; a later value for one wins.
+  def register(fake, id, **prefs)
+    prefs = { name: id, type: 'storage', uri: 'moz-storage-calendar://', **prefs }
+    lines = prefs.map { |name, value| "user_pref(\"calendar.registry.#{id}.#{name}\", #{value.inspect});\n" }
+    File.write(fake.profile.prefs_path, lines.join, mode: 'a')
+  end
+
   def with_calendar
     with_fake do |fake, cal|
       fake.event(id: 'e1', title: 'Team standup', start: E1, finish: E1 + 1800, tz: 'Europe/Helsinki',
@@ -348,6 +355,7 @@ describe ThunderbirdDesktop::Calendar do
       insert_event(fake, 'sync', 'Sync', at[15, 9], recurrence_id: at[15, 9])
       located[nil, recurrence_id: at[15, 9]]
       # The same UID in another calendar.
+      register(fake, 'other')
       insert_event(fake, 'sync', 'Copy', at[2, 9], cal_id: 'other')
       located['Elsewhere', cal_id: 'other']
       hits = cal.search(query: '', limit: 9, after: Time.utc(2026, 12, 1), before: Time.utc(2026, 12, 23)).hits
@@ -547,6 +555,7 @@ describe ThunderbirdDesktop::Calendar do
     ten = Time.utc(2027, 1, 5, 10)
     with_fake do |fake, cal|
       fake.event(id: 'u/1', title: 'Old plan', start: ten)
+      register(fake, 'other')
       insert_event(fake, 'u/1', 'New plan', ten + 14_400, flags: 16, cal_id: 'other')
       insert(fake, 'cal_recurrence', item_id: 'u/1', icalString: 'RRULE:FREQ=WEEKLY', cal_id: 'other')
       [{ after: ten, before: ten + 86_400 }, { now: ten }].each do |range|
@@ -622,17 +631,21 @@ describe ThunderbirdDesktop::Calendar do
         user_pref("calendar.registry.cached.cache.enabled", true);
         user_pref("calendar.registry.cached.name", "Töissä");
         user_pref("calendar.registry.cached.type", "caldav");
+        user_pref("calendar.registry.cached.uri", "https://dav.example.com/work/");
         user_pref("calendar.registry.plain.cache.enabled", false);
         user_pref("calendar.registry.plain.name", "Family \\"us\\"");
         user_pref("calendar.registry.plain.type", "caldav");
         user_pref("calendar.registry.plain.uri", "https://dav.example.com/us/");
         user_pref("calendar.registry.addon.name", "Always cached by its add-on");
         user_pref("calendar.registry.addon.type", "ext-calendar");
+        user_pref("calendar.registry.addon.uri", "https://example.com/addon/");
         user_pref("calendar.registry.off.name", "Switched off");
         user_pref("calendar.registry.off.type", "ics");
+        user_pref("calendar.registry.off.uri", "https://example.com/off.ics");
         user_pref("calendar.registry.off.disabled", true);
         user_pref("calendar.registry.failed.name", "Switched off by Thunderbird");
         user_pref("calendar.registry.failed.type", "caldav");
+        user_pref("calendar.registry.failed.uri", "https://dav.example.com/failed/");
         user_pref("calendar.registry.failed.disabled", "true");
         user_pref("calendar.registry.nameless.type", "ics");
         user_pref("calendar.registry.nameless.uri", "https://example.com/a.ics");
@@ -642,15 +655,44 @@ describe ThunderbirdDesktop::Calendar do
         user_pref("calendar.registry.nowhere.uri", "");
       JS
       fake.event(id: 'a', title: 'A', start: ten)
-      %w[cached addon removed].each_with_index { |cal_id, i| insert_event(fake, cal_id, 'B', ten + 1 + i, cal_id:) }
+      %w[cached addon].each_with_index { |cal_id, i| insert_event(fake, cal_id, 'B', ten + 1 + i, cal_id:) }
       page = cal.search(after: ten, limit: 9)
-      names = ['Home', 'Töissä', 'Always cached by its add-on', nil]
+      names = ['Home', 'Töissä', 'Always cached by its add-on']
       assert_equal [names, ['Family "us"', 'nameless']], [page.hits.map(&:calendar), page.unsearched_calendars]
       assert_equal(names, page.hits.map { cal.read(_1.id).calendar })
       assert_equal ['Family "us"', 'nameless'], cal.search(query: 'nothing', limit: 9).unsearched_calendars
-      File.delete(fake.profile.prefs_path)
-      page = cal.search(limit: 9)
-      assert_equal [[nil] * 4, []], [page.hits.map(&:calendar), page.unsearched_calendars]
+      # One without a name that has its events on disk.
+      insert_event(fake, 'n', 'Nameless', ten, cal_id: 'nameless')
+      assert_equal 'nameless', cal.search(query: 'nameless', limit: 9).hits.first.calendar
+    end
+  end
+
+  it "finds nothing in a calendar that Thunderbird doesn't show" do
+    ten = Time.utc(2027, 1, 5, 10)
+    with_fake do |fake, cal|
+      fake.event(id: 'a', title: 'Dinner after a team call', start: ten)
+      register(fake, 'off')
+      # As Thunderbird writes it, by the user's choice and after a failure; the last is
+      # left of a calendar that is gone.
+      [{ disabled: true }, { disabled: 'true' }, { uri: '' }].each_with_index do |prefs, i|
+        uid = "e#{i}"
+        insert_event(fake, uid, 'Team dinner', ten, cal_id: 'off')
+        register(fake, 'off', disabled: false)
+        assert_equal ['off', i + 2], [cal.read("off/#{uid}").calendar, cal.event_count]
+        assert_equal ['Team dinner'], cal.search(query: 'team dinner', limit: 9).hits.map(&:title).uniq
+
+        register(fake, 'off', **prefs)
+        # Nor does its better match hide the other, or count as more.
+        [{ query: 'team dinner' }, { after: ten }, {}].each do |args|
+          page = cal.search(limit: 1, **args)
+          assert_equal [['a'], false], [page.hits.map { bare(_1) }, page.more?], [prefs, args].inspect
+        end
+        assert_equal [nil, 1], [cal.read("off/#{uid}"), cal.event_count]
+      end
+
+      insert_event(fake, 'gone', 'Team dinner', ten, cal_id: 'removed')
+      assert_equal(['a'], cal.search(limit: 9).hits.map { bare(_1) })
+      assert_nil cal.read('removed/gone')
     end
   end
 

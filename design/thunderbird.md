@@ -373,10 +373,17 @@ real events on that version finds it, and CI meets 24 when Fedora ships 163.
 
 **Which calendars are on disk** (source of 162.0, `CalCalendarManager.sys.mjs`, 2026-12-30): a `storage` one, and
 one with `cache.enabled`. So is any whose provider sets `cache.always`, an add-on's say, which `prefs.js` doesn't
-tell; its events in the store do. Turning Offline Support on or off gives the calendar a new id, so no rows of
-before count for it. A `disabled` one shows no events in Thunderbird; the pref is `true`, or the string `"true"`
-when Thunderbird switched it off after a failure. Without a `type` and a `uri` a calendar is dropped at the next
+tell; its events in the store do. Without a `type` and a `uri` a calendar is dropped at the next
 start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search names what it didn't see.
+
+**Which rows count** (the same source, with `CalStorageModelBase.sys.mjs`): those of a calendar in `prefs.js` that
+isn't `disabled`, as a `disabled` one shows no events in Thunderbird but keeps its rows. The pref is `true`, or the
+string `"true"` when Thunderbird switched it off after a failure; one whose add-on is missing is `disabled` too.
+Turning Offline Support on or off removes the calendar and adds it under a new id. A removed one is out of
+`prefs.js` at once, while its rows are deleted in the background, where a failure is only logged. So the rows of an
+id that `prefs.js` doesn't have are leftovers, and counted they could show events twice. Seen on 162.0 from Fedora
+(testbed, 2026-12-30): right after the switch the old rows were gone; switching a calendar off reached `prefs.js` a
+moment later, not at once.
 
 `cal_events` is normalized columns, not opaque ICS:
 

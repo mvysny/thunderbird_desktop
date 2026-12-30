@@ -157,6 +157,7 @@ change in any release; most of it is marked `@api private`.
   accounts*. It is on by default, but not in Fedora's package.
 - For calendars: events kept on disk, so a local calendar, or a network one with *Offline Support* on. A search
   names the others.
+  One that you switched off in Thunderbird isn't searched, nor named.
 
 ## Why is my mail not found?
 
