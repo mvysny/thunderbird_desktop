@@ -9,42 +9,20 @@ require 'sqlite3'
 describe ThunderbirdDesktop::Gloda do
   Gloda = ThunderbirdDesktop::Gloda unless defined?(Gloda)
 
-  def make_gloda(dir, rows: 1)
-    path = File.join(dir, 'global-messages-db.sqlite')
-    db = SQLite3::Database.new(path)
-    db.execute_batch(<<~SQL)
-      CREATE TABLE messagesText_content(docid INTEGER PRIMARY KEY, c0body, c1subject, c2attachmentNames, c3author, c4recipients);
-      CREATE TABLE messages(id INTEGER PRIMARY KEY, folderID INTEGER, date INTEGER, headerMessageID TEXT, deleted INTEGER);
-      CREATE TABLE folderLocations(id INTEGER PRIMARY KEY, folderURI TEXT, dirtyStatus INTEGER, name TEXT, indexingPriority INTEGER);
-    SQL
-    rows.times do |i|
-      db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
-                 [i + 1, "body #{i}", 'subj', '', 'a@x', 'me@x'])
-      db.execute('INSERT INTO messages VALUES (?,?,?,?,?)', [i + 1, 1, 1_600_000_000_000_000, "<#{i}@x>", 0])
-    end
-    db.close
-    path
-  end
-
-  # Simulate Thunderbird indexing a new message into the live file, which bumps
-  # the change counter the freshness check reads.
-  def add_message(dir, id, body: 'a zebra appeared')
-    src = SQLite3::Database.new(File.join(dir, 'global-messages-db.sqlite'))
-    src.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)', [id, body, 'Z', '', 'Eve', 'me'])
-    src.execute('INSERT INTO messages VALUES (?,1,1600000000000000,?,0)', [id, "<#{id}@x>"])
-    src.close
-  end
-
-  def with_gloda(**options)
+  # Yields the index of a FakeProfile with +rows+ mails, and the profile, where
+  # another mail moves the generation the freshness check reads.
+  def with_gloda(rows: 1)
     Dir.mktmpdir do |dir|
-      gloda = Gloda.new(gloda_path: make_gloda(dir, **options), cache_dir: File.join(dir, 'cache'))
-      begin
-        yield gloda, dir
-      ensure
-        gloda.close
-      end
+      fake = ThunderbirdDesktop::Testing::FakeProfile.new(File.join(dir, 'profile'))
+      rows.times { |i| fake.mail(from: 'a@x.example', subject: 'subj', body: "body #{i}") }
+      gloda = Gloda.new(gloda_path: fake.profile.gloda_path, cache_dir: File.join(dir, 'cache'))
+      yield gloda, fake
+    ensure
+      gloda&.close
     end
   end
+
+  def add_message(fake) = fake.mail(from: 'eve@x.example', subject: 'Z', body: 'a zebra appeared')
 
   it 'strips the literal undefined only right after an address' do
     assert_equal 'Mira <mira@lumo.example>, bob@x.example',
@@ -80,27 +58,29 @@ describe ThunderbirdDesktop::Gloda do
   end
 
   it 'rebuilds when the live Gloda generation moves (freshness)' do
-    with_gloda(rows: 1) do |gloda, dir|
+    with_gloda(rows: 1) do |gloda, fake|
       assert_equal(1, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') })
 
-      add_message(dir, 99)
+      add_message(fake)
 
       # a fresh with_fresh_db sees it (re-snapshot + reindex fired)
       assert_equal(2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') })
-      hits = gloda.with_fresh_db(fts: true) do |db|
-        db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'zebra'")
+      zebras = lambda do
+        gloda.with_fresh_db(fts: true) { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'zebra'") }
       end
-      assert_equal 1, hits
+      assert_equal 1, zebras.call
+      add_message(fake)
+      assert_equal 2, zebras.call, 'the new copy is indexed too'
     end
   end
 
   it 'keeps serving the older copy while Thunderbird is mid-write, even after a close' do
-    with_gloda(rows: 1) do |gloda, dir|
+    with_gloda(rows: 1) do |gloda, fake|
       count = -> { gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') } }
       assert_equal 1, count.call
 
-      add_message(dir, 99)
-      journal = File.join(dir, 'global-messages-db.sqlite-journal')
+      add_message(fake)
+      journal = "#{fake.profile.gloda_path}-journal"
       File.write(journal, '')
       assert_equal 1, count.call, 'busy → the older copy answers'
       gloda.close
@@ -117,7 +97,7 @@ describe ThunderbirdDesktop::Gloda do
   # holding, so its query raises on a closed database. Under the lock the
   # rebuild cannot start at all, which is what the join-timeout proves.
   it 'holds the lock across the block, so a rebuild cannot close a live reader' do
-    with_gloda(rows: 1) do |gloda, dir|
+    with_gloda(rows: 1) do |gloda, fake|
       held = Queue.new
       release = Queue.new
       outcome = nil
@@ -133,7 +113,7 @@ describe ThunderbirdDesktop::Gloda do
       end
 
       held.pop
-      add_message(dir, 99) # move the generation, so the next call must rebuild
+      add_message(fake) # move the generation, so the next call must rebuild
       rebuilder = Thread.new { gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') } }
       refute rebuilder.join(0.3), 'rebuild ran while a reader held the connection'
       release << :go
@@ -151,9 +131,9 @@ describe ThunderbirdDesktop::Gloda do
   end
 
   it 'deletes its copy on request, and takes a new one if asked again' do
-    with_gloda do |gloda, dir|
+    with_gloda do |gloda, fake|
       gloda.with_fresh_db { |db| db }
-      copies = Dir.glob(File.join(dir, '**', '{a,b}', 'global-messages-db.sqlite'))
+      copies = Dir.glob(File.join(File.dirname(fake.profile.dir), '**', '{a,b}', 'global-messages-db.sqlite'))
       refute_empty copies
       gloda.close
       assert File.exist?(copies.first), 'a plain close keeps it'
@@ -176,11 +156,11 @@ describe ThunderbirdDesktop::Gloda do
   end
 
   it 'answers a block of queries from one copy' do
-    with_gloda(rows: 1) do |gloda, dir|
+    with_gloda(rows: 1) do |gloda, fake|
       count = -> { gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') } }
       gloda.on_one_copy do
         assert_equal 1, count.call
-        add_message(dir, 99)
+        add_message(fake)
         assert_equal 1, count.call
         assert_equal 1, gloda.on_one_copy(&count), 'nor does a block inside it renew the copy'
         assert_equal 1, count.call
@@ -188,7 +168,7 @@ describe ThunderbirdDesktop::Gloda do
       assert_equal 2, count.call
 
       assert_raises(IOError) { gloda.on_one_copy { raise IOError } }
-      add_message(dir, 100)
+      add_message(fake)
       assert_equal 3, count.call, 'a block that raised holds no copy either'
     end
   end

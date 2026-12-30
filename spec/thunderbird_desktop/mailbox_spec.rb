@@ -5,11 +5,8 @@ require 'fileutils'
 require 'sqlite3'
 require 'json'
 
-# End to end over a synthetic profile: a Gloda index, prefs.js mapping the
-# account, and the mbox holding one message's bytes.
+# End to end over a FakeProfile whose Inbox holds one message's bytes, written by hand.
 describe ThunderbirdDesktop::Mailbox do
-  def account = 'imap://me%40example.com@imap.example.com'
-
   # Gloda's attachmentInfos for <att@x>, in listing order.
   def infos
     [['notes.txt', 'text/plain', 24, '1.2', nil, false],
@@ -94,47 +91,33 @@ describe ThunderbirdDesktop::Mailbox do
     MSG
   end
 
+  # Yields the mailbox, and the FakeProfile it is in.
+  #
   # @param messages [Boolean] whether the index holds any.
   # @param stored [String, nil] what the offline store holds.
   def with_mailbox(messages: true, stored: stored_message)
     Dir.mktmpdir do |dir|
-      db = SQLite3::Database.new(File.join(dir, 'global-messages-db.sqlite'))
-      db.execute_batch(<<~SQL)
-        CREATE TABLE messagesText_content(docid INTEGER PRIMARY KEY, c0body, c1subject, c2attachmentNames, c3author, c4recipients);
-        CREATE TABLE messages(id INTEGER PRIMARY KEY, folderID INTEGER, date INTEGER, headerMessageID TEXT, deleted INTEGER, jsonAttributes TEXT);
-        CREATE TABLE folderLocations(id INTEGER PRIMARY KEY, folderURI TEXT, dirtyStatus INTEGER, name TEXT, indexingPriority INTEGER);
-        CREATE TABLE attributeDefinitions(id INTEGER PRIMARY KEY, attributeType INTEGER, extensionName TEXT, name TEXT, parameter BLOB);
-        INSERT INTO attributeDefinitions VALUES (51,0,'built-in','attachmentInfos',NULL);
-        INSERT INTO folderLocations VALUES (1,'#{account}/INBOX',0,'Posteingang',50);
-        INSERT INTO folderLocations VALUES (2,'#{account}/Trash',0,'Papierkorb',-1);
-        INSERT INTO folderLocations VALUES (3,'#{account}/Work/Old',0,'Old',20);
-        INSERT INTO folderLocations VALUES (4,'#{account}/Home/Old',0,'Old',-1);
-      SQL
+      fake = ThunderbirdDesktop::Testing::FakeProfile.new(File.join(dir, 'profile'))
+      fake.folder('Work/Old')
+      fake.folder('Home/Old', searched: false)
       if messages
-        db.execute_batch(<<~SQL)
-          INSERT INTO messagesText_content VALUES (1,'See attached.','Files','notes.txt','Alice <a@example.com>','me@example.com');
-          INSERT INTO messagesText_content VALUES (2,'No id here.','Files again','','Bob','me@example.com');
-          INSERT INTO messagesText_content VALUES (3,NULL,'Photos',NULL,'Carol','me@example.com');
-          INSERT INTO messagesText_content VALUES (4,'Hi','Plain','','Dan','me@example.com');
-        SQL
-        [['att@x', infos], ['', infos], ['hdr@x', []], ['bare@x', []]].each_with_index do |(id, atts), i|
-          db.execute('INSERT INTO messages VALUES (?,?,?,?,0,?)',
-                     [i + 1, i == 3 ? 3 : 1, 1_600_000_000_000_000 + i, id, JSON.generate('51' => atts)])
-        end
+        fake.mail(id: 'att@x', from: 'Alice <a@example.com>', subject: 'Files', body: 'See attached.')
+        fake.mail(id: 'none', from: 'bob@example.com', subject: 'Files again', body: 'No id here.')
+        fake.mail(id: 'hdr@x', from: 'carol@example.com', subject: 'Photos', downloaded: false)
+        fake.mail(id: 'bare@x', from: 'dan@example.com', subject: 'Plain', body: 'Hi', folder: 'Work/Old')
       end
-      db.close
-      File.write(File.join(dir, 'prefs.js'), <<~JS)
-        user_pref("mail.server.server1.directory-rel", "[ProfD]ImapMail/imap.example.com");
-        user_pref("mail.server.server1.hostname", "imap.example.com");
-        user_pref("mail.server.server1.type", "imap");
-        user_pref("mail.server.server1.userName", "me@example.com");
-      JS
-      FileUtils.mkdir_p(File.join(dir, 'ImapMail', 'imap.example.com'))
-      File.binwrite(File.join(dir, 'ImapMail', 'imap.example.com', 'INBOX'), stored) if stored
-      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'),
-                                            cache_dir: File.join(dir, 'c'))
-      yield described_class.new(backend: ThunderbirdDesktop::Gloda::Mail.new(gloda:),
-                                profile: ThunderbirdDesktop::Profile.new(dir:, variant: :override)), dir
+      SQLite3::Database.new(fake.profile.gloda_path) do |db|
+        # A Thunderbird in German names them so.
+        { 'Inbox' => 'Posteingang', 'Trash' => 'Papierkorb' }
+          .each { |name, german| db.execute('UPDATE folderLocations SET name = ? WHERE name = ?', [german, name]) }
+        db.execute("UPDATE messages SET headerMessageID = '' WHERE headerMessageID = 'none'")
+        db.execute('UPDATE messages SET jsonAttributes = ? WHERE id IN (1, 2)', [JSON.generate('51' => infos)])
+      end
+      inbox = File.join(fake.profile.dir, 'ImapMail', 'imap.example.com', 'INBOX')
+      FileUtils.rm_f(inbox)
+      File.binwrite(inbox, stored) if messages && stored
+      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: fake.profile.gloda_path, cache_dir: File.join(dir, 'cache'))
+      yield described_class.new(backend: ThunderbirdDesktop::Gloda::Mail.new(gloda:), profile: fake.profile), fake
     ensure
       gloda&.close
     end
@@ -169,7 +152,7 @@ describe ThunderbirdDesktop::Mailbox do
     it 'raises where a search could find nothing' do
       with_mailbox do |mailbox|
         error = assert_raises(ThunderbirdDesktop::UnknownFolder) { mailbox.search(folder: 'Nope', limit: 9) }
-        assert_equal %w[INBOX Trash Work/Old Home/Old], error.folders.map(&:path)
+        assert_equal %w[INBOX Sent Trash Work/Old Home/Old], error.folders.map(&:path)
 
         error = assert_raises(ThunderbirdDesktop::FolderNotIndexed) { mailbox.search(folder: 'trash', limit: 9) }
         assert_equal [:trash], error.folders.map(&:role)
@@ -182,7 +165,7 @@ describe ThunderbirdDesktop::Mailbox do
         [{ query: 'files' }, { folder: 'inbox' }, { folder: 'trash' }, { folder: 'Nope' }].each do |search|
           assert_raises(ThunderbirdDesktop::EmptyIndex, search.inspect) { mailbox.search(limit: 9, **search) }
         end
-        assert_equal [:inbox, :trash, nil, nil], mailbox.folders.map(&:role)
+        assert_equal [:inbox, :sent, :trash, nil, nil], mailbox.folders.map(&:role)
       end
     end
   end
@@ -191,11 +174,10 @@ describe ThunderbirdDesktop::Mailbox do
   it 'waits for a busy Thunderbird once per search, not once per query' do
     log = StringIO.new
     logger = ThunderbirdDesktop.logger
-    with_mailbox do |mailbox, dir|
+    with_mailbox do |mailbox, fake|
       mailbox.search(limit: 1)
-      index = File.join(dir, 'global-messages-db.sqlite')
-      SQLite3::Database.new(index) { |db| db.execute('UPDATE messages SET date = date + 1') }
-      File.write("#{index}-journal", '')
+      fake.mail(from: 'eve@example.com', subject: 'New')
+      File.write("#{fake.profile.gloda_path}-journal", '')
       ThunderbirdDesktop.logger = Logger.new(log)
       assert_empty mailbox.search(query: 'zzznope', folder: 'inbox', limit: 9).hits
       assert_equal 1, log.string.scan('no settled snapshot').size

@@ -53,7 +53,7 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 - **YARD on every method, constant and `Data` member**, with concrete types: sord compiles the tags into `sig/thunderbird_desktop.rbs`, shipped in the gem and never edited by hand. The `mail` gem is `::Mail` in a tag, as `Mail` is `Gloda::Mail` to sord.
 - **The public API is the README's tour**: what it uses, the types that returns, the errors that raises. A new high-level call gets a snippet there; what only the gem calls is `@api private`.
 - **Tests: rspec-core with minitest-style asserts**; no RSpec matchers, no rspec-mocks.
-- **A fixture is a `Testing::FakeProfile`**; SQL by hand only for a row it can't write, a broken or odd one.
+- **A fixture is a `Testing::FakeProfile`**; SQL by hand only for a row it can't write, a broken or odd one, into its tables. It takes flags and priorities from `lib/`, so a spec of what such a value means writes Thunderbird's own number.
 - **Never test on a real profile.** Real mail in a log or a transcript is a leak; a live spec uses a throwaway home.
 - **Fedora is the base**, for development and CI; other packagings are extra.
 - **Two Thunderbird versions are tested**, the latest and the latest ESR; the README claims no other.

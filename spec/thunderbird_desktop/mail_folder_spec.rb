@@ -30,24 +30,20 @@ describe ThunderbirdDesktop::MailFolder do
   # one mail, <m1@x> in folder 1 and so on.
   def with_mailbox(messages: 1..10, rows: ROWS, prefs: '')
     Dir.mktmpdir do |dir|
-      path = File.join(dir, 'global-messages-db.sqlite')
-      db = SQLite3::Database.new(path)
-      db.execute_batch(<<~SQL)
-        CREATE TABLE messagesText_content(docid INTEGER PRIMARY KEY, c0body, c1subject, c2attachmentNames, c3author, c4recipients);
-        CREATE TABLE messages(id INTEGER PRIMARY KEY, folderID INTEGER, date INTEGER, headerMessageID TEXT, deleted INTEGER, jsonAttributes TEXT);
-        CREATE TABLE folderLocations(id INTEGER PRIMARY KEY, folderURI TEXT, dirtyStatus INTEGER, name TEXT, indexingPriority INTEGER);
-        CREATE TABLE attributeDefinitions(id INTEGER PRIMARY KEY, attributeType INTEGER, extensionName TEXT, name TEXT, parameter BLOB);
-      SQL
-      rows.each do |id, uri, name, priority|
-        db.execute('INSERT INTO folderLocations VALUES (?,?,0,?,?)', [id, uri, name, priority])
-        next if priority == -1 || !messages.include?(id)
+      profile = ThunderbirdDesktop::Testing::FakeProfile.new(File.join(dir, 'profile')).profile
+      SQLite3::Database.new(profile.gloda_path) do |db|
+        db.execute('DELETE FROM folderLocations')
+        rows.each do |id, uri, name, priority|
+          db.execute('INSERT INTO folderLocations(id, folderURI, name, indexingPriority) VALUES (?,?,?,?)',
+                     [id, uri, name, priority])
+          next if priority == -1 || !messages.include?(id)
 
-        db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
-                   [id, 'Hello', "Mail #{id}", '', 'Bob <b@x>', 'me@x'])
-        db.execute('INSERT INTO messages VALUES (?,?,?,?,0,NULL)', [id, id, 1_600_000_000_000_000 + id, "m#{id}@x"])
+          db.execute('INSERT INTO messagesText_content(docid, c1subject) VALUES (?,?)', [id, "Mail #{id}"])
+          db.execute('INSERT INTO messages(id, folderID, headerMessageID, deleted) VALUES (?,?,?,0)',
+                     [id, id, "m#{id}@x"])
+        end
       end
-      db.close
-      File.write(File.join(dir, 'prefs.js'), <<~JS)
+      File.write(profile.prefs_path, <<~JS)
         user_pref("mail.server.server1.type", "imap");
         user_pref("mail.server.server1.hostname", "127.0.0.1");
         user_pref("mail.server.server1.userName", "alex@novak.example");
@@ -59,9 +55,10 @@ describe ThunderbirdDesktop::MailFolder do
         user_pref("mail.server.server2.trash_folder_name", "Papierkorb");
         #{prefs}
       JS
-      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: path, cache_dir: File.join(dir, 'cache'))
-      yield ThunderbirdDesktop::Gloda::Mail.new(gloda:), ThunderbirdDesktop::Profile.new(dir:, variant: :override)
-      gloda.close
+      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: profile.gloda_path, cache_dir: File.join(dir, 'cache'))
+      yield ThunderbirdDesktop::Gloda::Mail.new(gloda:), profile
+    ensure
+      gloda&.close
     end
   end
 
