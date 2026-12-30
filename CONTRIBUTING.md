@@ -14,7 +14,7 @@ bundle install
 |---|---|
 | `thunderbird` | the live specs start it, headless, in a throwaway home |
 | `dovecot` | the IMAP server Thunderbird downloads the live specs' mail from; the specs start their own, so its system service can stay off |
-| `xorg-x11-server-Xvfb` | `Xvfb`, a display in memory, for the specs that will open drafts in a running Thunderbird ([to come](design/ideas/real-mailbox-on-fedora.md)); nothing uses it yet |
+| `xorg-x11-server-Xvfb` | `Xvfb`, a display in memory, for the specs that will open drafts in a running Thunderbird ([to come](design/ideas/real-mailbox-later-cases.md)); nothing uses it yet |
 | `util-linux` | `setsid`, which starts Thunderbird detached |
 | `procps-ng` | `ps`, with which a spec checks that Thunderbird is detached |
 | `git` | the check of the docs |
