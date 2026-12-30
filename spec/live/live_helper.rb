@@ -5,6 +5,7 @@
 # skipping instead would look like a pass. CONTRIBUTING.md "Developing"
 # lists the same packages.
 
+require 'etc'
 require 'fileutils'
 require 'tmpdir'
 require_relative 'marionette'
@@ -46,12 +47,18 @@ module LiveThunderbird
   #   another: Ubuntu's deb is a script that starts the snap.
   SNAP = %w[/snap/bin /var/lib/snapd/snap/bin].any? { File.exist?(File.join(_1, 'thunderbird')) }
 
-  # What a snap's Thunderbird leaves in the home, or would pick a profile up from.
-  SNAP_DATA = %w[snap/thunderbird .thunderbird].map { File.join(Dir.home, _1) }.freeze
+  # What a snap's Thunderbird leaves in the home, or it or {#roots} would pick a
+  # profile up from.
+  SNAP_DATA = %w[snap/thunderbird .thunderbird .config/thunderbird].map { File.join(Dir.home, _1) }.freeze
 
   if SNAP && !ENV['CI']
     abort "The installed Thunderbird is a snap, which uses the real home whatever HOME says.\nThe live specs " \
           'would open your own profile and delete it. On a throwaway machine, set CI=1.'
+  end
+
+  if SNAP && Dir.home != Etc.getpwuid.dir
+    abort "HOME is #{Dir.home}, but the snap uses #{Etc.getpwuid.dir} whatever HOME says.\nThe live specs would " \
+          'look for your own profile in the wrong home, and open it. Unset HOME.'
   end
 
   # An IMAP account nobody serves, as Thunderbird opens no draft without one, and
