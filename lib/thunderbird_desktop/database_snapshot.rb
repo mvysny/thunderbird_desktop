@@ -54,8 +54,9 @@ module ThunderbirdDesktop
   # torn WAL tail fails its frame checksum, so SQLite stops at the last
   # whole commit. The one unsafe case — a WAL restart between the copies,
   # new frames over the old main — changes the salt, which the bracket
-  # catches. The target slot's +-wal+/+-shm+ are deleted before each copy:
-  # a stale WAL would be replayed over the new main.
+  # catches. The target slot's {SIDECARS} are deleted before each copy: a
+  # stale WAL, or the +-journal+ of a program that died while it indexed the
+  # copy, would be replayed over the new main.
   #
   # Copies alternate between two slots, +a/+ and +b/+, so a failed attempt
   # never overwrites the copy a caller still reads. That is also why the
@@ -73,6 +74,9 @@ module ThunderbirdDesktop
   # +--reflink=auto+ degrades to a full copy elsewhere). {#delete} removes
   # it; a crash can strand it (re-derivable data).
   class DatabaseSnapshot
+    # @return [Array<String>] what SQLite puts beside a database, by suffix.
+    SIDECARS = %w[-wal -shm -journal].freeze
+
     # @return [String] absolute path of the current snapshot copy. It moves
     #   to the other slot on each successful {#refresh}.
     attr_reader :path
@@ -96,6 +100,9 @@ module ThunderbirdDesktop
       [counter, read_bytes(wal, 16, 8), File.size?(wal)].freeze
     end
 
+    # @param path [String]
+    # @param offset [Integer]
+    # @param length [Integer]
     # @return [String, nil] exactly +length+ bytes, or +nil+ if the file is
     #   missing or too short.
     def self.read_bytes(path, offset, length)
@@ -146,17 +153,21 @@ module ThunderbirdDesktop
       false
     end
 
-    # Deletes the copies and their folder. Close your connection first. A later
-    # {#refresh} takes a new copy.
+    # Deletes the copies, and the folder unless something else is in it. Close
+    # your connection first. A later {#refresh} takes a new copy.
     #
     # @return [void]
     def delete
-      FileUtils.rm_rf(@dir)
+      copies = %w[a b].map { slot_path(_1) }
+      FileUtils.rm_f(copies.flat_map { |copy| [copy, *sidecars(copy)] })
+      [*copies.map { File.dirname(_1) }, @dir].each { Dir.rmdir(_1) if Dir.exist?(_1) && Dir.empty?(_1) }
       @generation = nil
     end
 
     private
 
+    # @param attempts [Integer]
+    # @param backoff [Float]
     # @return [String, nil] why the last try failed, or +nil+ once a
     #   settled copy is in place.
     def copy_bracketed(attempts, backoff)
@@ -192,6 +203,10 @@ module ThunderbirdDesktop
     # @return [String]
     def slot_path(slot) = File.join(@dir, slot, File.basename(@source))
 
+    # @param copy [String] a {#slot_path}.
+    # @return [Array<String>]
+    def sidecars(copy) = SIDECARS.map { "#{copy}#{_1}" }
+
     # @return [Boolean] whether a +<source>-journal+ (write in flight) exists.
     def journal? = File.exist?("#{@source}-journal")
 
@@ -200,7 +215,7 @@ module ThunderbirdDesktop
     # @param target [String] the slot's copy path.
     # @return [String, nil] +cp+'s complaint, or +nil+ on success.
     def copy_files(target)
-      FileUtils.rm_f(["#{target}-wal", "#{target}-shm"])
+      FileUtils.rm_f(sidecars(target))
       error = cp(@source, target)
       wal = "#{@source}-wal"
       error ||= cp(wal, "#{target}-wal") if File.exist?(wal)
@@ -209,6 +224,8 @@ module ThunderbirdDesktop
 
     # A reflink where the filesystem has them, else a full copy.
     #
+    # @param from [String]
+    # @param to [String]
     # @return [String, nil] +cp+'s complaint, or +nil+ on success.
     def cp(from, to)
       output, status = Open3.capture2e('cp', '--reflink=auto', '-f', from, to)

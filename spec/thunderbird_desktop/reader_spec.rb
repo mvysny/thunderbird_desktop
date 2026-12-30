@@ -41,7 +41,8 @@ describe ThunderbirdDesktop::Reader do
       INSERT INTO folderLocations VALUES (1,'imap://me@x/INBOX',0,'INBOX',50);
     SQL
     messages.times do |i|
-      db.execute("INSERT INTO messagesText_content VALUES (?,'Hello','Plans','','Jon <jon@x.example>','me@example.com')", [i + 1])
+      db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
+                 [i + 1, 'Hello', 'Plans', '', 'Jon <jon@x.example>', 'me@example.com'])
       db.execute('INSERT INTO messages VALUES (?,1,?,?,0,NULL)', [i + 1, (1_600_000_000 + i) * 1_000_000, "m#{i}@x"])
     end
     db.close
@@ -81,7 +82,10 @@ describe ThunderbirdDesktop::Reader do
   end
 
   it 'tells an empty index from none' do
-    with_reader(messages: 0) { |reader, _| assert_equal [:empty, 0, nil], reader.health.then { [_1.index, _1.messages, _1.newest] } }
+    with_reader(messages: 0) do |reader, _|
+      health = reader.health
+      assert_equal [:empty, 0, nil], [health.index, health.messages, health.newest]
+    end
     with_reader(messages: nil, calendar: false) do |reader, _|
       health = reader.health
       assert_equal [:absent, 0, nil, 0, { mail: nil, calendar: nil }],
@@ -97,9 +101,9 @@ describe ThunderbirdDesktop::Reader do
       assert_equal ['jon@x.example'], reader.contacts.resolve('jon', limit: 5).map(&:address)
       assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).map(&:title)
       copies = -> { Dir.glob(File.join(dir, 'cache', '**', '*.sqlite')) }
-      assert_equal 2, copies.().size
+      assert_equal 2, copies.call.size
       reader.close
-      assert_empty copies.()
+      assert_empty copies.call
       reader.close
       assert_equal 2, reader.health.messages, 'takes new copies if asked again'
     end
@@ -107,7 +111,8 @@ describe ThunderbirdDesktop::Reader do
 
   it "names the user's addresses for a folder" do
     with_reader do |reader, _|
-      assert_equal %w[me@example.com sales@example.com], reader.identities_for(['imap://me@x/INBOX', 'imap://me@x/Sent']).map(&:email)
+      assert_equal %w[me@example.com sales@example.com],
+                   reader.identities_for(['imap://me@x/INBOX', 'imap://me@x/Sent']).map(&:email)
       assert_empty reader.identities_for(['imap://other@y/INBOX'])
     end
   end
@@ -117,6 +122,50 @@ describe ThunderbirdDesktop::Reader do
       SQLite3::Database.new(File.join(dir, 'calendar-data', 'local.sqlite')) { |db| db.execute('ALTER TABLE cal_events DROP COLUMN flags') }
       [-> { reader.calendar.search(query: 'x', limit: 1) }, -> { reader.calendar.read('e1') }].each do |query|
         assert_match(/calendar \(.*flags/, assert_raises(ThunderbirdDesktop::UnsupportedSchema, &query).message)
+      end
+    end
+  end
+
+  it "leaves the caller's own files in the cache folder" do
+    with_reader do |reader, dir|
+      theirs = %w[mail calendar/local].map { File.join(dir, 'cache', _1, 'theirs.txt') }
+      theirs.each { |path| FileUtils.mkdir_p(File.dirname(path)) && File.write(path, 'x') }
+      reader.health
+      reader.close
+      assert_equal theirs.sort, Dir.glob(File.join(dir, 'cache', '**', '*')).select { File.file?(_1) }.sort
+    end
+  end
+
+  it 'sees a calendar store that Thunderbird creates later' do
+    with_reader(calendar: false) do |reader, dir|
+      assert_equal 0, reader.health.events
+      make_calendar(dir)
+      assert_equal 1, reader.health.events
+      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).map(&:title)
+    end
+  end
+
+  it 'raises one kind of error for a damaged database' do
+    with_reader do |reader, dir|
+      Dir.glob(File.join(dir, '{,calendar-data/}*.sqlite')).each { File.binwrite(_1, 'garbage ' * 1000) }
+      { 'mail index' => [-> { reader.mail.search(query: 'x', limit: 1) },
+                         -> { reader.mail.read('m0@x') },
+                         -> { reader.health }],
+        'calendar' => [-> { reader.calendar.search(query: 'x', limit: 1) },
+                       -> { reader.calendar.read('e1') }] }.each do |name, queries|
+        queries.each do |query|
+          assert_equal "can't read Thunderbird's #{name} (file is not a database).",
+                       assert_raises(ThunderbirdDesktop::UnreadableDatabase, &query).message
+        end
+      end
+    end
+  end
+
+  it "raises one kind of error when the cache folder can't be written" do
+    with_reader do |reader, dir|
+      File.write(File.join(dir, 'cache'), 'a file in its place')
+      [-> { reader.mail.search(query: 'x', limit: 1) }, -> { reader.calendar.event_count }].each do |query|
+        assert_raises(ThunderbirdDesktop::UnreadableDatabase, &query)
       end
     end
   end

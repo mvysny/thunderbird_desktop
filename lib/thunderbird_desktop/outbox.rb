@@ -27,6 +27,9 @@ module ThunderbirdDesktop
   # when its window opens, seconds later. A program that exits at once can
   # out-race a Thunderbird still starting.
   class Outbox
+    # A draft can't be written, as when the disk is full.
+    class Error < ThunderbirdDesktop::Error; end
+
     # @return [String] absolute path of the folder, there or not.
     attr_reader :dir
 
@@ -43,12 +46,15 @@ module ThunderbirdDesktop
     # @param content [String] the file's bytes.
     # @param ext [String] its extension, which tells Thunderbird what it is.
     # @return [String] the staged file's absolute path.
+    # @raise [Error]
     def stage(content, ext)
       FileUtils.mkdir_p(@dir, mode: 0o700)
       path = File.join(@dir, "handoff-#{SecureRandom.hex(8)}.#{ext}")
       @lock.synchronize { @staged << path }
       File.binwrite(path, content)
       path
+    rescue SystemCallError => e
+      raise Error, "couldn't write the draft (#{e.message})."
     end
 
     # Deletes the files this instance staged. Idempotent.

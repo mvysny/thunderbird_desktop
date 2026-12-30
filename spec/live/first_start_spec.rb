@@ -35,7 +35,8 @@ describe 'a first start of the installed Thunderbird' do
     # Below the EmptyIndex, for the columns the queries name.
     gloda = ThunderbirdDesktop::Gloda.new(gloda_path: profile.gloda_path, cache_dir:)
     mail = ThunderbirdDesktop::Gloda::Mail.new(gloda:)
-    assert_empty mail.search(query: 'invoice', limit: 5, from: 'a', to: 'b', subject: 'c', after: Time.at(0), before: Time.now)
+    assert_empty mail.search(query: 'invoice', limit: 5, from: 'a', to: 'b', subject: 'c', after: Time.at(0),
+                             before: Time.now)
     assert_empty mail.search(query: '', limit: 5)
     gloda.close
   end

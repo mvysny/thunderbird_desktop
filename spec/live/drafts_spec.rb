@@ -30,7 +30,8 @@ describe ThunderbirdDesktop::Drafts do
     from = ThunderbirdDesktop::Accounts::Identity.new(email: 'me@x.example', name: 'Me')
     drafts.reply(from:, to: ['a@x.example'], subject: 'Re: Hi', thread: ['1@x.example'], body: 'Yes, Žofia.')
     reply = wait_for('reply') { compose_window(profile, 'Re: Hi') }
-    assert_equal ['a@x.example', '<1@x.example>', 'Yes, Žofia.'], [reply['to'], reply['references'], reply['body'].strip]
+    assert_equal ['a@x.example', '<1@x.example>', 'Yes, Žofia.'],
+                 [reply['to'], reply['references'], reply['body'].strip]
     stop
 
     drafts.event(title: 'Planning', start: Time.new(2027, 1, 5, 10))

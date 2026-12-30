@@ -141,7 +141,9 @@ module LiveThunderbird
   # @param arg [String]
   # @return [ThunderbirdDesktop::Profile]
   def first_start(arg = 'mailto:nobody@example.com')
+    began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     ThunderbirdDesktop::Launcher.new.launch(arg)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 5, 'the launch waited for Thunderbird'
     wait_for('profile with an index') do
       found = begin
         ThunderbirdDesktop::Profile.discover(roots:)
@@ -182,7 +184,7 @@ module LiveThunderbird
 
   # @return [Array<Integer>] of the Thunderbirds started in {#home}.
   def pids
-    Dir.glob('/proc/[0-9]*').select do |dir|
+    dirs = Dir.glob('/proc/[0-9]*').select do |dir|
       next unless File.read("#{dir}/comm").start_with?('thunderbird')
 
       env = File.binread("#{dir}/environ").split("\0")
@@ -190,7 +192,8 @@ module LiveThunderbird
       (env.find { _1.start_with?('SNAP_REAL_HOME=') } || env.find { _1.start_with?('HOME=') })&.end_with?("=#{home}")
     rescue SystemCallError # gone meanwhile, or another user's
       false
-    end.map { File.basename(_1).to_i }
+    end
+    dirs.map { File.basename(_1).to_i }
   end
 
   # @return [void]
@@ -238,8 +241,10 @@ module LiveThunderbird
   def assert_isolated
     seen = "#{home}/seen"
     stand_in = "#{home}/stand-in"
-    File.write(stand_in, "#!/bin/sh\necho \"$HOME|$XDG_CONFIG_HOME|$MOZ_HEADLESS\" > '#{seen}.tmp' && mv '#{seen}.tmp' '#{seen}'\n",
-               perm: 0o755)
+    File.write(stand_in, <<~SH, perm: 0o755)
+      #!/bin/sh
+      echo "$HOME|$XDG_CONFIG_HOME|$MOZ_HEADLESS" > '#{seen}.tmp' && mv '#{seen}.tmp' '#{seen}'
+    SH
     ThunderbirdDesktop::Launcher.new(thunderbird_bin: stand_in).launch('')
     wait_for('stand-in', seconds: 5) { File.exist?(seen) }
     assert_equal "#{home}|#{home}/.config|1", File.read(seen).chomp

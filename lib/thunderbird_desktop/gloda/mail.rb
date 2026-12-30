@@ -60,21 +60,34 @@ module ThunderbirdDesktop
       #   @return [String, nil] {MailFolder.path_of} the folder
       # @!attribute [r] snippet
       #   @return [String] empty for a message Thunderbird has only the headers of
-      Hit = Data.define(:id, :date, :from, :to, :subject, :folder, :snippet)
+      class Hit < Data.define(:id, :date, :from, :to, :subject, :folder, :snippet); end
 
-      # One message in full. +id+ to +folder+ are {Hit}'s.
+      # One message in full.
       #
+      # @!attribute [r] id
+      #   @return [String] {Hit#id}
+      # @!attribute [r] date
+      #   @return [Time, nil]
+      # @!attribute [r] from
+      #   @return [String, nil] {Hit#from}
+      # @!attribute [r] to
+      #   @return [String, nil] {Hit#to}
+      # @!attribute [r] subject
+      #   @return [String, nil] {Hit#subject}
+      # @!attribute [r] folder
+      #   @return [String, nil] {Hit#folder}
       # @!attribute [r] folder_uris
       #   @return [Array<String>] the +folderURI+ of every folder holding a copy,
       #     +folder+'s own first; Gmail fans one message out over its labels
       # @!attribute [r] attachments
-      #   @return [Array<Attachment>] in the order {Mailbox#attachment} numbers
+      #   @return [Array<Gloda::Attachment>] in the order {Mailbox#attachment} numbers
       #     them; empty means "none" only when {#downloaded?}
       # @!attribute [r] body
       #   @return [String] decoded to plain text, cut by Gloda at {PART_CAP} a part
       # @!attribute [r] downloaded
       #   @return [Boolean] see {#downloaded?}
-      Message = Data.define(:id, :date, :from, :to, :subject, :folder, :folder_uris, :attachments, :body, :downloaded) do
+      class Message < Data.define(:id, :date, :from, :to, :subject, :folder, :folder_uris, :attachments, :body,
+                                  :downloaded)
         # Whether Gloda saw the body. It parses the MIME only for a message in a
         # local folder or one whose IMAP body is offline; any other it indexes
         # from headers alone, leaving body and attachment names NULL, where a
@@ -99,7 +112,7 @@ module ThunderbirdDesktop
       #   @return [Integer] its +indexingPriority+
       # @!attribute [r] messages
       #   @return [Integer] how many a search can return
-      FolderRow = Data.define(:uri, :name, :priority, :messages)
+      class FolderRow < Data.define(:uri, :name, :priority, :messages); end
 
       # What the index holds.
       #
@@ -113,13 +126,19 @@ module ThunderbirdDesktop
       #   @return [Integer] how many of the folders Gloda skips
       # @!attribute [r] newest
       #   @return [Time, nil] the latest message's date
-      Stats = Data.define(:messages, :downloaded, :folders, :never_indexed, :newest)
+      class Stats < Data.define(:messages, :downloaded, :folders, :never_indexed, :newest); end
 
       # @param gloda [Gloda] the index service whose snapshot this queries.
       # @return [Mail]
       def initialize(gloda:)
         @gloda = gloda
       end
+
+      # {Gloda#on_one_copy}, for several of these queries.
+      #
+      # @yieldreturn [Object]
+      # @return [Object] the block's value.
+      def on_one_copy(&) = @gloda.on_one_copy(&)
 
       # Ranked, deduped mail search. +query+ is matched as an OR of terms
       # over all decoded columns (recall-first); +bm25+ ranks, recency
@@ -158,8 +177,8 @@ module ThunderbirdDesktop
       #
       # @param id [String] a {Hit}'s.
       # @return [Message, nil] +nil+ if not found.
-      # @raise [NoMatchingPatternError] on an +attachmentInfos+ entry of a
-      #   shape Gloda never wrote.
+      # @raise [UnsupportedSchema] also on an +attachmentInfos+ entry of a shape
+      #   Gloda never wrote.
       def read(id)
         gloda_id = id.to_s[/\Agloda:(\d+)\z/, 1]
         where, bind = gloda_id ? ['m.id = ?', gloda_id.to_i] : ['m.headerMessageID = ?', id]
@@ -250,14 +269,27 @@ module ThunderbirdDesktop
 
       # @param json [String, nil] +messages.jsonAttributes+.
       # @param attr_id [Integer, nil] the +attachmentInfos+ attribute id.
-      # @return [Array<Attachment>] in Gloda's order — the order the listing
+      # @return [Array<Gloda::Attachment>] in Gloda's order — the order the listing
       #   numbers them, so the reader resolves the same index.
+      # @raise [UnsupportedSchema]
       def attachments(json, attr_id)
         return [] if json.nil? || attr_id.nil?
 
         (JSON.parse(json)[attr_id.to_s] || []).map { |entry| Attachment.from_gloda(entry) }
+      rescue NoMatchingPatternError, JSON::ParserError
+        # Without the error's message, which quotes the mail.
+        raise UnsupportedSchema, "can't read this version of Thunderbird's mail index (unknown attachment data)."
       end
 
+      # @param db [SQLite3::Database]
+      # @param query [String]
+      # @param from [String, nil] this and the rest as {#search}.
+      # @param to [String, nil]
+      # @param subject [String, nil]
+      # @param after [Time, nil]
+      # @param before [Time, nil]
+      # @param folder_uris [Array<String>, nil]
+      # @param fetch [Integer] max rows.
       # @return [Array<Array>] raw result rows (see {#row_to_hit} for shape).
       def fts_search(db, query:, from:, to:, subject:, after:, before:, folder_uris:, fetch:)
         clauses = ['fts MATCH ?', 'm.deleted = 0']
@@ -276,6 +308,14 @@ module ThunderbirdDesktop
         SQL
       end
 
+      # @param db [SQLite3::Database]
+      # @param from [String, nil] this and the rest as {#search}.
+      # @param to [String, nil]
+      # @param subject [String, nil]
+      # @param after [Time, nil]
+      # @param before [Time, nil]
+      # @param folder_uris [Array<String>, nil]
+      # @param fetch [Integer] max rows.
       # @return [Array<Array>] raw result rows, date-ordered.
       def filter_only(db, from:, to:, subject:, after:, before:, folder_uris:, fetch:)
         clauses = ['m.deleted = 0']
@@ -295,6 +335,14 @@ module ThunderbirdDesktop
 
       # Append the shared structured predicates (mutates +clauses+/+binds+).
       #
+      # @param clauses [Array<String>]
+      # @param binds [Array<String, Integer>]
+      # @param from [String, nil] this and the rest as {#search}.
+      # @param to [String, nil]
+      # @param subject [String, nil]
+      # @param after [Time, nil]
+      # @param before [Time, nil]
+      # @param folder_uris [Array<String>, nil]
       # @return [void]
       def append_filters(clauses, binds, from:, to:, subject:, after:, before:, folder_uris:)
         add_substring(clauses, binds, 'c.c3author', from)
@@ -308,12 +356,16 @@ module ThunderbirdDesktop
           clauses << 'm.date <= ?'
           binds << to_prtime(before)
         end
-        if folder_uris
-          clauses << "fl.folderURI IN (#{(['?'] * folder_uris.size).join(', ')})"
-          binds.concat(folder_uris)
-        end
+        return unless folder_uris
+
+        clauses << "fl.folderURI IN (#{(['?'] * folder_uris.size).join(', ')})"
+        binds.concat(folder_uris)
       end
 
+      # @param clauses [Array<String>]
+      # @param binds [Array<String, Integer>]
+      # @param column [String]
+      # @param needle [String, nil]
       # @return [void]
       def add_substring(clauses, binds, column, needle)
         return if needle.nil? || needle.to_s.empty?

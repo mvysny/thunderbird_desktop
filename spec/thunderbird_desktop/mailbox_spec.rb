@@ -95,8 +95,8 @@ describe ThunderbirdDesktop::Mailbox do
   end
 
   # @param messages [Boolean] whether the index holds any.
-  # @param stored [Boolean] whether the offline store holds <att@x>.
-  def with_mailbox(messages: true, stored: true)
+  # @param stored [String, nil] what the offline store holds.
+  def with_mailbox(messages: true, stored: stored_message)
     Dir.mktmpdir do |dir|
       db = SQLite3::Database.new(File.join(dir, 'global-messages-db.sqlite'))
       db.execute_batch(<<~SQL)
@@ -130,10 +130,11 @@ describe ThunderbirdDesktop::Mailbox do
         user_pref("mail.server.server1.userName", "me@example.com");
       JS
       FileUtils.mkdir_p(File.join(dir, 'ImapMail', 'imap.example.com'))
-      File.binwrite(File.join(dir, 'ImapMail', 'imap.example.com', 'INBOX'), stored_message) if stored
-      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'), cache_dir: File.join(dir, 'c'))
+      File.binwrite(File.join(dir, 'ImapMail', 'imap.example.com', 'INBOX'), stored) if stored
+      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'),
+                                            cache_dir: File.join(dir, 'c'))
       yield described_class.new(backend: ThunderbirdDesktop::Gloda::Mail.new(gloda:),
-                                profile: ThunderbirdDesktop::Profile.new(dir:, variant: :override))
+                                profile: ThunderbirdDesktop::Profile.new(dir:, variant: :override)), dir
     ensure
       gloda&.close
     end
@@ -186,6 +187,23 @@ describe ThunderbirdDesktop::Mailbox do
     end
   end
 
+  # Each wait is most of a second, and logs a warning.
+  it 'waits for a busy Thunderbird once per search, not once per query' do
+    log = StringIO.new
+    logger = ThunderbirdDesktop.logger
+    with_mailbox do |mailbox, dir|
+      mailbox.search(limit: 1)
+      index = File.join(dir, 'global-messages-db.sqlite')
+      SQLite3::Database.new(index) { |db| db.execute('UPDATE messages SET date = date + 1') }
+      File.write("#{index}-journal", '')
+      ThunderbirdDesktop.logger = Logger.new(log)
+      assert_empty mailbox.search(query: 'zzznope', folder: 'inbox', limit: 9).hits
+      assert_equal 1, log.string.scan('no settled snapshot').size
+    end
+  ensure
+    ThunderbirdDesktop.logger = logger
+  end
+
   describe '#attachment' do
     it 'decodes one, by its number in the listing' do
       with_mailbox do |mailbox|
@@ -196,14 +214,50 @@ describe ThunderbirdDesktop::Mailbox do
       end
     end
 
+    # @param from [String] a part of the stored message, replaced by +to+.
+    # @return [String] the first attachment's bytes, or those of +handle+.
+    def bytes_with(from, to, handle: '1')
+      stored = stored_message.sub(from) { to }
+      refute_equal stored_message, stored
+      with_mailbox(stored:) { |mailbox| return mailbox.attachment('att@x', handle).bytes }
+    end
+
+    it 'gives a text in UTF-8, or as the sender wrote it, but never with characters lost' do
+      charset = '; charset=iso-8859-1'
+      latin1 = "line one\ncaf\xE9 two".b
+      content = [latin1].pack('m0')
+      utf8 = 'café, 10 €'
+      ['', '; charset=us-ascii', '; charset=x-nope', '; charset=utf-7'].each do |label|
+        assert_equal latin1, bytes_with(charset, label), label
+        in_utf8 = "#{label}; name=\"notes.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\n#{[utf8].pack('m0')}"
+        assert_equal utf8, bytes_with(/#{charset}(.*?)#{Regexp.escape(content)}/m, in_utf8), label
+      end
+      assert_equal latin1, bytes_with(charset, '; charset=utf-8')
+    end
+
+    it 'says so of an encoding it does not know, in a forward too' do
+      { '1' => ['Content-Transfer-Encoding: base64', 'Content-Transfer-Encoding: x-nope'],
+        '4.1' => ['filename="references.txt"',
+                  "filename=\"references.txt\"\r\nContent-Transfer-Encoding: x-nope"] }.each do |handle, (from, to)|
+        error = assert_raises(ThunderbirdDesktop::UnreadableAttachment, handle) { bytes_with(from, to, handle:) }
+        assert_equal [handle, :undecodable], [error.handle, error.reason]
+      end
+    end
+
+    it 'gives a multipart whole where the index lists an attachment' do
+      part = "Content-Type: multipart/mixed; boundary=\"D\"\r\n\r\n--D\r\nContent-Type: text/plain\r\n\r\nHi\r\n--D--"
+      invite = "Content-Type: application/ics; name=\"invite.ics\"\r\n\r\nBEGIN:VCALENDAR"
+      assert_includes bytes_with(invite, part, handle: '6'), "Hi\n--D--"
+    end
+
     it 'walks into a forwarded mail, and one a forward deeper' do
       with_mailbox do |mailbox|
         forward = mailbox.attachment('att@x', '4')
         assert_equal 'Hakemus', ThunderbirdDesktop::ForwardedMail.parse(forward.bytes).mail.subject
-        assert_equal ['4.1', 'references.txt', 'Ask Mira at Lumo.'],
-                     mailbox.attachment('att@x', '4.1').then { [_1.handle, _1.name, _1.bytes.strip] }
-        assert_equal ['4.2.1', 'portfolio.txt', 'Two shop sites.'],
-                     mailbox.attachment('att@x', '4.2.1').then { [_1.handle, _1.name, _1.bytes.strip] }
+        assert_equal(['4.1', 'references.txt', 'Ask Mira at Lumo.'],
+                     mailbox.attachment('att@x', '4.1').then { [_1.handle, _1.name, _1.bytes.strip] })
+        assert_equal(['4.2.1', 'portfolio.txt', 'Two shop sites.'],
+                     mailbox.attachment('att@x', '4.2.1').then { [_1.handle, _1.name, _1.bytes.strip] })
       end
     end
 
@@ -220,16 +274,17 @@ describe ThunderbirdDesktop::Mailbox do
     it 'answers a wrong number with those there are' do
       with_mailbox do |mailbox|
         missing = ->(handle, id: 'att@x') { assert_raises(ThunderbirdDesktop::NoSuchAttachment) { mailbox.attachment(id, handle) } }
-        error = missing.('9')
+        error = missing.call('9')
         assert_nil error.within
         assert_equal infos.map(&:first), error.attachments.map(&:name)
-        error = missing.('4.9')
+        error = missing.call('4.9')
         assert_equal '4', error.within
         assert_equal %w[references.txt Earlier.eml], error.attachments.map(&:name)
-        error = missing.('1.1')
+        ['9' * 20, "4.#{'9' * 20}"].each { missing.call(_1) }
+        error = missing.call('1.1')
         assert_equal ['1', []], [error.within, error.attachments]
         assert_match(/attachment 1 is not a forwarded email/, error.message)
-        assert_match(/has no attachments/, missing.('1', id: 'bare@x').message)
+        assert_match(/has no attachments/, missing.call('1', id: 'bare@x').message)
         ['first', '0', '1.', '1.0', "1\n", ''].each do |handle|
           assert_raises(ArgumentError, handle) { mailbox.attachment('att@x', handle) }
         end
@@ -243,7 +298,7 @@ describe ThunderbirdDesktop::Mailbox do
         error = assert_raises(ThunderbirdDesktop::NotStored) { mailbox.attachment('att@x', '7') }
         assert_match(/doesn't match/, error.message)
       end
-      with_mailbox(stored: false) do |mailbox|
+      with_mailbox(stored: nil) do |mailbox|
         assert_raises(ThunderbirdDesktop::NotStored) { mailbox.attachment('att@x', '1') }
       end
     end

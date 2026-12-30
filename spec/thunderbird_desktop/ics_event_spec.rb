@@ -14,8 +14,8 @@ describe ThunderbirdDesktop::IcsEvent do
     ENV['TZ'] = old
   end
 
-  def build(**kw)
-    Ics.build(uid: 'fixed@test', dtstamp: Time.utc(2026, 1, 1, 0, 0, 0), **kw)
+  def build(**fields)
+    Ics.build(uid: 'fixed@test', dtstamp: Time.utc(2026, 1, 1, 0, 0, 0), **fields)
   end
 
   it 'wraps one VEVENT in a VCALENDAR with CRLF line endings' do

@@ -35,9 +35,9 @@ describe ThunderbirdDesktop::Gloda do
     src.close
   end
 
-  def with_gloda(**kw)
+  def with_gloda(**options)
     Dir.mktmpdir do |dir|
-      gloda = Gloda.new(gloda_path: make_gloda(dir, **kw), cache_dir: File.join(dir, 'cache'))
+      gloda = Gloda.new(gloda_path: make_gloda(dir, **options), cache_dir: File.join(dir, 'cache'))
       begin
         yield gloda, dir
       ensure
@@ -72,37 +72,42 @@ describe ThunderbirdDesktop::Gloda do
       assert_raises(ThunderbirdDesktop::UnsupportedSchema, 'not built before it is needed') do
         gloda.with_fresh_db { |db| db.execute('SELECT * FROM fts') }
       end
-      hits = gloda.with_fresh_db(fts: true) { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'") }
+      hits = gloda.with_fresh_db(fts: true) do |db|
+        db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'")
+      end
       assert_equal 3, hits
     end
   end
 
   it 'rebuilds when the live Gloda generation moves (freshness)' do
     with_gloda(rows: 1) do |gloda, dir|
-      assert_equal 1, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') }
+      assert_equal(1, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') })
 
       add_message(dir, 99)
 
       # a fresh with_fresh_db sees it (re-snapshot + reindex fired)
-      assert_equal 2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') }
-      assert_equal 1, gloda.with_fresh_db(fts: true) { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'zebra'") }
+      assert_equal(2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') })
+      hits = gloda.with_fresh_db(fts: true) do |db|
+        db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'zebra'")
+      end
+      assert_equal 1, hits
     end
   end
 
   it 'keeps serving the older copy while Thunderbird is mid-write, even after a close' do
     with_gloda(rows: 1) do |gloda, dir|
       count = -> { gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') } }
-      assert_equal 1, count.()
+      assert_equal 1, count.call
 
       add_message(dir, 99)
       journal = File.join(dir, 'global-messages-db.sqlite-journal')
       File.write(journal, '')
-      assert_equal 1, count.(), 'busy → the older copy answers'
+      assert_equal 1, count.call, 'busy → the older copy answers'
       gloda.close
-      assert_equal 1, count.(), 'busy after a close → the older copy reopens'
+      assert_equal 1, count.call, 'busy after a close → the older copy reopens'
 
       File.delete(journal)
-      assert_equal 2, count.()
+      assert_equal 2, count.call
     end
   end
 
@@ -160,10 +165,31 @@ describe ThunderbirdDesktop::Gloda do
 
   it 'reopens after a co-owner closes, rather than failing' do
     with_gloda(rows: 2) do |gloda|
-      assert_equal 2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') }
+      assert_equal(2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') })
       gloda.close # what one user of it does while another still holds it
-      assert_equal 2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') }
-      assert_equal 2, gloda.with_fresh_db(fts: true) { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'") }
+      assert_equal(2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') })
+      hits = gloda.with_fresh_db(fts: true) do |db|
+        db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'")
+      end
+      assert_equal 2, hits
+    end
+  end
+
+  it 'answers a block of queries from one copy' do
+    with_gloda(rows: 1) do |gloda, dir|
+      count = -> { gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') } }
+      gloda.on_one_copy do
+        assert_equal 1, count.call
+        add_message(dir, 99)
+        assert_equal 1, count.call
+        assert_equal 1, gloda.on_one_copy(&count), 'nor does a block inside it renew the copy'
+        assert_equal 1, count.call
+      end
+      assert_equal 2, count.call
+
+      assert_raises(IOError) { gloda.on_one_copy { raise IOError } }
+      add_message(dir, 100)
+      assert_equal 3, count.call, 'a block that raised holds no copy either'
     end
   end
 end

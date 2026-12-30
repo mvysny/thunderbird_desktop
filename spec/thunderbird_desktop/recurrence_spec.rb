@@ -54,12 +54,15 @@ describe ThunderbirdDesktop::Recurrence do
   end
 
   it 'expands a rule falling several times a day, up to hourly' do
-    day = { start: Time.utc(2026, 1, 1, 8), tz: 'UTC', after: Time.utc(2026, 1, 2), before: Time.utc(2026, 1, 2, 23, 59) }
-    assert_equal [8, 14, 20].map { |h| Time.utc(2026, 1, 2, h) }, starts(lines: ['RRULE:FREQ=DAILY;BYHOUR=8,14,20'], **day)
+    day = { start: Time.utc(2026, 1, 1, 8), tz: 'UTC', after: Time.utc(2026, 1, 2),
+            before: Time.utc(2026, 1, 2, 23, 59) }
+    assert_equal([8, 14, 20].map { |h| Time.utc(2026, 1, 2, h) },
+                 starts(lines: ['RRULE:FREQ=DAILY;BYHOUR=8,14,20'], **day))
     hours = (0..23).to_a.join(',')
     assert_equal 24, starts(lines: ["RRULE:FREQ=DAILY;BYHOUR=#{hours}"], **day).size
 
-    ["RRULE:FREQ=DAILY;BYHOUR=#{hours};BYMINUTE=0,30", "RRULE:FREQ=DAILY;BYMINUTE=#{(0..59).to_a.join(',')}"].each do |line|
+    ["RRULE:FREQ=DAILY;BYHOUR=#{hours};BYMINUTE=0,30",
+     "RRULE:FREQ=DAILY;BYMINUTE=#{(0..59).to_a.join(',')}"].each do |line|
       assert_raises(Recurrence::Unexpandable, line) { starts(lines: [line], **day) }
     end
     assert_raises(Recurrence::Unexpandable, 'two rules together') do

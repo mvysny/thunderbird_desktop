@@ -46,9 +46,9 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 
 ## Conventions
 
-- **Ruby 3.3+**, plain classes, `Data.define` value objects, `# frozen_string_literal: true` everywhere.
+- **Ruby 3.3+**, plain classes, `class X < Data.define(…)` value objects, `# frozen_string_literal: true` everywhere.
 - **Zeitwerk**, one constant per file named after its path; no `require_relative` in `lib/`.
-- **YARD on every public method**, with concrete types.
+- **YARD on every method, constant and `Data` member**, with concrete types: sord compiles the tags into `sig/thunderbird_desktop.rbs`, shipped in the gem and never edited by hand. The `mail` gem is `::Mail` in a tag, as `Mail` is `Gloda::Mail` to sord.
 - **Tests: rspec-core with minitest-style asserts**; no RSpec matchers, no rspec-mocks.
 - **Never test on a real profile.** Real mail in a log or a transcript is a leak; a live spec uses a throwaway home.
 - **Fedora is the base**, for development and CI; other packagings are extra.
@@ -56,12 +56,13 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 
 ## Commands
 
-- `bundle exec rake` — specs on fixtures, then `design/verify_design_tripwires.sh`; CI runs it on Ruby 3.3, 3.4 and 4.0 (`.github/workflows/ci.yml`).
+- `bundle exec rake` — specs on fixtures, rubocop, `sig/` from the YARD tags, then `design/verify_design_tripwires.sh`; CI runs it on Ruby 3.3, 3.4 and 4.0 and fails on a `sig/` diff (`.github/workflows/ci.yml`).
 - `bundle exec rake live` — starts the installed Thunderbird headless in a throwaway home and stops it; fails at once if a program it needs is missing (`spec/live/live_helper.rb`, `CONTRIBUTING.md` § "Developing"); CI runs it in a Fedora container and on the snap's three channels. Never on your own snap (`CONTRIBUTING.md` § "On Ubuntu's snap").
 - `bundle exec rspec spec/thunderbird_desktop/profile_spec.rb:42` — one test.
 
 ## Skills this project follows
 
+- **Ruby:** the YARD → sord setup, the test style and the `rake` gate are the `ruby` skill's.
 - **Doc comments** say what a symbol does, by example first, and why it is so: the `writing-rdoc` skill.
 - **An idea file is temporary:** graduation is not done until the file is gone and its nuggets are in the homes the table above names. The `ideas-folder` skill has the procedure.
 - **This doc layer** — the loaded file, the lazy `design/` files, the tripwire — is the `design-docs` skill's shape.

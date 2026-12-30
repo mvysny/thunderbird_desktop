@@ -7,7 +7,8 @@ module ThunderbirdDesktop
     REASONS = {
       encrypted: 'is encrypted.',
       online: 'is a link to an online file, not stored in the message.',
-      detached: 'was detached or deleted in Thunderbird; only a placeholder is left in the message.'
+      detached: 'was detached or deleted in Thunderbird; only a placeholder is left in the message.',
+      undecodable: "is in an encoding that can't be decoded."
     }.freeze
 
     # @return [String] e.g. +"2.1"+, see {Mailbox#attachment}.

@@ -79,6 +79,9 @@ module ThunderbirdDesktop
       "#{lines.join("\r\n")}\r\n"
     end
 
+    # @param start [Time]
+    # @param finish [Time, nil]
+    # @param all_day [Boolean]
     # @return [Array<String>] the DTSTART/DTEND property lines.
     def self.date_lines(start, finish, all_day)
       return timed_lines(start, finish) unless all_day
@@ -88,6 +91,8 @@ module ThunderbirdDesktop
     end
     private_class_method :date_lines
 
+    # @param start [Time]
+    # @param finish [Time, nil]
     # @return [Array<String>]
     def self.timed_lines(start, finish)
       ["DTSTART:#{utc_stamp(start)}", "DTEND:#{utc_stamp(finish || start + 3600)}"]
@@ -126,6 +131,7 @@ module ThunderbirdDesktop
     end
     private_class_method :escape
 
+    # @param value [String, nil]
     # @return [Boolean]
     def self.present?(value) = !value.nil? && !value.to_s.strip.empty?
     private_class_method :present?

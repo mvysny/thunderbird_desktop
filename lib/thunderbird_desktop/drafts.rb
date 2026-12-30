@@ -13,9 +13,9 @@ module ThunderbirdDesktop
   #   drafts.close   # when the program exits
   #
   # Each call returns once Thunderbird is started, not when its window is open,
-  # and raises {Launcher::Error} when it can't be. Every value is escaped for the
-  # format it joins, so none can add a recipient or a second event; whether the
-  # recipients are the right ones is for the caller to check.
+  # and raises {Launcher::Error} when it can't be started. Every value is escaped
+  # for the format it joins, so none can add a recipient or a second event; whether
+  # the recipients are the right ones is for the caller to check.
   #
   # A reply and an event go through a file, in a folder beside Thunderbird's data
   # ({Outbox}).
@@ -48,6 +48,7 @@ module ThunderbirdDesktop
     # @param body [String] plain text, the quote included ({ReplyDraft.quote}).
     # @return [void]
     # @raise [Launcher::Error]
+    # @raise [Outbox::Error]
     def reply(from:, to:, subject:, thread:, body:, cc: [])
       @launcher.launch(@outbox.stage(ReplyDraft.build(from:, to:, cc:, subject:, thread:, body:), 'eml'))
     end
@@ -61,6 +62,7 @@ module ThunderbirdDesktop
     # @param description [String, nil]
     # @return [void]
     # @raise [Launcher::Error]
+    # @raise [Outbox::Error]
     def event(title:, start:, finish: nil, all_day: false, location: nil, description: nil)
       @launcher.launch(@outbox.stage(IcsEvent.build(title:, start:, finish:, all_day:, location:, description:), 'ics'))
     end

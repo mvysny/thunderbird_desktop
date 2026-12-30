@@ -192,4 +192,30 @@ describe ThunderbirdDesktop::DatabaseSnapshot do
       older&.close
     end
   end
+
+  it 'deletes its own files only' do
+    Dir.mktmpdir do |dir|
+      cache = File.join(dir, 'cache')
+      snap = DatabaseSnapshot.new(source: make_db(dir), dir: cache)
+      snap.refresh
+      theirs = [File.join(cache, 'theirs.txt'), File.join(cache, 'b', 'theirs.sqlite')]
+      theirs.each { File.write(_1, 'x') }
+      snap.delete
+      assert_equal theirs.sort, Dir.glob("#{cache}/**/*").select { File.file?(_1) }.sort
+
+      theirs.each { File.delete(_1) }
+      snap.delete
+      refute File.exist?(cache), 'nor does it leave an empty folder'
+    end
+  end
+
+  it 'drops a journal that a killed program left beside the copy' do
+    Dir.mktmpdir do |dir|
+      left = File.join(dir, 'cache', 'a', 'src.sqlite-journal')
+      FileUtils.mkdir_p(File.dirname(left))
+      File.write(left, 'x')
+      DatabaseSnapshot.new(source: make_db(dir), dir: File.join(dir, 'cache')).refresh
+      refute File.exist?(left)
+    end
+  end
 end

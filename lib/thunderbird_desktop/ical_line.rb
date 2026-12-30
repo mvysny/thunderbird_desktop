@@ -41,7 +41,7 @@ module ThunderbirdDesktop
     #   @return [String, nil] raw +CUTYPE+ (+"INDIVIDUAL"+, +"RESOURCE"+…).
     # @!attribute [r] organizer
     #   @return [Boolean] whether the line was an +ORGANIZER+, not an +ATTENDEE+.
-    Attendee = Data.define(:name, :email, :status, :role, :cutype, :organizer) do
+    class Attendee < Data.define(:name, :email, :status, :role, :cutype, :organizer)
       # @return [Boolean] the ORGANIZER (vs a plain attendee).
       def organizer? = organizer
 
@@ -60,7 +60,7 @@ module ThunderbirdDesktop
     #   @return [Hash{String => String}] param name (upcased) → unquoted value.
     # @!attribute [r] value
     #   @return [String] the text after the first unquoted +:+ (+""+ if none).
-    Parsed = Data.define(:name, :params, :value)
+    class Parsed < Data.define(:name, :params, :value); end
 
     # Parse one +ATTENDEE+/+ORGANIZER+ content line into an {Attendee}.
     #

@@ -21,16 +21,23 @@ module ThunderbirdDesktop
   # check them, or show them to the user, before anything is sent. Only +thread+
   # is filtered, by {ReplyDraft.references}.
   #
-  # * +from+ — +Accounts::Identity+, or +nil+ when no account sends from there.
-  # * +to+ — +Array<String>+, bare addresses; empty when the original names no
-  #   readable one.
-  # * +cc+ — +Array<String>+, empty unless asked for +all+.
-  # * +subject+ — +String+.
-  # * +thread+ — +Array<String>+, Message-IDs without brackets, oldest first, the
-  #   original's own last.
-  # * +author+ — +String+, the original's display name, else its address.
-  # * +own+ — +Boolean+, see {#own?}.
-  Reply = Data.define(:from, :to, :cc, :subject, :thread, :author, :own) do
+  # @!attribute [r] from
+  #   @return [Accounts::Identity, nil] +nil+ when no account sends from there
+  # @!attribute [r] to
+  #   @return [Array<String>] bare addresses; empty when the original names no
+  #     readable one
+  # @!attribute [r] cc
+  #   @return [Array<String>] empty unless asked for +all+
+  # @!attribute [r] subject
+  #   @return [String]
+  # @!attribute [r] thread
+  #   @return [Array<String>] Message-IDs without brackets, oldest first, the
+  #     original's own last
+  # @!attribute [r] author
+  #   @return [String] the original's display name, else its address
+  # @!attribute [r] own
+  #   @return [Boolean] see {#own?}
+  class Reply < Data.define(:from, :to, :cc, :subject, :thread, :author, :own)
     # @param id [String] a {Gloda::Mail::Hit}'s.
     # @param backend [Gloda::Mail]
     # @param profile [Profile] whose +prefs.js+ names the user's addresses, and
@@ -66,6 +73,8 @@ module ThunderbirdDesktop
     # @return [Boolean]
     def own? = own
 
+    # @param header [::Mail::Message]
+    # @param name [String]
     # @return [Array<String>] the header's addresses; none when it is absent or
     #   doesn't parse as addresses.
     def self.addresses(header, name)
@@ -74,6 +83,8 @@ module ThunderbirdDesktop
     end
     private_class_method :addresses
 
+    # @param header [::Mail::Message]
+    # @param sender [Array<String>] its From addresses.
     # @return [String]
     def self.author(header, sender)
       field = header['From']
@@ -82,6 +93,7 @@ module ThunderbirdDesktop
     end
     private_class_method :author
 
+    # @param header [::Mail::Message]
     # @param taken [Array<String>] addresses to leave out.
     # @return [Array<String>] the original's To and Cc.
     def self.others(header, taken)
@@ -90,6 +102,7 @@ module ThunderbirdDesktop
     end
     private_class_method :others
 
+    # @param header [::Mail::Message]
     # @return [Array<String>] the original's +References+, else its
     #   +In-Reply-To+, as its sender wrote them.
     def self.chain(header)
@@ -104,6 +117,9 @@ module ThunderbirdDesktop
     # As Thunderbird's own reply picks it: the first of the user's addresses
     # that To, then Cc, names, else the default of the folder's account.
     #
+    # @param header [::Mail::Message]
+    # @param folder_uri [String, nil]
+    # @param accounts [Accounts]
     # @return [Accounts::Identity, nil]
     def self.identity(header, folder_uri, accounts)
       mine = accounts.identities
