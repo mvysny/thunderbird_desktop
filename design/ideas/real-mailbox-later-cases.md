@@ -1,8 +1,7 @@
 # More cases for the live specs: a running Thunderbird, and mailboxes that need more of `Testbed`
 
-**Delayed to 2026-12-31**, after [`real-mailbox-on-fedora.md`](real-mailbox-on-fedora.md), which has the
-cases to do first. None of these is a known bug of the gem. "pikuri's" scripts are in pikuri's git at `babeb47e`,
-in `pikuri-thunderbird/dev/testbed/`.
+**Delayed to 2026-12-31.** `spec/live/mailbox_spec.rb` has the cases that came first. None of these is a known
+bug of the gem. "pikuri's" scripts are in pikuri's git at `babeb47e`, in `pikuri-thunderbird/dev/testbed/`.
 
 ## Next, a case at a time
 

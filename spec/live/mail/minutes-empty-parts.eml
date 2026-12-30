@@ -1,0 +1,37 @@
+From: Pavel Horak <pavel@horak.example>
+To: Alex Novak <alex@novak.example>
+Subject: Minutes of the meeting
+Message-ID: <minutes@horak.example>
+Date: Mon, 07 Dec 2026 15:05:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="minúty-9d0e"
+
+--minúty-9d0e
+Content-Type: text/plain; charset=utf-8
+
+The minutes are attached.
+--minúty-9d0e
+
+--minúty-9d0e
+--minúty-9d0e
+Content-Type: application/pdf; name="no-empty-line.pdf"
+--minúty-9d0e
+Content-Type: application/pdf; name="minutes.pdf"
+Content-Disposition: attachment; filename="minutes.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKbWludXRlcwo=
+--minúty-9d0e
+Content-Type: application/octet-stream
+Content-Transfer-Encoding: base64
+
+AE1JTlVURVP/
+--minúty-9d0e
+
+--minúty-9d0e
+Content-Type: image/png; name="plan.png"
+Content-Disposition: attachment; filename="plan.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgpwbGFu
+--minúty-9d0e--

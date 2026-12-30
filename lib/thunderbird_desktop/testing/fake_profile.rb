@@ -423,8 +423,11 @@ module ThunderbirdDesktop
       end
 
       # @param body [String]
-      # @return [String] as much of it as Gloda keeps, in whole characters.
-      def cut(body) = body.bytesize > Gloda::PART_CAP ? body.byteslice(0, Gloda::PART_CAP + 4).scrub('') : body
+      # @return [String] as much of it as Gloda keeps.
+      def cut(body)
+        Utf8.of(body).encode(Encoding::UTF_16LE).byteslice(0, Gloda::PART_CAP * 2)
+            .encode(Encoding::UTF_8, invalid: :replace, replace: '')
+      end
 
       # @param address [String] this and the rest as in {#event}.
       # @param status [String, nil]

@@ -1,0 +1,43 @@
+From: Paper & Co. Billing <billing@paper.example>
+To: Alex Novak <alex@novak.example>
+Subject: Your monthly statement
+Message-ID: <statement@paper.example>
+Date: Mon, 07 Dec 2026 06:00:00 +0200
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="statement-7f3a"
+
+--statement-7f3a
+Content-Type: text/plain; charset=utf-8
+
+Dear Alex Novak,
+
+your statement for this month is attached, with the details of each
+invoice. Notes from our accounts team are attached too.
+
+Paper & Co. Billing
+--statement-7f3a
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment
+
+Account summary: invoice 5120 is open.
+--statement-7f3a
+Content-Type: text/csv; charset=utf-8; name="statement.csv"
+
+invoice,total,due
+5120,84.50,2026-12-21
+--statement-7f3a
+Content-Type: text/plain; charset=utf-8; name="notes.txt"
+Content-Disposition: inline; filename="notes.txt"
+
+Notes from accounts: no late fee this month.
+--statement-7f3a
+Content-Type: application/octet-stream
+Content-Transfer-Encoding: base64
+
+AFNUQVRFTUVOVP8=
+--statement-7f3a
+Content-Type: text/plain; charset=utf-8
+
+--
+Paper & Co. sends this statement automatically. Do not reply.
+--statement-7f3a--

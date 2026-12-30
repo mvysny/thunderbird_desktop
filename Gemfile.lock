@@ -6,6 +6,7 @@ PATH
       json (~> 3.3)
       logger (~> 1.6)
       mail (~> 2.9)
+      mini_mime (~> 1.1)
       sqlite3 (~> 2.9)
       tzinfo (~> 2.0)
       zeitwerk (~> 2.7)

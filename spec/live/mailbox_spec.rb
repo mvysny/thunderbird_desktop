@@ -39,13 +39,83 @@ describe 'a mailbox the installed Thunderbird wrote',
     @reader.contacts.search(query:, limit: 5).hits.map { [_1.address, _1.name, _1.count, _1.sent] }
   end
 
+  # @param id [String]
+  # @param entity [String] the body, with its own headers before it.
+  # @return [String]
+  def shape(id, entity) = <<~EML
+    From: Nadia Brandt <nadia@brandt.example>
+    To: Alex Novak <alex@novak.example>
+    Subject: Of #{id}
+    Message-ID: <#{id}@brandt.example>
+    Date: Tue, 08 Dec 2026 09:00:00 +0200
+    MIME-Version: 1.0
+    #{entity}
+  EML
+
+  # @param id [String]
+  # @param eml [String] the mail it forwards, as an attachment.
+  # @param name [String, nil] its file name.
+  # @return [String]
+  def forward(id, eml, name: nil) = shape(id, <<~MIME)
+    Content-Type: multipart/mixed; boundary="#{id}"
+
+    --#{id}
+    Content-Type: text/plain; charset=UTF-8
+
+    This is #{id}.
+    --#{id}
+    Content-Type: message/rfc822
+    Content-Disposition: attachment#{"; filename=\"#{name}\"" if name}
+
+    #{eml}
+    --#{id}--
+  MIME
+
+  # @param id [String]
+  # @param lines [Array<String>]
+  # @param type [String]
+  # @return [String]
+  def long(id, lines, type: 'text/plain')
+    shape(id, "Content-Type: #{type}; charset=UTF-8\nContent-Transfer-Encoding: 8bit\n\n#{lines.join("\n")}")
+  end
+
+  # @return [Array<String>] mails as other programs build them, each also forwarded, and long ones.
+  def shapes
+    names = { claim: 'claim-outlook', quote: 'quote-apple-mail', statement: 'statement-odd-leaves',
+              offer: 'offer-related', minutes: 'minutes-empty-parts', budget: 'budget-appledouble' }
+    originals = names.transform_values { mail(_1).first }
+    forwards = originals.to_h { |id, eml| [id, forward("fwd-#{id}", eml)] }
+    fwd_lunch = forward('fwd-lunch', mail('lunch').first, name: '')
+    rules = (1..900).map { "#{_1}. Schodište ostáva voľné." } + ['The last one is about marmalade.']
+    [*originals.values, *forwards.values, forward('fwd-fwd-claim', forwards[:claim], name: 'correspondence.eml'),
+     fwd_lunch, forward('fwd-fwd-lunch', fwd_lunch), forward('fwd-reply', mail('lunch-reply').first),
+     long('long', rules), long('whole', rules.last(650)), long('html', rules.map { "<p>#{_1}</p>" }, type: 'text/html'),
+     long('emoji', ['🙂' * 10] * 1100), long('even', ['x' * 39] * 600)]
+  end
+
+  # Opens each attachment listed, by its number.
+  #
+  # @param id [String]
+  # @param forward [String, nil] the number of the forwarded mail to look into.
+  # @return [Array<Array(String, String, String)>] name, type, content.
+  def attachments(id, forward: nil)
+    listed = if forward
+               ThunderbirdDesktop::ForwardedMail.parse(@reader.mail.attachment(id, forward).bytes).attachments
+             else
+               @reader.mail.read(id).attachments
+             end
+    listed.each_with_index.map do |attachment, i|
+      [attachment.name, attachment.content_type, @reader.mail.attachment(id, [*forward, i + 1].join('.')).bytes]
+    end
+  end
+
   before(:context) do
     @home = Dir.mktmpdir('thunderbird-live-')
     account = Testbed::Account.new(
       address: 'alex@novak.example', name: 'Alex Novak',
       folders: { 'INBOX' => mail('invoice', 'lunch', 'lunch-reply', 'stranger-1', 'stranger-2'),
                  'Sent' => mail('kiln-day', 'kiln-rules'), 'Kôš' => mail('kettle-tips'),
-                 'Junk' => mail('kettle-prize') },
+                 'Junk' => mail('kettle-prize'), 'Shapes' => shapes, 'Insurance' => mail('claim-outlook') },
       special_use: { 'Sent' => '\Sent', 'Kôš' => '\Trash', 'Junk' => '\Junk' }
     )
     subscribed = [Testbed::NetworkCalendar.new(name: 'Work', ics: calendar('work'), offline: true),
@@ -68,8 +138,8 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'has every message in its index, and its search on' do
     health = @reader.health
     puts "Thunderbird #{health.thunderbird_version}, Gloda schema #{health.schemas[:mail]}, #{health.messages} messages"
-    assert_equal [:on, :present, 7], [health.search_setting, health.index, health.messages]
-    assert_equal 7, @reader.mail.stats.downloaded
+    assert_equal [:on, :present, 29], [health.search_setting, health.index, health.messages]
+    assert_equal 29, @reader.mail.stats.downloaded
     assert health.profile.mail_account?
   end
 
@@ -91,6 +161,137 @@ describe 'a mailbox the installed Thunderbird wrote',
     assert_equal [['invoice-4471.pdf', 'application/pdf']], listed
     # From the message's stored copy, as Gloda keeps no attachment.
     assert_equal "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".b, @reader.mail.attachment(message.id, '1').bytes
+  end
+
+  # The list of a forwarded mail is the gem's, and that of the same mail in a folder is Gloda's.
+  it "lists no image that Outlook's HTML shows, but one beside it, in a forward too" do
+    expected = [['claim-form.pdf', 'application/pdf', "%PDF-1.4\nclaim form\n"],
+                ['image002.png', 'image/png', "\x89PNG\r\n\x1A\nstamp".b],
+                ['winmail.dat', 'application/ms-tnef',
+                 ['789f3e220100010690080004000000000001000100010790060008000000e404000000000000e800'].pack('H*')]]
+    assert_equal expected, attachments('claim@revontuli.example')
+    assert_equal expected, attachments('fwd-claim@brandt.example', forward: '1')
+  end
+
+  it 'lists the PDF that Apple Mail puts inside the HTML alternative, in a forward too' do
+    expected = [['lakeside-quote.pdf', 'application/pdf', "%PDF-1.4\nlakeside quote\n"]]
+    assert_equal expected, attachments('quote@cabins.example')
+    assert_equal expected, attachments('fwd-quote@brandt.example', forward: '1')
+  end
+
+  it 'lists a part without a name by its path, but a text one only if marked as an attachment, in a forward too' do
+    expected = [['Part 1.2', 'text/plain', 'Account summary: invoice 5120 is open.'],
+                ['statement.csv', 'text/csv', "invoice,total,due\n5120,84.50,2026-12-21"],
+                ['notes.txt', 'text/plain', 'Notes from accounts: no late fee this month.'],
+                ['Part 1.5', 'application/octet-stream', "\x00STATEMENT\xFF".b]]
+    assert_equal expected, attachments('statement@paper.example')
+    assert_equal expected, attachments('fwd-statement@brandt.example', forward: '1')
+    # The other one is the end of the body.
+    body = @reader.mail.read('statement@paper.example').body
+    assert_match(/\ADear Alex.*Billing--\nPaper & Co\..*Do not reply\.\z/m, body)
+    refute_includes body, 'Account summary'
+  end
+
+  it 'lists what is beside an HTML, a PDF or an image that it does not show, in a forward too' do
+    expected = [['terrace.png', 'image/png', "\x89PNG\r\n\x1A\nterrace".b],
+                ['offer.pdf', 'application/pdf', "%PDF-1.4\noffer\n"]]
+    assert_equal expected, attachments('offer@olsen.example')
+    assert_equal expected, attachments('fwd-offer@brandt.example', forward: '1')
+  end
+
+  # Its boundary isn't ASCII either.
+  it 'counts an empty part, unless no empty line ends its headers, so that a number opens the right one' do
+    expected = [['minutes.pdf', 'application/pdf', "%PDF-1.4\nminutes\n"],
+                ['Part 1.4', 'application/octet-stream', "\x00MINUTES\xFF".b],
+                ['plan.png', 'image/png', "\x89PNG\r\n\x1A\nplan".b]]
+    assert_equal expected, attachments('minutes@horak.example')
+    assert_equal expected, attachments('fwd-minutes@brandt.example', forward: '1')
+  end
+
+  # The Mac's resource fork comes first; Thunderbird lists the two as one, unless a part is missing.
+  it 'opens the file itself of a multipart/appledouble, in a forward too' do
+    expected = [['budget.xls', 'multipart/appledouble', "BUDGET\x00\xFF".b],
+                ['plan.doc', 'application/msword', "PLAN\x00\xFF".b],
+                ['lone.pdf', 'application/pdf', 'LONE'],
+                ['map.pdf', 'application/pdf', 'MAP']]
+    assert_equal expected, attachments('budget@dorn.example')
+    assert_equal expected, attachments('fwd-budget@brandt.example', forward: '1')
+  end
+
+  it 'takes the text of a mail without a Content-Type for its body, in a forward too' do
+    message = @reader.mail.read('lunch-2@inbox.example')
+    assert_equal ['Count me in.', []], [message.body, message.attachments]
+    forward = ThunderbirdDesktop::ForwardedMail.parse(@reader.mail.attachment('fwd-reply@brandt.example', '1').bytes)
+    assert_equal [['Count me in.'], []], [forward.body_parts.map { _1.decoded.strip }, forward.attachments]
+  end
+
+  it 'names a forward without a file name by its subject if its Content-Type has a charset, in a forward too' do
+    listed = attachments('fwd-lunch@brandt.example')
+    assert_equal([['Lunch on Friday.eml', 'message/rfc822']], listed.map { _1.first(2) })
+    assert_equal listed, attachments('fwd-fwd-lunch@brandt.example', forward: '1')
+  end
+
+  it 'lists of a forwarded forward only the outer one, which has the inner, whose attachments open by number' do
+    id = 'fwd-fwd-claim@brandt.example'
+    assert_equal([%w[correspondence.eml message/rfc822]], attachments(id).map { _1.first(2) })
+    # A forward without a file name, nor a charset for the whole of it.
+    inner = attachments('fwd-claim@brandt.example')
+    assert_equal([%w[ForwardedMessage.eml message/rfc822]], inner.map { _1.first(2) })
+    assert_equal inner, attachments(id, forward: '1')
+    assert_equal attachments('claim@revontuli.example'), attachments(id, forward: '1.1')
+  end
+
+  it 'finds a mail by the text and the attachments of a forward in it, at any depth, but not by the name of that' do
+    ids = %w[claim@revontuli.example fwd-claim@brandt.example fwd-fwd-claim@brandt.example]
+    %w[policyholder winmail].each do |word|
+      assert_equal ids, @reader.mail.search(query: word, limit: 9).hits.map(&:id).sort, word
+    end
+    assert_empty @reader.mail.search(query: 'correspondence', limit: 9).hits
+    # Without anything in between.
+    claim = @reader.mail.read(ids.first).body
+    assert_equal "This is fwd-fwd-claim.This is fwd-claim.#{claim}", @reader.mail.read(ids.last).body
+  end
+
+  it 'has the first 20 K characters of a long body, up to the end of a line, and tells that more is missing' do
+    cap = ThunderbirdDesktop::Gloda::PART_CAP
+    message = @reader.mail.read('long@brandt.example')
+    assert_includes cap..(cap + 40), message.body.length
+    assert message.body.end_with?('Schodište ostáva voľné.')
+    assert message.cut?
+    # Its last line, which only the shorter one has.
+    assert_equal ['whole@brandt.example'], @reader.mail.search(query: 'marmalade', limit: 5).hits.map(&:id)
+    # An emoji counts as two.
+    message = @reader.mail.read('emoji@brandt.example')
+    assert_includes (cap / 2)..(cap / 2 + 600), message.body.length
+    assert message.cut?
+    # Cut after a newline, which Gloda drops.
+    message = @reader.mail.read('even@brandt.example')
+    assert_equal cap - 1, message.body.length
+    assert message.cut?
+  end
+
+  it 'has all of a body with fewer characters, however many bytes they are' do
+    message = @reader.mail.read('whole@brandt.example')
+    assert_operator message.body.bytesize, :>, ThunderbirdDesktop::Gloda::PART_CAP
+    assert message.body.end_with?('marmalade.')
+    refute message.cut?
+  end
+
+  it 'has less text of a long HTML mail, whose markup counts too, and cannot tell that it is cut' do
+    message = @reader.mail.read('html@brandt.example')
+    assert_includes 1000...ThunderbirdDesktop::Gloda::PART_CAP, message.body.length
+    refute message.body.include?('marmalade') || message.cut?
+  end
+
+  it 'finds a mail in two folders once, in the folder asked for, and names both' do
+    id = 'claim@revontuli.example'
+    [nil, 'Insurance', 'Shapes'].each do |folder|
+      hits = @reader.mail.search(subject: 'water damage', folder:, limit: 5).hits
+      assert_equal [id], hits.map(&:id), folder
+      assert_equal folder, hits.first.folder if folder
+    end
+    paths = @reader.mail.read(id).folder_uris.map { ThunderbirdDesktop::MailFolder.path_of(_1) }
+    assert_equal %w[Insurance Shapes], paths.sort
   end
 
   it "finds a thread's reply under the subject without its Re:" do

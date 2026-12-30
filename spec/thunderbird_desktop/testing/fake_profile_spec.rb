@@ -131,11 +131,19 @@ describe ThunderbirdDesktop::Testing::FakeProfile do
   it 'cuts a long body where Thunderbird does' do
     with_fake do |fake, reader|
       cap = ThunderbirdDesktop::Gloda::PART_CAP
-      message = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Long', body: 'š' * cap))
-      assert_includes cap..(cap + 4), message.body.bytesize
-      assert_predicate message.body, :valid_encoding?
-      assert_predicate message, :cut?
-      refute_predicate reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Short', body: 'š')), :cut?
+      message = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Long', body: 'š' * (cap + 100)))
+      assert_equal cap, message.body.length
+      assert message.cut?
+      # An emoji counts as two.
+      message = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Emoji', body: 'š🙂' * cap))
+      assert_equal 'š🙂' * (cap / 3), message.body[0, cap / 3 * 2]
+      assert_operator message.body.length, :<, cap
+      assert message.cut?
+      # Fewer characters, but more bytes.
+      whole = 'š' * (cap - 3)
+      message = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Short', body: whole))
+      assert_equal whole, message.body
+      refute message.cut?
     end
   end
 
