@@ -12,6 +12,10 @@ module ThunderbirdDesktop
   # {Outbox} puts where Thunderbird can read them. Nothing is sent or imported:
   # the argument only *opens* a window, which the user reviews and commits.
   #
+  # Thunderbird opens its default profile, so one the caller picked is named to it
+  # (+-profile+), which also reaches a Thunderbird already running on it, and starts
+  # one beside any that runs on another.
+  #
   # == Why detached (+setsid --fork+)
   #
   # A Thunderbird that wasn't running starts here as the user's own. It must
@@ -27,12 +31,15 @@ module ThunderbirdDesktop
     # @return [Regexp] the variables Bundler changes for its own program.
     BUNDLER_VARIABLES = /\A(?:BUNDLE|GEM_|RUBYOPT\z|RUBYLIB\z|RB_USER_INSTALL\z|MANPATH\z|PATH\z)/
 
+    # @param profile [Profile, nil] the one to open the draft in, if it was picked
+    #   with +profile_dir:+; any other is the one Thunderbird opens by itself.
     # @param thunderbird_bin [String] test seam — the executable, a PATH name
     #   (default +"thunderbird"+) or an absolute path.
     # @param spawn [#call, nil] test seam — a callable given the argument that
     #   returns a +Process::Status+; +nil+ starts it for real.
     # @return [Launcher]
-    def initialize(thunderbird_bin: 'thunderbird', spawn: nil)
+    def initialize(profile: nil, thunderbird_bin: 'thunderbird', spawn: nil)
+      @options = profile&.variant == :override ? ['-profile', profile.dir] : []
       @thunderbird_bin = thunderbird_bin
       @spawn = spawn || method(:detached_spawn)
     end
@@ -59,7 +66,7 @@ module ThunderbirdDesktop
     # @param arg [String] the argument to open.
     # @return [Process::Status] of +setsid+, which exits at once.
     def detached_spawn(arg)
-      command = ['setsid', '--fork', @thunderbird_bin, arg]
+      command = ['setsid', '--fork', @thunderbird_bin, *@options, arg]
       pid = Process.spawn(environment, *command, unsetenv_others: true, in: File::NULL, out: File::NULL,
                                                  err: File::NULL, chdir: Dir.home)
       Process.wait2(pid).last

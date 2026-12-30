@@ -45,6 +45,10 @@ module ThunderbirdDesktop
       #   skips (its +kIndexingNeverPriority+).
       NEVER_INDEXED = -1
 
+      # @return [String] the +folderLocations+ rows that count: a renamed folder
+      #   leaves its older one behind, under the same URI and with its old priority.
+      CURRENT_FOLDERS = 'id IN (SELECT max(id) FROM folderLocations GROUP BY folderURI)'
+
       # A +folderLocations+ row as Gloda stores it.
       #
       # @!attribute [r] uri
@@ -159,8 +163,9 @@ module ThunderbirdDesktop
       # @return [Array<String>] their +folderURI+s.
       def never_indexed_folder_uris
         @gloda.with_fresh_db do |db|
-          db.execute('SELECT folderURI FROM folderLocations WHERE indexingPriority = ? ORDER BY id',
-                     [NEVER_INDEXED]).flatten
+          db.execute(<<~SQL, [NEVER_INDEXED]).flatten
+            SELECT folderURI FROM folderLocations WHERE indexingPriority = ? AND #{CURRENT_FOLDERS} ORDER BY id
+          SQL
         end
       end
 
@@ -189,6 +194,7 @@ module ThunderbirdDesktop
           SQL
           folders, never_indexed = db.execute(<<~SQL, [NEVER_INDEXED]).first
             SELECT count(*), count(CASE WHEN indexingPriority = ? THEN 1 END) FROM folderLocations
+            WHERE #{CURRENT_FOLDERS}
           SQL
           Mailbox::Stats.new(messages:, downloaded:, folders:, never_indexed:, newest: to_time(newest))
         end
@@ -362,7 +368,9 @@ module ThunderbirdDesktop
       # @param header_msgid [String, nil] the +Message-ID+.
       # @param row_id [Integer] +messages.id+.
       # @return [String] a {Mailbox::Hit}'s +id+.
-      def handle(header_msgid, row_id) = header_msgid.to_s.empty? ? "gloda:#{row_id}" : header_msgid
+      def handle(header_msgid, row_id)
+        header_msgid.to_s.empty? || header_msgid.start_with?('gloda:') ? "gloda:#{row_id}" : header_msgid
+      end
 
       # @param prtime_us [Integer, nil] PRTime microseconds since epoch.
       # @return [Time, nil]

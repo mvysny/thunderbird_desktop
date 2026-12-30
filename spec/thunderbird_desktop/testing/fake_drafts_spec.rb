@@ -8,8 +8,8 @@ describe ThunderbirdDesktop::Testing::FakeDrafts do
   def identity = ThunderbirdDesktop::Accounts::Identity.new(email: 'me@example.com', name: 'Me')
 
   def reply
-    ThunderbirdDesktop::Reply.new(from: identity, to: ['a@x.example'], cc: ['c@x.example'], subject: 'Re: Hi',
-                                  thread: ['1@x.example'], author: 'A', own: false)
+    ThunderbirdDesktop::Reply.new(from: identity, to: ['a@x.example'], cc: ['c@x.example'], skipped: [],
+                                  subject: 'Re: Hi', thread: ['1@x.example'], author: 'A', own: false)
   end
 
   it 'takes every call Drafts does' do
@@ -39,6 +39,11 @@ describe ThunderbirdDesktop::Testing::FakeDrafts do
   it 'refuses what Drafts would, and keeps none of it' do
     [-> { drafts.mail(to: 'a@x.example') }, -> { drafts.reply(reply, body: nil) },
      -> { drafts.event(title: 'Planning', start: '10:00') }].each { |call| assert_raises(NoMethodError, &call) }
+    ['Mira <mira@lumo.example>', 'a@x.example, eve@y.example'].each do |to|
+      [-> { drafts.mail(to: [to]) }, -> { drafts.reply(reply, body: 'Yes.', to: [to]) }].each do |call|
+        assert_raises(ThunderbirdDesktop::InvalidAddress, &call)
+      end
+    end
     assert_empty drafts.opened
   end
 

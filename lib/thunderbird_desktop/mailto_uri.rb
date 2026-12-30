@@ -11,9 +11,9 @@ module ThunderbirdDesktop
   #   # => "mailto:a@x.com?subject=Re%3A%20hi&body=Line%201%0ALine%202%20%26%20more"
   #
   # Multiple recipients ride comma-separated (the commas stay literal — they
-  # delimit addresses; each address is encoded individually). The caller
-  # has already split and validated the addresses, so a comma
-  # here only ever separates two vetted recipients.
+  # delimit addresses; each address is encoded individually). Encoding a comma
+  # inside one wouldn't help, as Thunderbird decodes it before it splits the
+  # recipients, so an entry that isn't one bare address is refused.
   #
   # Immutable.
   module MailtoUri
@@ -25,14 +25,16 @@ module ThunderbirdDesktop
     # @return [Regexp]
     UNRESERVED = /[^A-Za-z0-9\-._~@]/n
 
-    # @param to [Array<String>] validated recipient addresses (may be empty —
+    # @param to [Array<String>] bare recipient addresses (may be empty —
     #   the human then types the recipient in the opened window).
-    # @param cc [Array<String>] validated Cc addresses.
-    # @param bcc [Array<String>] validated Bcc addresses.
+    # @param cc [Array<String>] bare Cc addresses.
+    # @param bcc [Array<String>] bare Bcc addresses.
     # @param subject [String, nil] subject line, or +nil+ to omit.
     # @param body [String, nil] plain-text body, or +nil+ to omit.
     # @return [String] the +mailto:+ URI.
+    # @raise [InvalidAddress]
     def self.build(to:, cc: [], bcc: [], subject: nil, body: nil)
+      InvalidAddress.check([*to, *cc, *bcc])
       params = []
       params << "cc=#{encode_list(cc)}" unless cc.empty?
       params << "bcc=#{encode_list(bcc)}" unless bcc.empty?

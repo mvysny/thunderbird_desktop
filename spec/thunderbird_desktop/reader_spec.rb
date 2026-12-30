@@ -89,7 +89,7 @@ describe ThunderbirdDesktop::Reader do
   it 'raises one kind of error for a calendar of an unknown shape' do
     with_reader do |reader, dir|
       SQLite3::Database.new(File.join(dir, 'calendar-data', 'local.sqlite')) { |db| db.execute('ALTER TABLE cal_events DROP COLUMN flags') }
-      [-> { reader.calendar.search(query: 'x', limit: 1) }, -> { reader.calendar.read('e1') }].each do |query|
+      [-> { reader.calendar.search(query: 'x', limit: 1) }, -> { reader.calendar.read('c/e1') }].each do |query|
         assert_equal "can't read this version of Thunderbird's calendar (no such column: flags).",
                      assert_raises(ThunderbirdDesktop::UnsupportedSchema, &query).message
       end
@@ -122,11 +122,25 @@ describe ThunderbirdDesktop::Reader do
                          -> { reader.mail.read('m0@x') },
                          -> { reader.health }],
         'calendar' => [-> { reader.calendar.search(query: 'x', limit: 1) },
-                       -> { reader.calendar.read('e1') }] }.each do |name, queries|
+                       -> { reader.calendar.read('c/e1') }] }.each do |name, queries|
         queries.each do |query|
           assert_equal "can't read Thunderbird's #{name} (file is not a database).",
                        assert_raises(ThunderbirdDesktop::UnreadableDatabase, &query).message
         end
+      end
+    end
+  end
+
+  it "names the reason when a copy can't be written, not a busy Thunderbird" do
+    { 'mail' => 'global-messages-db.sqlite', 'calendar' => 'local.sqlite' }.each do |view, name|
+      with_reader do |reader, dir|
+        reader.health
+        copies = Dir.glob(File.join(dir, 'cache', view, '**', name))
+        reader.close
+        # A folder in the copy's place, which cp can't overwrite.
+        copies.each { |copy| FileUtils.mkdir_p(File.join(copy, name)) }
+        error = assert_raises(ThunderbirdDesktop::UnreadableDatabase) { reader.health }
+        assert_match(/cp failed copying/, error.message)
       end
     end
   end

@@ -11,7 +11,7 @@ module ThunderbirdDesktop
     #   drafts.opened.last.to       # => ["mira@lumo.example"]
     #
     # It starts nothing and writes no file, but builds each draft as {Drafts} does,
-    # so a value of the wrong type raises here too.
+    # so what it refuses raises here too, an {InvalidAddress} say.
     #
     # For the error of a computer without Thunderbird, take the real one:
     #
@@ -77,6 +77,7 @@ module ThunderbirdDesktop
       # @param subject [String, nil]
       # @param body [String, nil]
       # @return [void]
+      # @raise [InvalidAddress]
       def mail(to: [], cc: [], bcc: [], subject: nil, body: nil)
         MailtoUri.build(to:, cc:, bcc:, subject:, body:)
         record(OpenedMail.new(to:, cc:, bcc:, subject:, body:))
@@ -89,6 +90,7 @@ module ThunderbirdDesktop
       # @param cc [Array<String>]
       # @param subject [String, nil]
       # @return [void]
+      # @raise [InvalidAddress]
       def reply(reply, body:, from: reply.from, to: reply.to, cc: reply.cc, subject: reply.subject)
         draft = { from:, to:, cc:, subject:, thread: reply.thread, body: }
         ReplyDraft.build(**draft)

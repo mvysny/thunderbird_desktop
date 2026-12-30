@@ -218,4 +218,17 @@ describe ThunderbirdDesktop::DatabaseSnapshot do
       refute File.exist?(left)
     end
   end
+
+  it "says so when the copy can't be written, which no waiting cures" do
+    Dir.mktmpdir do |dir|
+      src = make_db(dir)
+      cache = File.join(dir, 'cache')
+      # A folder in the copy's place: unlike a read-only one, it stops root too.
+      FileUtils.mkdir_p(File.join(cache, 'a', File.basename(src), File.basename(src)))
+      error = assert_raises(DatabaseSnapshot::CopyFailed) do
+        DatabaseSnapshot.new(source: src, dir: cache).refresh(attempts: 2, backoff: 0)
+      end
+      assert_match(/cp failed copying/, error.message)
+    end
+  end
 end

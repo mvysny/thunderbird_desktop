@@ -18,8 +18,8 @@ describe ThunderbirdDesktop::Drafts do
   # As Mailbox#reply_to returns it.
   def reply_to_a
     ThunderbirdDesktop::Reply.new(from: ThunderbirdDesktop::Accounts::Identity.new(email: 'me@x.example', name: 'Me'),
-                                  to: ['a@x.example'], cc: ['c@x.example'], subject: 'Re: Hi', thread: ['1@x.example'],
-                                  author: 'A', own: false)
+                                  to: ['a@x.example'], cc: ['c@x.example'], skipped: [], subject: 'Re: Hi',
+                                  thread: ['1@x.example'], author: 'A', own: false)
   end
 
   it 'opens a new mail without writing a file' do

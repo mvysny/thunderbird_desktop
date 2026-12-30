@@ -192,8 +192,8 @@ module ThunderbirdDesktop
       # @param repeats [String, nil] an iCalendar +RRULE+.
       # @param tz [String] the zone the event is kept in, which decides when a
       #   repeated one is after a clock change.
-      # @param id [String, nil]
-      # @return [String] what {Calendar#read} takes.
+      # @param id [String, nil] its UID.
+      # @return [String] what {Calendar#read} takes, of which the UID is a part.
       def event(title:, start:, finish: nil, all_day: false, location: nil, description: nil, attendees: [],
                 repeats: nil, tz: 'UTC', id: nil)
         @events += 1
@@ -215,7 +215,7 @@ module ThunderbirdDesktop
           end
           db.execute('INSERT INTO cal_recurrence VALUES (?,?,?)', [CALENDAR, id, "RRULE:#{repeats}"]) if repeats
         end
-        id
+        "#{CALENDAR}/#{id}"
       end
 
       private

@@ -153,11 +153,12 @@ module LiveThunderbird
       **(FLATPAK ? { flatpak: FLATPAK.root(home) } : {}) }
   end
 
+  # @param profile [ThunderbirdDesktop::Profile, nil]
   # @return [ThunderbirdDesktop::Launcher] of the Thunderbird under test.
-  def launcher
-    return ThunderbirdDesktop::Launcher.new unless FLATPAK
+  def launcher(profile = nil)
+    return ThunderbirdDesktop::Launcher.new(profile:) unless FLATPAK
 
-    ThunderbirdDesktop::Launcher.new(thunderbird_bin: FLATPAK.write_launcher(home))
+    ThunderbirdDesktop::Launcher.new(profile:, thunderbird_bin: FLATPAK.write_launcher(home))
   end
 
   # @param seconds [Integer]

@@ -76,6 +76,10 @@ module ThunderbirdDesktop
   #
   # @api private
   class DatabaseSnapshot
+    # The copy can't be written, as on a full disk; waiting for Thunderbird
+    # won't help.
+    class CopyFailed < Error; end
+
     # @return [Array<String>] what SQLite puts beside a database, by suffix.
     SIDECARS = %w[-wal -shm -journal].freeze
 
@@ -142,6 +146,7 @@ module ThunderbirdDesktop
     #   when the copy is current, or when Thunderbird kept writing through
     #   every try and the older copy keeps serving.
     # @raise [Busy] if no settled copy could be taken and none exists yet.
+    # @raise [CopyFailed] likewise, when +cp+ failed on a source that is there.
     def refresh(attempts: 4, backoff: 0.25)
       return false if current?
 
@@ -150,7 +155,7 @@ module ThunderbirdDesktop
 
       ThunderbirdDesktop.logger.warn("no settled snapshot of #{@source} after #{attempts} tries (#{detail})" \
                   "#{', serving the older copy' if @generation}")
-      raise Busy unless @generation
+      raise detail.is_a?(CopyFailed) ? detail : Busy unless @generation
 
       false
     end
@@ -170,7 +175,7 @@ module ThunderbirdDesktop
 
     # @param attempts [Integer]
     # @param backoff [Float]
-    # @return [String, nil] why the last try failed, or +nil+ once a
+    # @return [CopyFailed, String, nil] why the last try failed, or +nil+ once a
     #   settled copy is in place.
     def copy_bracketed(attempts, backoff)
       make_dirs
@@ -189,6 +194,8 @@ module ThunderbirdDesktop
           @generation = after
           return nil
         end
+
+        next detail = CopyFailed.new(copy_error) if copy_error && before
 
         detail = copy_error || "generation #{before.inspect}->#{after.inspect}, " \
                                "journal #{before_journal}/#{after_journal}"

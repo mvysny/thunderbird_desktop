@@ -128,6 +128,23 @@ describe ThunderbirdDesktop::Reply do
     refute_match(/^Bcc:/i, draft)
   end
 
+  it 'sets aside the addresses a draft would refuse, and answers the rest' do
+    reply = reply_to(<<~H, all: true)
+      From: mira@lumo.example
+      To: me@example.com, "john.doe"@x.example
+      Cc: ilse@example.com, root, bob@[192.168.1.1], a%40x.example%2Ceve@evil.example
+    H
+    assert_equal [['mira@lumo.example'], ['ilse@example.com']], [reply.to, reply.cc]
+    assert_equal ['"john.doe"@x.example', 'root', 'bob@[192.168.1.1]', 'a%40x.example%2Ceve@evil.example'],
+                 reply.skipped
+    ThunderbirdDesktop::ReplyDraft.build(from: reply.from, to: reply.to, cc: reply.cc, subject: reply.subject,
+                                         thread: reply.thread, body: 'x')
+
+    reply = reply_to("From: mira@lumo.example\nReply-To: root\n")
+    assert_equal [[], ['root']], [reply.to, reply.skipped], 'never the From instead'
+    assert_empty reply_to(plan, all: true).skipped
+  end
+
   it 'names no recipient when the original has no readable sender' do
     ["To: me@example.com\n", "From: <<<>>>,,@@\n", "From: undisclosed-recipients:;\n"].each do |headers|
       reply = reply_to(headers)

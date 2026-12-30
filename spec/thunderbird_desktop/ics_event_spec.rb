@@ -101,4 +101,21 @@ describe ThunderbirdDesktop::IcsEvent do
     refute_match(/^LOCATION:/, out)
     refute_match(/^DESCRIPTION:/, out)
   end
+
+  it "takes an all-day event's date as given, west of UTC too" do
+    ENV['TZ'] = 'America/New_York'
+    [Time.utc(2026, 6, 1), Time.local(2026, 6, 1)].each do |start|
+      out = build(title: 'x', start:, all_day: true)
+      assert_match(/^DTSTART;VALUE=DATE:20260601\r$/, out)
+      assert_match(/^DTEND;VALUE=DATE:20260602\r$/, out)
+    end
+  end
+
+  it 'takes text in any encoding, valid or not' do
+    ['café'.encode('ISO-8859-1'), 'café'.encode('UTF-16LE'), 'café'.b].each do |title|
+      assert_match(/^SUMMARY:café\r$/, build(title:, start: Time.utc(2026, 7, 20), location: title))
+    end
+    out = build(title: "caf\xE9, x", start: Time.utc(2026, 7, 20), location: "\xE9")
+    assert_match(/^SUMMARY:caf\uFFFD\\, x\r$/, out)
+  end
 end

@@ -75,17 +75,23 @@ module ThunderbirdDesktop
     # @param folder_uris [Array<String>] Gloda +folderURI+s to try.
     # @return [String, nil] the raw message (binary, CRLF, without the mbox
     #   +From - + separator line), or +nil+ when no folder holds a copy.
-    # @raise [Error] when a folder's account isn't in +prefs.js+, its store
-    #   is not mbox, or the message exceeds {MAX_MESSAGE_BYTES}.
+    # @raise [Error] when no folder holds a readable copy, and one couldn't be
+    #   looked into: its account isn't in +prefs.js+, its store is not mbox, or
+    #   the message exceeds {MAX_MESSAGE_BYTES}.
     def raw_message(message_id:, folder_uris:)
       accounts = Accounts.read(@profile)
+      failure = nil
       folder_uris.each do |uri|
         path = mbox_path(accounts, uri)
         next unless File.file?(path)
 
         raw = scan(path, message_id)
         return raw if raw
+      rescue Error => e
+        failure ||= e
       end
+      raise failure if failure
+
       nil
     end
 
@@ -140,8 +146,9 @@ module ThunderbirdDesktop
     # @param message_id [String]
     # @return [String, nil] the first live copy's raw bytes.
     def scan(path, message_id)
-      needle = Regexp.new("^Message-ID:[ \\t]*(?:\\r?\\n[ \\t]+)?<#{Regexp.escape(message_id.b)}>".b,
-                          Regexp::IGNORECASE)
+      id = Regexp.escape(message_id.b)
+      # Some senders leave the brackets out, and Gloda's id has none either way.
+      needle = Regexp.new("^Message-ID:[ \\t]*(?:\\r?\\n[ \\t]+)?(?:<#{id}>|#{id}[ \\t]*\\r?\\n)".b, Regexp::IGNORECASE)
       File.open(path, 'rb') do |f|
         buf = +''.b
         base = 0 # file offset of buf's first byte

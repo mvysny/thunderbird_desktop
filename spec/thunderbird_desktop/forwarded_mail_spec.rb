@@ -146,4 +146,9 @@ describe ThunderbirdDesktop::ForwardedMail do
 
     assert_empty listed(tree)
   end
+
+  it 'raises an error of its own for a mail nested too deep' do
+    tree = (1..5000).map { "Content-Type: multipart/mixed; boundary=b#{_1}\n\n--b#{_1}\n" }.join
+    assert_raises(described_class::TooDeep) { described_class.parse(mail("#{tree}Content-Type: text/plain\n\nhi\n")) }
+  end
 end

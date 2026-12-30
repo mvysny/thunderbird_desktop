@@ -222,7 +222,7 @@ module ThunderbirdDesktop
       yield
     rescue SQLite3::SQLException => e
       raise UnsupportedSchema.new('mail index', e.message)
-    rescue SQLite3::Exception, SystemCallError => e
+    rescue SQLite3::Exception, SystemCallError, DatabaseSnapshot::CopyFailed => e
       raise UnreadableDatabase.new('mail index', e)
     end
 

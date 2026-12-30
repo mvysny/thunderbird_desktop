@@ -25,7 +25,8 @@ module ThunderbirdDesktop
     #
     # @!attribute [r] id
     #   @return [String] what {Mailbox#read} takes: the +Message-ID+ without its angle
-    #     brackets, or +"gloda:7"+ for a message that has none.
+    #     brackets, or +"gloda:7"+ for a message that has none, or one that
+    #     looks like this and would open another message.
     # @!attribute [r] date
     #   @return [Time, nil]
     # @!attribute [r] from
@@ -216,8 +217,8 @@ module ThunderbirdDesktop
     # @return [Attachment, nil] +nil+ when there is no such message.
     # @raise [ArgumentError] when +handle+ isn't numbers with dots between them.
     # @raise [NoSuchAttachment]
-    # @raise [UnreadableAttachment] when it is encrypted, detached, a link, or
-    #   in an unknown encoding.
+    # @raise [UnreadableAttachment] when it is encrypted, detached, a link, in
+    #   an unknown encoding, or a mail nested too deep.
     # @raise [NotDownloaded]
     # @raise [NoMessageId]
     # @raise [NotStored]
@@ -280,6 +281,8 @@ module ThunderbirdDesktop
         raise NoSuchAttachment.new("no attachment #{handle} in the forwarded email #{forward.handle}.",
                                    within: forward.handle, attachments:)
       decode(handle, listed.name, listed.content_type) { listed.part }
+    rescue ForwardedMail::TooDeep
+      raise UnreadableAttachment.new(forward.handle, :too_deep)
     end
 
     # @param handle [String]

@@ -68,6 +68,7 @@ drafts.mail(to: ['mira@lumo.example'], subject: 'Thursday', body: 'Does 10:00 wo
 ```ruby
 reply = reader.mail.reply_to(message.id, all: true)
 reply.to # => ["mira@lumo.example"], chosen by whoever sent the original: check it, or show it
+reply.skipped # => [], addresses of the original that a draft can't take: tell the user
 quote = ThunderbirdDesktop::ReplyDraft.quote(text: message.body, author: reply.author, date: message.date)
 drafts.reply(reply, body: "It does.\n\n#{quote}")
 drafts.reply(reply, body: 'Only to you.', cc: []) # to:, cc:, from: and subject: replace the reply's own

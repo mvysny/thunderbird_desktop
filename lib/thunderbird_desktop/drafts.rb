@@ -23,7 +23,7 @@ module ThunderbirdDesktop
     # @param outbox [String] the name of the folder for the files, which should
     #   say whose it is.
     # @param launcher [Launcher] test seam.
-    def initialize(profile:, outbox:, launcher: Launcher.new)
+    def initialize(profile:, outbox:, launcher: Launcher.new(profile:))
       @outbox = Outbox.new(profile:, name: outbox)
       @launcher = launcher
     end
@@ -34,6 +34,7 @@ module ThunderbirdDesktop
     # @param subject [String, nil]
     # @param body [String, nil] plain text.
     # @return [void]
+    # @raise [InvalidAddress]
     # @raise [Launcher::Error]
     def mail(to: [], cc: [], bcc: [], subject: nil, body: nil)
       @launcher.launch(MailtoUri.build(to:, cc:, bcc:, subject:, body:))
@@ -51,6 +52,7 @@ module ThunderbirdDesktop
     # @param cc [Array<String>]
     # @param subject [String, nil]
     # @return [void]
+    # @raise [InvalidAddress]
     # @raise [Launcher::Error]
     # @raise [Outbox::Error]
     def reply(reply, body:, from: reply.from, to: reply.to, cc: reply.cc, subject: reply.subject)

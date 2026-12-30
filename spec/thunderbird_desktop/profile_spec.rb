@@ -72,6 +72,18 @@ describe ThunderbirdDesktop::Profile do
       $VERBOSE = verbose
     end
 
+    it "finds a profile when a byte in its files isn't UTF-8" do
+      root = roots[:apt]
+      dir = File.join(root, "p\xE9.default")
+      FileUtils.mkdir_p(dir)
+      File.binwrite(File.join(root, 'profiles.ini'), "[Profile0]\nName=Ren\xE9\nPath=p\xE9.default\nIsRelative=1\n")
+      File.binwrite(File.join(dir, 'prefs.js'), "user_pref(\"mail.identity.id1.fullName\", \"Ren\xE9\");\n" \
+                                                "user_pref(\"mail.server.server1.type\", \"imap\");\n")
+      profile = Profile.discover(roots:)
+      assert_equal dir, profile.dir
+      assert profile.mail_account?
+    end
+
     it 'finds a profile in the xdg root, passing over a ~/.thunderbird without one' do
       FileUtils.mkdir_p(roots[:apt])
       make_root(roots[:xdg])
