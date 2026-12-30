@@ -3,6 +3,8 @@
 module SQLite3
   class Database
   end
+  class Exception < StandardError
+  end
 end
 module Mail
   class Message

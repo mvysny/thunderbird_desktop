@@ -95,14 +95,12 @@ module ThunderbirdDesktop
   # 
   # Safe to share between threads, and better shared: the snapshot copy and
   # the ~1 s FTS5 rebuild are then paid once for the machine, not once each.
-  # Three contracts come with that:
+  # Two contracts come with that:
   # 
   # * The lock is held **across the caller's block**. Releasing it at the
   #   +yield+ would hand out exactly the connection a rebuild then closes, so
   #   a rebuild parks a second caller for ~1 s — the cost it would have paid
   #   alone anyway; every other query is local SQLite.
-  # * A view may therefore never nest {#with_fresh_db} inside another (the
-  #   guard is a +Mutex+, not a +Monitor+).
   # * {#close} needs no refcount: it drops the fd, and the next
   #   {#with_fresh_db} reopens the same copy. A co-owner pays a rebuild,
   #   never a failure.
@@ -153,12 +151,24 @@ module ThunderbirdDesktop
     #   gloda.with_fresh_db(fts: true) { |db| db.execute("SELECT rowid FROM fts WHERE fts MATCH 'invoice'") }
     # 
     # The lock spans the block, so the yielded connection cannot be swapped
-    # mid-query and the block must not re-enter (see +== Sharing+).
+    # mid-query (see +== Sharing+).
     # 
     # _@param_ `fts` — whether the block queries the +fts+ table, which is then built first if need be.
     # 
     # _@return_ — the block's value.
     def with_fresh_db: (?fts: bool) { (SQLite3::Database db) -> Object } -> Object
+
+    # Answers every {#with_fresh_db} in the block from the same copy, renewed at
+    # most once:
+    # 
+    #   gloda.on_one_copy { [mail.folders, mail.search(query: 'invoice', limit: 5)] }
+    # 
+    # While Thunderbird writes, each renewal waits most of a second before it
+    # settles for the older copy ({DatabaseSnapshot#refresh}), so several queries
+    # that make one answer belong in one block. The lock spans it.
+    # 
+    # _@return_ — the block's value.
+    def on_one_copy: () { () -> Object } -> Object
 
     # _@return_ — whether the index holds no message a search could
     # return: Thunderbird is still to build it, or its search is off
@@ -178,8 +188,10 @@ module ThunderbirdDesktop
     # it while Thunderbird is busy.
     def delete_snapshot: () -> void
 
-    # {#close} without the lock — the form the already-holding callers use;
-    # +Mutex+ is not reentrant.
+    # _@return_ — the block's value.
+    def translate_errors: () { () -> Object } -> Object
+
+    # {#close} for a caller that already holds the lock.
     def close!: () -> void
 
     # (Re)take the snapshot iff the live Gloda generation differs from the
@@ -226,6 +238,11 @@ module ThunderbirdDesktop
 
       # _@param_ `gloda` — the index service whose snapshot this queries.
       def initialize: (gloda: Gloda) -> void
+
+      # {Gloda#on_one_copy}, for several of these queries.
+      # 
+      # _@return_ — the block's value.
+      def on_one_copy: () { () -> Object } -> Object
 
       # Ranked, deduped mail search. +query+ is matched as an OR of terms
       # over all decoded columns (recall-first); +bm25+ ranks, recency
@@ -968,9 +985,9 @@ module ThunderbirdDesktop
   #   drafts.close   # when the program exits
   # 
   # Each call returns once Thunderbird is started, not when its window is open,
-  # and raises {Launcher::Error} when it can't be. Every value is escaped for the
-  # format it joins, so none can add a recipient or a second event; whether the
-  # recipients are the right ones is for the caller to check.
+  # and raises {Launcher::Error} when it can't be started. Every value is escaped
+  # for the format it joins, so none can add a recipient or a second event; whether
+  # the recipients are the right ones is for the caller to check.
   # 
   # A reply and an event go through a file, in a folder beside Thunderbird's data
   # ({Outbox}).
@@ -1084,6 +1101,10 @@ module ThunderbirdDesktop
 
     # _@return_ — absolute path of the folder, there or not.
     attr_reader dir: String
+
+    # A draft can't be written, as when the disk is full.
+    class Error < ThunderbirdDesktop::Error
+    end
   end
 
   # Reads one profile's mail, contacts and calendars, from {ThunderbirdDesktop.open}:
@@ -1121,7 +1142,8 @@ module ThunderbirdDesktop
     # _@return_ — each account's default one first.
     def identities_for: (::Array[String] folder_uris) -> ::Array[Accounts::Identity]
 
-    # Deletes the copies. A later query takes new ones, so close again after it.
+    # Deletes the copies, and nothing else in the cache folder. A later query
+    # takes new ones, so close again after it.
     def close: () -> void
 
     attr_reader mail: Mailbox
@@ -1271,6 +1293,11 @@ module ThunderbirdDesktop
     # _@return_ — at least one of them searched.
     def folders_named: (String name) -> ::Array[MailFolder]
 
+    # _@param_ `attachments`
+    # 
+    # _@param_ `number` — from 1; +Array#[]+ raises for one of 20 digits.
+    def nth: (::Array[(Gloda::Attachment | ForwardedMail::Attachment)] attachments, Integer number) -> (Gloda::Attachment | ForwardedMail::Attachment)?
+
     # _@param_ `forward`
     # 
     # _@param_ `number`
@@ -1284,6 +1311,20 @@ module ThunderbirdDesktop
     # 
     # _@param_ `content_type` — lowercased.
     def decode: (String handle, String name, String content_type) { () -> ::Mail::Part } -> Attachment
+
+    # Not +part.decoded+, which puts U+FFFD for each byte that doesn't fit the
+    # sender's charset, and leaves a text without one binary.
+    # 
+    # _@param_ `part`
+    # 
+    # _@return_ — as {Attachment#bytes}.
+    def content_of: (::Mail::Part part) -> String
+
+    # _@param_ `part`
+    # 
+    # _@return_ — its text in UTF-8, by the charset it names; +nil+
+    # when it names none, or one Ruby can't convert.
+    def transcoded: (::Mail::Part part) -> String?
 
     # _@param_ `message`
     # 
@@ -1687,7 +1728,7 @@ module ThunderbirdDesktop
   # series' recurrence ({Recurrence}), which Thunderbird keeps as raw
   # content lines.
   # 
-  #   cal = Calendar.new(calendar_dbs: profile.calendar_dbs, cache_dir: dir)
+  #   cal = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db], cache_dir: dir)
   #   cal.event_count     # 0 → nothing cached (prompt the user to enable Offline Support)
   #   cal.search(query: 'standup', limit: 10)
   #   cal.read(hit.id)
@@ -1720,15 +1761,15 @@ module ThunderbirdDesktop
   # == Sharing
   # 
   # Safe to share between threads, on {Gloda}'s terms and for its reasons — see that
-  # class's +== Sharing+ for the contracts (lock spans the query, no
-  # re-entry, {#close} needs no refcount, +cache_dir+ stays unshared). The
+  # class's +== Sharing+ for the contracts (lock spans the query,
+  # {#close} needs no refcount, +cache_dir+ stays unshared). The
   # only difference is shape: this class has no +with_fresh_db+ seam, so the
   # guard sits on each public query instead of one chokepoint.
   class Calendar
     ALL_DAY_FLAG: Integer
     RECURRENCE_FLAG: Integer
 
-    # _@param_ `calendar_dbs` — existing calendar store paths (see {Profile#calendar_dbs}); may be empty.
+    # _@param_ `calendar_dbs` — calendar store paths. One that isn't there is left out until it is, as Thunderbird can create it at any time.
     # 
     # _@param_ `cache_dir` — private 0700 dir for the snapshot copies.
     def initialize: (calendar_dbs: ::Array[String], cache_dir: String) -> void
@@ -2477,7 +2518,9 @@ module ThunderbirdDesktop
   # @!attribute [r] content_type
   #   @return [String] lowercased, and only the sender's claim.
   # @!attribute [r] bytes
-  #   @return [String] decoded: UTF-8 for a text part, binary otherwise.
+  #   @return [String] decoded: UTF-8 for a text part, binary otherwise. Also
+  #     binary, as the sender wrote it, for a text that is neither in the charset
+  #     it names nor in UTF-8.
   class Attachment < ::Data
     def self.new: (handle: String, name: String, content_type: String, bytes: String) -> instance
                 | (String handle, String name, String content_type, String bytes) -> instance
@@ -2493,7 +2536,9 @@ module ThunderbirdDesktop
     # _@return_ — lowercased, and only the sender's claim.
     attr_reader content_type: String
 
-    # _@return_ — decoded: UTF-8 for a text part, binary otherwise.
+    # _@return_ — decoded: UTF-8 for a text part, binary otherwise. Also
+    # binary, as the sender wrote it, for a text that is neither in the charset
+    # it names nor in UTF-8.
     attr_reader bytes: String
   end
 
@@ -3246,8 +3291,9 @@ module ThunderbirdDesktop
   # torn WAL tail fails its frame checksum, so SQLite stops at the last
   # whole commit. The one unsafe case — a WAL restart between the copies,
   # new frames over the old main — changes the salt, which the bracket
-  # catches. The target slot's +-wal+/+-shm+ are deleted before each copy:
-  # a stale WAL would be replayed over the new main.
+  # catches. The target slot's {SIDECARS} are deleted before each copy: a
+  # stale WAL, or the +-journal+ of a program that died while it indexed the
+  # copy, would be replayed over the new main.
   # 
   # Copies alternate between two slots, +a/+ and +b/+, so a failed attempt
   # never overwrites the copy a caller still reads. That is also why the
@@ -3265,6 +3311,8 @@ module ThunderbirdDesktop
   # +--reflink=auto+ degrades to a full copy elsewhere). {#delete} removes
   # it; a crash can strand it (re-derivable data).
   class DatabaseSnapshot
+    SIDECARS: ::Array[String]
+
     # The source's change stamp: any commit moves it, a read never does.
     # 
     #   DatabaseSnapshot.generation('cache.sqlite')
@@ -3310,8 +3358,8 @@ module ThunderbirdDesktop
     # every try and the older copy keeps serving.
     def refresh: (?attempts: Integer, ?backoff: Float) -> bool
 
-    # Deletes the copies and their folder. Close your connection first. A later
-    # {#refresh} takes a new copy.
+    # Deletes the copies, and the folder unless something else is in it. Close
+    # your connection first. A later {#refresh} takes a new copy.
     def delete: () -> void
 
     # _@param_ `attempts`
@@ -3326,6 +3374,9 @@ module ThunderbirdDesktop
 
     # _@param_ `slot` — +"a"+ or +"b"+.
     def slot_path: (String slot) -> String
+
+    # _@param_ `copy` — a {#slot_path}.
+    def sidecars: (String copy) -> ::Array[String]
 
     # _@return_ — whether a +<source>-journal+ (write in flight) exists.
     def journal?: () -> bool
@@ -3380,9 +3431,19 @@ module ThunderbirdDesktop
     attr_reader attachments: ::Array[(Gloda::Attachment | ForwardedMail::Attachment)]
   end
 
-  # One of Thunderbird's databases lacks a table or column a query needs: a
-  # version of Thunderbird this gem doesn't know.
+  # One of Thunderbird's databases lacks a table or column a query needs, or has
+  # something else in it: a version of Thunderbird this gem doesn't know.
   class UnsupportedSchema < ThunderbirdDesktop::Error
+  end
+
+  # One of Thunderbird's databases couldn't be copied or queried, whatever its
+  # version ({UnsupportedSchema}): it is damaged, the disk is full, or the cache
+  # folder can't be written.
+  class UnreadableDatabase < ThunderbirdDesktop::Error
+    # _@param_ `database` — which one, e.g. +"mail index"+.
+    # 
+    # _@param_ `cause`
+    def initialize: (String database, (SQLite3::Exception | SystemCallError) cause) -> void
   end
 
   # The attachment is listed, but its content isn't there to read.

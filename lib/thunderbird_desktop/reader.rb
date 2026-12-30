@@ -61,7 +61,8 @@ module ThunderbirdDesktop
       @backend = Gloda::Mail.new(gloda: @gloda)
       @mail = Mailbox.new(backend: @backend, profile:)
       @contacts = Gloda::Contacts.new(gloda: @gloda)
-      @calendar = Calendar.new(calendar_dbs: profile.calendar_dbs, cache_dir: File.join(cache_dir, 'calendar'))
+      @calendar = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db],
+                               cache_dir: File.join(cache_dir, 'calendar'))
     end
 
     # Takes the copies of the databases if there are none yet, but doesn't index
@@ -70,6 +71,7 @@ module ThunderbirdDesktop
     # @return [Health]
     # @raise [Busy] when Thunderbird is busy and no copy exists yet.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def health
       stats = @backend.stats if @gloda.available?
       index = if stats.nil? then :absent
@@ -91,7 +93,8 @@ module ThunderbirdDesktop
       folder_uris.flat_map { accounts.identities_for(_1) }.uniq
     end
 
-    # Deletes the copies. A later query takes new ones, so close again after it.
+    # Deletes the copies, and nothing else in the cache folder. A later query
+    # takes new ones, so close again after it.
     #
     # @return [void]
     def close

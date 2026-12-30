@@ -11,7 +11,7 @@ module ThunderbirdDesktop
   # series' recurrence ({Recurrence}), which Thunderbird keeps as raw
   # content lines.
   #
-  #   cal = Calendar.new(calendar_dbs: profile.calendar_dbs, cache_dir: dir)
+  #   cal = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db], cache_dir: dir)
   #   cal.event_count     # 0 → nothing cached (prompt the user to enable Offline Support)
   #   cal.search(query: 'standup', limit: 10)
   #   cal.read(hit.id)
@@ -44,8 +44,8 @@ module ThunderbirdDesktop
   # == Sharing
   #
   # Safe to share between threads, on {Gloda}'s terms and for its reasons — see that
-  # class's +== Sharing+ for the contracts (lock spans the query, no
-  # re-entry, {#close} needs no refcount, +cache_dir+ stays unshared). The
+  # class's +== Sharing+ for the contracts (lock spans the query,
+  # {#close} needs no refcount, +cache_dir+ stays unshared). The
   # only difference is shape: this class has no +with_fresh_db+ seam, so the
   # guard sits on each public query instead of one chokepoint.
   class Calendar
@@ -122,8 +122,8 @@ module ThunderbirdDesktop
       def recurring? = recurring
     end
 
-    # @param calendar_dbs [Array<String>] existing calendar store paths
-    #   (see {Profile#calendar_dbs}); may be empty.
+    # @param calendar_dbs [Array<String>] calendar store paths. One that isn't
+    #   there is left out until it is, as Thunderbird can create it at any time.
     # @param cache_dir [String] private 0700 dir for the snapshot copies.
     # @return [Calendar]
     def initialize(calendar_dbs:, cache_dir:)
@@ -140,6 +140,7 @@ module ThunderbirdDesktop
     #   caller should tell apart from "no events".
     # @raise [Busy] when Thunderbird is busy and a store has no copy yet.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def event_count
       with_fresh_dbs { |dbs| dbs.sum { |db| db.get_first_value('SELECT count(*) FROM cal_events').to_i } }
     end
@@ -148,6 +149,7 @@ module ThunderbirdDesktop
     #   Thunderbird 162; +nil+ without a store.
     # @raise [Busy] as {#event_count}.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def schema_version
       with_fresh_dbs do |dbs|
         dbs.filter_map { |db| db.get_first_value('SELECT version FROM cal_calendar_schema_version') }.max
@@ -286,6 +288,7 @@ module ThunderbirdDesktop
     # @yieldreturn [Object]
     # @return [Object] the block's value.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def with_fresh_dbs
       @lock.synchronize do
         ensure_fresh
@@ -293,6 +296,8 @@ module ThunderbirdDesktop
       end
     rescue SQLite3::SQLException => e
       raise UnsupportedSchema, "can't read this version of Thunderbird's calendar (#{e.message})."
+    rescue SQLite3::Exception, SystemCallError => e
+      raise UnreadableDatabase.new('calendar', e)
     end
 
     # (Re)snapshot + reopen each store whose source generation moved. While
@@ -302,7 +307,7 @@ module ThunderbirdDesktop
     # @raise [Busy] when Thunderbird is busy and a store has no copy yet.
     def ensure_fresh
       @snapshots.each do |src, snap|
-        next if @conns[src] && snap.current?
+        next if @conns[src] ? snap.current? : !File.file?(src)
         next unless snap.refresh || @conns[src].nil?
 
         @conns.delete(src)&.close

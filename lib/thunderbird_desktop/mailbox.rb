@@ -68,14 +68,17 @@ module ThunderbirdDesktop
     # @raise [FolderNotIndexed] when no folder of that name is indexed.
     # @raise [Busy] when Thunderbird is busy and no copy of its index exists yet.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def search(limit:, query: '', from: nil, to: nil, subject: nil, after: nil, before: nil, folder: nil)
-      wanted = folders_named(folder) if folder
-      hits = @backend.search(query:, from:, to:, subject:, after:, before:, limit: limit + 1,
-                             folder_uris: wanted&.map(&:uri))
-      raise EmptyIndex if hits.empty? && @backend.stats.messages.zero?
+      @backend.on_one_copy do
+        wanted = folders_named(folder) if folder
+        hits = @backend.search(query:, from:, to:, subject:, after:, before:, limit: limit + 1,
+                               folder_uris: wanted&.map(&:uri))
+        raise EmptyIndex if hits.empty? && @backend.stats.messages.zero?
 
-      Page.new(hits: hits.first(limit), more: hits.size > limit, excluded_folders: wanted.to_a.reject(&:searched),
-               unsearched_trash: @trash.account_names)
+        Page.new(hits: hits.first(limit), more: hits.size > limit, excluded_folders: wanted.to_a.reject(&:searched),
+                 unsearched_trash: @trash.account_names)
+      end
     end
 
     # @return [Array<MailFolder>] by account. Thunderbird knows its folders before
@@ -83,6 +86,7 @@ module ThunderbirdDesktop
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] as {#search}.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def folders = MailFolder.all(backend: @backend, profile: @profile)
 
     # @param id [String] a hit's.
@@ -90,6 +94,7 @@ module ThunderbirdDesktop
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] as {#search}.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def read(id) = @backend.read(id)
 
     # @param id [String] a hit's.
@@ -105,6 +110,7 @@ module ThunderbirdDesktop
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] as {#search}.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def stats = @backend.stats
 
     # One attachment and its content, by number:
@@ -118,7 +124,8 @@ module ThunderbirdDesktop
     # @return [Attachment, nil] +nil+ when there is no such message.
     # @raise [ArgumentError] when +handle+ isn't numbers with dots between them.
     # @raise [NoSuchAttachment]
-    # @raise [UnreadableAttachment] when it is encrypted, detached, or a link.
+    # @raise [UnreadableAttachment] when it is encrypted, detached, a link, or
+    #   in an unknown encoding.
     # @raise [NotDownloaded]
     # @raise [NoMessageId]
     # @raise [NotStored]
@@ -126,6 +133,7 @@ module ThunderbirdDesktop
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] as {#search}.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def attachment(id, handle)
       unless handle.match?(/\A[1-9]\d*(?:\.[1-9]\d*)*\z/)
         raise ArgumentError, "not an attachment's number: #{handle.inspect}"
@@ -137,7 +145,7 @@ module ThunderbirdDesktop
       first, *rest = handle.split('.').map(&:to_i)
       raise NoSuchAttachment, 'this message has no attachments.' if message.attachments.empty?
 
-      listed = message.attachments[first - 1] or
+      listed = nth(message.attachments, first) or
         raise NoSuchAttachment.new("no attachment #{first} in this message.", attachments: message.attachments)
       raise UnreadableAttachment.new(first.to_s, :online) if listed.external
 
@@ -159,6 +167,11 @@ module ThunderbirdDesktop
       raise wanted.empty? ? UnknownFolder.new(name, all) : FolderNotIndexed.new(wanted)
     end
 
+    # @param attachments [Array<Gloda::Attachment, ForwardedMail::Attachment>]
+    # @param number [Integer] from 1; +Array#[]+ raises for one of 20 digits.
+    # @return [Gloda::Attachment, ForwardedMail::Attachment, nil]
+    def nth(attachments, number) = (attachments[number - 1] if number <= attachments.size)
+
     # @param forward [Attachment]
     # @param number [Integer]
     # @return [Attachment] the attachment of that number in a forwarded mail.
@@ -171,7 +184,7 @@ module ThunderbirdDesktop
       end
 
       attachments = ForwardedMail.parse(forward.bytes).attachments
-      listed = attachments[number - 1] or
+      listed = nth(attachments, number) or
         raise NoSuchAttachment.new("no attachment #{handle} in the forwarded email #{forward.handle}.",
                                    within: forward.handle, attachments:)
       decode(handle, listed.name, listed.content_type) { listed.part }
@@ -191,7 +204,36 @@ module ThunderbirdDesktop
         raise UnreadableAttachment.new(handle, :detached)
       end
 
-      Attachment.new(handle:, name:, content_type:, bytes: part.decoded)
+      Attachment.new(handle:, name:, content_type:, bytes: content_of(part))
+    rescue ::Mail::UnknownEncodingType
+      raise UnreadableAttachment.new(handle, :undecodable)
+    end
+
+    # Not +part.decoded+, which puts U+FFFD for each byte that doesn't fit the
+    # sender's charset, and leaves a text without one binary.
+    #
+    # @param part [::Mail::Part]
+    # @return [String] as {Attachment#bytes}.
+    # @raise [::Mail::UnknownEncodingType]
+    def content_of(part)
+      raw = part.body.decoded.b
+      return raw unless part.text?
+
+      text = transcoded(part)
+      return text if text && !text.include?("\uFFFD")
+
+      utf8 = raw.dup.force_encoding(Encoding::UTF_8)
+      utf8.valid_encoding? ? utf8 : raw
+    end
+
+    # @param part [::Mail::Part]
+    # @return [String, nil] its text in UTF-8, by the charset it names; +nil+
+    #   when it names none, or one Ruby can't convert.
+    def transcoded(part)
+      text = part.decoded if part.charset
+      text if text&.encoding == Encoding::UTF_8
+    rescue EncodingError
+      nil
     end
 
     # @param message [Gloda::Mail::Message]

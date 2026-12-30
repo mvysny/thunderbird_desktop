@@ -174,4 +174,22 @@ describe ThunderbirdDesktop::Gloda do
       assert_equal 2, hits
     end
   end
+
+  it 'answers a block of queries from one copy' do
+    with_gloda(rows: 1) do |gloda, dir|
+      count = -> { gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') } }
+      gloda.on_one_copy do
+        assert_equal 1, count.call
+        add_message(dir, 99)
+        assert_equal 1, count.call
+        assert_equal 1, gloda.on_one_copy(&count), 'nor does a block inside it renew the copy'
+        assert_equal 1, count.call
+      end
+      assert_equal 2, count.call
+
+      assert_raises(IOError) { gloda.on_one_copy { raise IOError } }
+      add_message(dir, 100)
+      assert_equal 3, count.call, 'a block that raised holds no copy either'
+    end
+  end
 end
