@@ -5,11 +5,11 @@ stands in for `Drafts`.
 
 ## Next
 
-**Our other specs that `CREATE TABLE` by hand** onto `FakeProfile`, as `calendar_spec` and `contacts_spec` are:
-`gloda/mail_spec` first, then `mailbox_spec`, `mail_folder_spec` and `gloda_spec`, where little but the schema can go.
-What tests a broken or odd row keeps its SQL, on `FakeProfile`'s tables and with the columns named, as theirs are
-fewer and in another order. `FakeProfile` takes constants from `lib/` (flags, priorities), so a spec of what such a
-value means writes Thunderbird's own.
+**Our other specs that `CREATE TABLE` by hand** onto `FakeProfile`, as `calendar_spec`, `contacts_spec` and
+`gloda/mail_spec` are: `mailbox_spec`, `mail_folder_spec` and `gloda_spec`, where little but the schema can go. What
+tests a broken or odd row keeps its SQL, on `FakeProfile`'s tables and with the columns named, as theirs are fewer and
+in another order. `FakeProfile` takes constants from `lib/` (flags, priorities), so a spec of what such a value means
+writes Thunderbird's own.
 
 ## Missing from `FakeProfile`, until somebody needs it
 
