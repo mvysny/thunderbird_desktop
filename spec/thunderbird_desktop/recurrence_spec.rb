@@ -47,10 +47,41 @@ describe ThunderbirdDesktop::Recurrence do
                   Time.utc(2026, 3, 30, 14), Time.utc(2026, 4, 2, 14)], got
   end
 
-  it 'expands at most MAX_SPAN past the window start' do
-    got = starts(start: Time.utc(2020, 1, 1), tz: 'floating', lines: ['RRULE:FREQ=YEARLY'],
-                 after: Time.utc(2026, 1, 1), before: Time.utc(2040, 1, 1))
-    assert_equal [2026, 2027, 2028].map { |y| Time.utc(y, 1, 1) }, got # 731 days reach 2028-01-01
+  it 'expands a window of any length, and MAX_SPAN of one with a single bound' do
+    years = lambda do |after, before|
+      starts(start: Time.utc(2020, 1, 1), tz: 'floating', lines: ['RRULE:FREQ=YEARLY'],
+             after: after && Time.utc(after, 1, 1), before: before && Time.utc(before, 1, 1)).map(&:year)
+    end
+    assert_equal (2026..2040).to_a, years[2026, 2040]
+    assert_equal (2020..2029).to_a, years[1, 2029], 'nothing before the series'
+    assert_equal [], years[2001, 2019]
+    assert_equal [2026, 2027, 2028], years[2026, nil] # 731 days reach 2028-01-01
+    assert_equal [2038, 2039, 2040], years[nil, 2040]
+    assert_equal 2120, years[2020, 9999].last, 'a hundred years, not eight thousand'
+  end
+
+  it 'loses no date between two spans, whatever fraction of a second they begin at' do
+    [0, 0.5].each do |fraction|
+      got = starts(start: Time.utc(2026, 1, 1), tz: 'UTC', lines: ["RRULE:FREQ=DAILY;BYHOUR=#{(0..23).to_a.join(',')}"],
+                   after: Time.utc(2026, 1, 1) + fraction, before: Time.utc(2028, 3, 1))
+      assert_equal [3600], got.each_cons(2).map { |a, b| (b - a).to_i }.uniq
+      assert_equal Time.utc(2028, 3, 1), got.last
+    end
+  end
+
+  it 'stops at a limit, and counts a COUNT once however long the window' do
+    hours = (0..23).to_a.join(',')
+    series = lambda do |rule|
+      Recurrence.new(start: Time.utc(2000, 1, 1), tz: 'UTC', lines: ["RRULE:#{rule}"],
+                     overridden: Set[Time.utc(2000, 1, 1).to_i])
+    end
+    began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    window = { after: Time.utc(2000, 1, 1), before: Time.utc(2090, 1, 1) }
+    assert_equal [1, 2, 3].map { Time.utc(2000, 1, 1, _1) },
+                 series["FREQ=DAILY;BYHOUR=#{hours}"].starts(**window, limit: 3)
+    assert_equal 199, series['FREQ=MONTHLY;BYDAY=SA;BYSETPOS=1;COUNT=200'].starts(**window).size
+    # Ninety years of the first take 30 s.
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 10
   end
 
   it 'expands a rule falling several times a day, up to hourly' do

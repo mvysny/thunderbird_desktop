@@ -62,4 +62,20 @@ describe ThunderbirdDesktop::Launcher do
       ENV['HOME'] = kept
     end
   end
+
+  it 'names the profile to Thunderbird only when the caller picked it' do
+    Dir.mktmpdir do |dir|
+      thunderbird = File.join(dir, 'thunderbird')
+      seen = File.join(dir, 'seen')
+      File.write(thunderbird, "#!/bin/sh\nprintf '%s|' \"$@\" > '#{seen}.tmp'\nmv '#{seen}.tmp' '#{seen}'\n",
+                 perm: 0o755)
+      { override: "-profile|#{dir}|/x.eml|", xdg: '/x.eml|' }.each do |variant, args|
+        profile = ThunderbirdDesktop::Profile.new(dir:, variant:)
+        Launcher.new(profile:, thunderbird_bin: thunderbird).launch('/x.eml')
+        100.times { File.exist?(seen) ? break : sleep(0.02) }
+        assert_equal args, File.read(seen)
+        File.delete(seen)
+      end
+    end
+  end
 end

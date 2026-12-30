@@ -61,8 +61,8 @@ module ThunderbirdDesktop
     # One search result: a single event, or one occurrence of a series.
     #
     # @!attribute [r] id
-    #   @return [String] what {#read} takes, the event's UID; a series'
-    #     occurrences share it
+    #   @return [String] what {#read} takes: +"<calendar's id>/<event's UID>"+, as
+    #     an event can be in several calendars; a series' occurrences share it
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -188,6 +188,8 @@ module ThunderbirdDesktop
     # @param limit [Integer] max events.
     # @param after [Time, nil] only events starting on/after this instant.
     # @param before [Time, nil] only events starting on/before this instant.
+    #   With only one of the two, a series is listed for two years from it, as
+    #   most have no end ({Recurrence::MAX_SPAN}).
     # @param recurring [Boolean, nil] +true+ → only recurring events, +false+
     #   → only single (non-recurring) events, +nil+ → both.
     # @param now [Time] the clock {#current_of} reads.
@@ -200,14 +202,14 @@ module ThunderbirdDesktop
       today = local_midnight(now)
       # Only the fetch is guarded — the folding and ranking below run on
       # materialized rows and touch no connection.
-      rows = with_fresh_dbs { |dbs| dbs.flat_map { |db| search_db(db, words:, after:, before:, today:) } }
+      rows = with_fresh_dbs { |dbs| dbs.flat_map { |db| search_db(db, words:, after:, before:, today:, limit:) } }
       series =
         if ranged
           rows.map { |h| h.merge(recurring: h[:recurring] || h[:occurrence]).except(:occurrence) }
         else
-          # Group on the *base* UID (see #base_uid), not the raw id, so Google's
+          # Group on the *base* UID (see #base_uid), not the raw one, so Google's
           # this-and-following splits fold into one series instead of 20+ hits.
-          rows.group_by { |h| base_uid(h[:id]) }.map { |_uid, group| fold_series(group, today) }
+          rows.group_by { |h| [h[:cal_id], base_uid(h[:uid])] }.map { |_uid, group| fold_series(group, today) }
         end
       # Phrase-first: once any event matches the words adjacently, drop the
       # OR-any-word matches — else a two-word query floods with events sharing
@@ -224,10 +226,10 @@ module ThunderbirdDesktop
       # From an +after+ the cap must cut the far end, not the days nearest it.
       order = after ? 1 : -1
       series.sort_by { |h| [-h[:score], order * h[:start].to_i] }
-            .first(limit).map { |h| Hit.new(**h.except(:score, :phrase)) }
+            .first(limit).map { |h| Hit.new(**h.except(:score, :phrase, :cal_id, :uid)) }
     end
 
-    # Full event detail for one event UID; for a recurring one, that of its
+    # Full event detail for one event; for a recurring one, that of its
     # current occurrence (see {#current_of}), edits included. The guest list is
     # always the series'.
     #
@@ -237,27 +239,27 @@ module ThunderbirdDesktop
     # @raise [Busy] as {#event_count}.
     # @raise [UnsupportedSchema]
     def read(event_id, now: Time.now)
+      cal_id, uid = event_id.split('/', 2)
       with_fresh_dbs do |dbs|
         dbs.each do |db|
           # A recurring UID has several rows (master + occurrence exceptions);
           # prefer the master (recurrence_id NULL sorts first) for a stable read.
-          rows = db.execute(<<~SQL, [event_id])
-            SELECT id, title, event_start, event_end, event_start_tz, event_end_tz, flags, cal_id, recurrence_id, ical_status
-            FROM cal_events WHERE id = ?
+          rows = db.execute(<<~SQL, [cal_id, uid])
+            SELECT id, title, event_start, event_end, event_start_tz, event_end_tz, flags, recurrence_id, cal_id, ical_status
+            FROM cal_events WHERE cal_id = ? AND id = ?
             ORDER BY (recurrence_id IS NOT NULL)
           SQL
           next if rows.empty?
 
-          cal_id = rows.first[7]
-          event, *edited = rows.select { |r| r[7] == cal_id }.map { |r| build_event(r).merge(row: r) }
+          event, *edited = rows.map { |r| build_event(r).merge(row: r) }
           if event[:recurring]
             today = local_midnight(now)
-            master = current_of(event, cal_id, series_data(db, [cal_id, event_id]), today)
+            master = current_of(event, cal_id, series_data(db, [cal_id, uid]), today)
             event = pick_current([master, *edited], today).merge(recurring: true)
           end
-          recurrence_id, status = event[:row].last(2)
-          return Event.new(**event.except(:row, :gone), **properties(db, cal_id, event_id, recurrence_id),
-                           status:, attendees: attendees(db, cal_id, event_id))
+          recurrence_id, _, status = event[:row].last(3)
+          return Event.new(**event.except(:row, :gone, :cal_id, :uid), **properties(db, cal_id, uid, recurrence_id),
+                           status:, attendees: attendees(db, cal_id, uid))
         end
       end
       nil
@@ -347,9 +349,10 @@ module ThunderbirdDesktop
     # @param after [Time, nil]
     # @param before [Time, nil]
     # @param today [Time] local midnight, for {#current_of}.
+    # @param limit [Integer] see {#occurrences}.
     # @return [Array<Hash>] hits carrying +:score+/+:phrase+ (for {#search})
     #   and +:occurrence+ (for {#fold_series}); all dropped from the shape.
-    def search_db(db, words:, after:, before:, today:)
+    def search_db(db, words:, after:, before:, today:, limit:)
       filters = []
       binds = []
       [[after, '>='], [before, '<=']].each do |bound, op|
@@ -390,7 +393,12 @@ module ThunderbirdDesktop
         next [hit] unless hit[:recurring] && !hit[:occurrence]
 
         series ||= series_data(db)
-        after || before ? occurrences(hit, row[8], series, after:, before:) : [current_of(hit, row[8], series, today)]
+        if after || before
+          occurrences(hit, row[8], series, after:, before:,
+                                           limit:)
+        else
+          [current_of(hit, row[8], series, today)]
+        end
       end
     end
 
@@ -403,13 +411,17 @@ module ThunderbirdDesktop
     # @param series [Array(Hash, Hash)] from {#series_data}.
     # @param after [Time, nil]
     # @param before [Time, nil]
+    # @param limit [Integer] how many hits {#search} returns, so with an +after+,
+    #   where the earliest come first, no more are needed of one series.
     # @return [Array<Hash>]
-    def occurrences(hit, cal_id, series, after:, before:)
+    def occurrences(hit, cal_id, series, after:, before:, limit:)
       return [] unless hit[:start]
 
       after = frame(hit, after)
       before = frame(hit, before)
-      recurrence(hit, cal_id, series).starts(after:, before:).map { |start| starting_at(hit, start) }
+      recurrence(hit, cal_id, series).starts(after:, before:, limit: (limit if after)).map do |start|
+        starting_at(hit, start)
+      end
     rescue Recurrence::Unexpandable => e
       log_unexpandable(cal_id, e)
       stored = hit[:start].between?(after || hit[:start], before || hit[:start])
@@ -471,7 +483,7 @@ module ThunderbirdDesktop
     # @return [Recurrence] the series of a master's hit.
     # @raise [Recurrence::Unexpandable]
     def recurrence(hit, cal_id, series)
-      lines, overridden = series.map { |by_key| by_key.fetch([cal_id, hit[:id]], nil) }
+      lines, overridden = series.map { |by_key| by_key.fetch([cal_id, hit[:uid]], nil) }
       Recurrence.new(start: hit[:start], tz: hit[:start_tz], lines: lines || [], overridden: overridden || Set.new)
     end
 
@@ -598,13 +610,16 @@ module ThunderbirdDesktop
       by_row
     end
 
-    # @param row [Array] +[id, title, start_us, end_us, start_tz, end_tz, flags]+
-    # @return [Hash{Symbol => Object}] {Hit}'s fields but the location. A hash,
-    #   as the ranking hangs keys of its own on it.
+    # @param row [Array] +[id, title, start_us, end_us, start_tz, end_tz, flags,
+    #   recurrence_id, cal_id]+
+    # @return [Hash{Symbol => Object}] {Hit}'s fields but the location, with the
+    #   +:cal_id+ and +:uid+ its id is made of. A hash, as the ranking hangs keys
+    #   of its own on it.
     def build_event(row)
-      id, title, start_us, end_us, start_tz, finish_tz, flags = row
+      uid, title, start_us, end_us, start_tz, finish_tz, flags, _, cal_id = row
       {
-        id:, title:, start: to_time(start_us), finish: to_time(end_us), start_tz:, finish_tz:,
+        id: "#{cal_id}/#{uid}", cal_id:, uid:, title:,
+        start: to_time(start_us), finish: to_time(end_us), start_tz:, finish_tz:,
         all_day: (flags.to_i & ALL_DAY_FLAG) != 0,
         recurring: (flags.to_i & RECURRENCE_FLAG) != 0
       }

@@ -35,8 +35,9 @@ module ThunderbirdDesktop
   # has no loop guard: a +COUNT+ rule walks from DTSTART whatever the window,
   # and an +HOURLY+ or finer one yields a date per step, as does a +DAILY+ one
   # that lists every +BYHOUR+ and +BYMINUTE+. So only +DAILY+ and coarser rules
-  # expand, at most {MAX_PER_DAY} times a day, +COUNT+ stops at {MAX_COUNT}, and
-  # the window spans at most {MAX_SPAN}; past those, {Unexpandable}.
+  # expand, at most {MAX_PER_DAY} times a day, and +COUNT+ stops at {MAX_COUNT};
+  # past those, {Unexpandable}. A window is expanded {MAX_SPAN} at a time, so that
+  # a limit ends the walk of a dense series early.
   #
   # Immutable.
   class Recurrence
@@ -57,8 +58,13 @@ module ThunderbirdDesktop
     #   together; hourly over {MAX_SPAN} is a 0.4 s walk.
     MAX_PER_DAY = 24
 
-    # @return [Integer] seconds: the longest window expanded, two years.
+    # @return [Integer] seconds: the longest window expanded at once, and how far
+    #   one with a single bound reaches: two years.
     MAX_SPAN = 731 * 86_400
+
+    # @return [Integer] how many times {MAX_SPAN} past the series' start a window
+    #   may reach, a hundred years.
+    MAX_SPANS = 50
 
     # @return [Integer] the most dates a series' +BYSETPOS+ rules may choose from,
     #   all together; ice_cube takes 0.2 s for them.
@@ -101,14 +107,34 @@ module ThunderbirdDesktop
       @exdays = Set.new
       @rdates = []
       @per_day = 0
+      @counted = true
       lines.each { |raw| read_line(raw) }
     end
 
     # @param after [Time, nil] inclusive lower bound.
     # @param before [Time, nil] inclusive upper bound; at least one of the two.
+    #   Without the other, the window is {MAX_SPAN} long.
+    # @param limit [Integer, nil] only that many, the earliest.
     # @return [Array<Time>] UTC start instants, ascending.
-    def starts(after:, before:)
+    def starts(after:, before:, limit: nil)
       from, to = window(after, before)
+      found = []
+      while from <= to
+        upto = @counted ? to : [to, from + MAX_SPAN].min
+        found |= expand(from, upto)
+        break if upto == to || (limit && found.size >= limit)
+
+        from = upto
+      end
+      limit ? found.first(limit) : found
+    end
+
+    private
+
+    # @param from [Time]
+    # @param to [Time]
+    # @return [Array<Time>] as {#starts}.
+    def expand(from, to)
       schedule = IceCube::Schedule.new(@start)
       @rules.each { |rule| schedule.add_recurrence_rule(rule) }
       wall_from = wall_of(from, @zone) - SLACK
@@ -126,16 +152,17 @@ module ThunderbirdDesktop
            .sort
     end
 
-    private
-
     # @param after [Time, nil]
     # @param before [Time, nil]
-    # @return [Array(Time, Time)]
+    # @return [Array(Time, Time)] without the years before the series.
     def window(after, before)
       raise ArgumentError, 'a window needs after or before' unless after || before
+      return [before - MAX_SPAN, before] unless after
+      return [after, after + MAX_SPAN] unless before
 
-      from = after || (before - MAX_SPAN)
-      [from, [before, from + MAX_SPAN].compact.min]
+      first = instant_of([@start, *@rdates].min, @zone)
+      from = [after, first].max
+      [from, [before, from + (MAX_SPANS * MAX_SPAN)].min]
     end
 
     # @param raw [String] one +cal_recurrence+ content line.
@@ -158,6 +185,8 @@ module ThunderbirdDesktop
       raise Unexpandable, "FREQ is none of #{FREQUENCIES.join(', ')}" unless FREQUENCIES.include?(parts['FREQ'])
       raise Unexpandable, "COUNT over #{MAX_COUNT}" if parts['COUNT'].to_i > MAX_COUNT
 
+      # With a COUNT on every rule, there is no end to a long window's walk but that.
+      @counted &&= parts.key?('COUNT')
       @per_day += parts.values_at('BYHOUR', 'BYMINUTE', 'BYSECOND').compact
                        .map { |list| list.split(',').size }.reduce(1, :*)
       raise Unexpandable, "over #{MAX_PER_DAY} times a day" if @per_day > MAX_PER_DAY
