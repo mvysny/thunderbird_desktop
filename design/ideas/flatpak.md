@@ -14,29 +14,27 @@ immutable distro have.
 All three may read and write `~/Downloads`, and otherwise only their own `~/.var/app/<id>/` and a few
 folders for GPG; not the rest of the home.
 
+## Tested already
+
+`rake live:flatpak` runs every live spec on the first two, in CI too. It tells the gem where the profile is
+and how to start the app, which is what is left to build: `spec/live/flatpak.rb` has both. The facts are in
+`design/thunderbird.md`.
+
 ## Reading
 
-- **Where is the profile?** Somewhere under `~/.var/app/<id>/`: `.thunderbird/`, or `config/thunderbird/`
-  since Thunderbird moved to the XDG folder. To be measured for each id.
+- **The roots** are `~/.var/app/<id>/.thunderbird`, for the third id not tried.
 - **Old profiles stay behind.** The ids changed in 2026, and how a profile is carried over isn't known here.
   "Two roots with a mail account" would raise far more often than after the move from the deb to the snap.
-- **Is the search on?** `compatibility.ini` names the program's folder as the sandbox sees it (`/app/…`),
-  which the host has elsewhere, under `flatpak info --show-location`. Unmapped, the setting is `:unknown`.
+- **The search setting is `:unknown`** unless switched off, as `/app/lib/thunderbird` isn't there outside of the
+  sandbox. `flatpak info --show-location <id>` says where the host has it, under `files/`.
 
 ## Opening a draft
 
 - **Launch:** there is no `thunderbird` on the `PATH`; `flatpak run <id> <arg>` instead, detached the same
-  way. A `mailto:` needs nothing more.
-- **A draft's file** must lie where the sandbox can read it: `~/.var/app/<id>/` is the snap's trick over
-  again, and `flatpak run --file-forwarding` the official way. To be tried, the `.ics` wizard too: the snap's
-  says "no events" when it can't read the file.
+  way. `Launcher` takes one executable today, and the specs give it a script.
+- **A draft's file** opens from the profile, where `Outbox` puts it already.
 
 Reading can ship first; until then a caller must be able to tell that drafts won't open.
-
-## Testing
-
-Flatpak inside podman is doubtful, as bubblewrap wants namespaces of its own. A GitHub runner is itself a
-VM, so installing Flatpak on it is worth the first try; else a local VM.
 
 ## Open
 

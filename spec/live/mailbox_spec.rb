@@ -10,11 +10,18 @@ require_relative '../../dev/testbed'
 # Not on a snap, which has a /tmp of its own and so can't open the profile there.
 describe 'a mailbox the installed Thunderbird wrote',
          skip: LiveThunderbird::SNAP && "a snap can't open a profile in /tmp" do
+  # @return [Hash{Symbol => Object}] what {Testbed.start} needs for a Flatpak.
+  def confinement
+    flatpak = LiveThunderbird::FLATPAK or return {}
+
+    { command: flatpak.command, env: flatpak.env, profile_dir: "#{flatpak.dir(@home)}/profile" }
+  end
+
   before(:context) do
     @home = Dir.mktmpdir('thunderbird-live-')
     inbox = %w[invoice lunch lunch-reply].map { File.binread("#{__dir__}/mail/#{_1}.eml") }
     account = Testbed::Account.new(address: 'alex@novak.example', name: 'Alex Novak', folders: { 'INBOX' => inbox })
-    @testbed = Testbed.start(home: @home, account:)
+    @testbed = Testbed.start(home: @home, account:, **confinement)
     profile = ThunderbirdDesktop::Profile.discover(profile_dir: @testbed.profile_dir)
     @reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{@home}/snapshot")
   end
@@ -28,7 +35,9 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'has every message in its index, and its search on' do
     health = @reader.health
     puts "Thunderbird #{health.thunderbird_version}, Gloda schema #{health.schemas[:mail]}, #{health.messages} messages"
-    assert_equal [:on, :present, 3], [health.search_setting, health.index, health.messages]
+    # Switched on, it is silent in prefs.js where on is the default, which a Flatpak keeps out of sight.
+    setting = LiveThunderbird::FLATPAK ? :unknown : :on
+    assert_equal [setting, :present, 3], [health.search_setting, health.index, health.messages]
     assert_equal 3, @reader.mail.stats.downloaded
     assert health.profile.mail_account?
   end
