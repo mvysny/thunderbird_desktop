@@ -398,13 +398,16 @@ start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search na
 isn't `disabled`, as a `disabled` one shows no events in Thunderbird but keeps its rows.
 
 **Who switched it off** (the same source, with `CalDavCalendar.sys.mjs` and `CalICSCalendar.sys.mjs`): the user's
-choice is `disabled` = `true`. Thunderbird writes the string `"true"` when the server answers CalDAV with a 4xx, a
-failed login included, or ICS with a 4xx or 5xx but 404, and when the user rejects a redirect. With the add-on
-missing it writes `true`. Where it means to try again it also sets `auto-enabled`, `"true"` or `true` alike, and
-drops both once it has made the calendar at a start, or with the add-on back; not after a 410 or a rejected
-redirect. So `"true"` or `auto-enabled` tells its doing from the user's, and a search names such a calendar. Seen
-on 162.0 and 153.7.0 ESR (testbed, 2026-12-30): a 403 to CalDAV or ICS, with Offline Support or without, set both
-to `"true"`; so did a 401 once the login prompt was cancelled, but not in 5 s with the prompt left open.
+choice is `disabled` = `true`. Thunderbird writes the string `"true"` when the server answers ICS with a 4xx or 5xx
+but 404, or CalDAV's check of the address, its first request after a start, with a 4xx, a failed login included; and
+when the user rejects a redirect of that check, while ICS follows one without asking. With the add-on missing it
+writes `true`. Where it means to try again it also sets `auto-enabled`, `"true"` or `true` alike, and drops both once
+it has made the calendar at a start, or with the add-on back; not after ICS's 410 or a rejected redirect. So `"true"`
+or `auto-enabled` tells its doing from the user's, and a search names such a calendar; only a new profile's "Home",
+which it makes with `true`, passes for the user's. Seen on 162.0 and 153.7.0 ESR (testbed, 2026-12-30): a 403 to
+CalDAV or ICS, with Offline Support or without, set both to `"true"`; so did a 401 once the login prompt was
+cancelled, but not in 5 s with the prompt left open. A 410 set both for CalDAV, only `disabled` for ICS, as did a
+rejected redirect for CalDAV.
 
 **Rows of a removed calendar** (the same source): turning Offline Support on or off removes the calendar and adds
 it under a new id. A removed one is out of `prefs.js` at once, while its rows are deleted in the background, where a
