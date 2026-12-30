@@ -11,13 +11,6 @@ require_relative '../../dev/testbed'
 # Not on a snap, which has a /tmp of its own and so can't open the profile there.
 describe 'a mailbox the installed Thunderbird wrote',
          skip: LiveThunderbird::SNAP && "a snap can't open a profile in /tmp" do
-  # @return [Hash{Symbol => Object}] what {Testbed.start} needs for a Flatpak.
-  def confinement
-    flatpak = LiveThunderbird::FLATPAK or return {}
-
-    { command: flatpak.command, env: flatpak.env, profile_dir: "#{flatpak.dir(@home)}/profile" }
-  end
-
   # @param names [Array<String>]
   # @return [Array<String>]
   def mail(*names) = names.map { File.binread("#{__dir__}/mail/#{_1}.eml") }
@@ -124,7 +117,7 @@ describe 'a mailbox the installed Thunderbird wrote',
     cards = { 'mira@lumo-studio.example' => 'Mira Koskinen', 'pia@lind.example' => 'pia@old.example',
               'juha.salo@inbox.example' => 'Juha Salo' }
     @testbed = Testbed.start(home: @home, account:, cards:, calendar: calendar('home'), network_calendars: subscribed,
-                             **confinement)
+                             **LiveThunderbird.confinement(@home))
     profile = ThunderbirdDesktop::Profile.discover(profile_dir: @testbed.profile_dir)
     @reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{@home}/snapshot")
   end

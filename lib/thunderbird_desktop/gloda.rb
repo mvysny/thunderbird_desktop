@@ -88,28 +88,20 @@ module ThunderbirdDesktop
     ADDRESS_END = />|@[^\s<>,;"']+/
     private_constant :ADDRESS_END
 
-    # An address where only a header has one: in brackets, the first one, or right after
-    # a separator. A name that Gloda adds follows a space.
+    # Who is in which header of a mail, by +identities.id+: a view too, for a condition on +messageID+.
     #
-    # @return [Regexp]
-    HEADER_ADDRESS = /
-      <\s*[^\s<>]+\s*>                  # Mira <mira@lumo.example>  or  Mira < mira@lumo.example >
-      |
-      (?:
-        \A[^<>,;@]*                     # Mira mira@lumo.example      the first, whatever is before it
-        | [,;:]\s* ["']?[^\s<>,;:"@]+   # , sean.o'brien@acme.example
-        | [,;:]\s* "[^\s<>"@]*"         # , "john..doe"@docomo.example
-      )
-      @[^\s<>,;"']+ ["']?
-      (?:\s*\([^()<>@]*\))?             # , bob@x.example (Bob Lee)
-    /x
-    private_constant :HEADER_ADDRESS
-
-    # A header of nothing but an empty group, +undisclosed-recipients: ;+ in the user's language.
+    #   db.execute('SELECT header, identityID FROM headers WHERE messageID = 7')  # => [["from", 1], ["to", 8]]
     #
-    # @return [Regexp]
-    NOBODY = /\A[^,;<>@"]*:\s*;(?!\s*,)/
-    private_constant :NOBODY
+    # @return [String]
+    HEADERS = <<~SQL
+      CREATE TEMP VIEW headers AS
+      SELECT m.id AS messageID, d.name AS header, person.value AS identityID
+      FROM messages m
+      CROSS JOIN attributeDefinitions d
+      CROSS JOIN json_each(CASE WHEN json_valid(m.jsonAttributes) THEN m.jsonAttributes END, '$."' || d.id || '"') person
+      WHERE d.extensionName = 'built-in' AND d.name IN ('from', 'to', 'cc', 'bcc')
+    SQL
+    private_constant :HEADERS
 
     # Whom each mail went to, by +To+, +Cc+ and +Bcc+ alike, where +c4recipients+
     # has the +To+ ones only. {#with_fresh_db}'s connection has it as a view:
@@ -117,13 +109,12 @@ module ThunderbirdDesktop
     #   db.execute('SELECT address, name FROM recipients WHERE messageID = 7')
     #   # => [["mira@lumo.example", "Mira Koskinen"], ["bob@x.example", "bob@x.example"]]
     #
-    # The address is lowercased. The name is the one in the address book, if
-    # the person was there when Gloda first saw the address, or else that first
-    # mail's, or else the address. A user who sent a mail to themselves too isn't in
-    # it, as Gloda doesn't tell the author from the others.
+    # The address and the name are {People::Person}'s. An author isn't in it, unless they
+    # sent the mail to themselves too.
     #
     # The CROSS JOIN has SQLite pick the people first, so that a condition on them
-    # isn't tried again on each of their mails.
+    # isn't tried again on each of their mails. +involves+ alone has an index, and
+    # +to+, +cc+ and +bcc+ tell a recipient from the author.
     #
     # @return [String]
     RECIPIENTS = <<~SQL
@@ -133,10 +124,8 @@ module ThunderbirdDesktop
       LEFT JOIN contacts p ON p.id = i.contactID
       CROSS JOIN messageAttributes a ON a.value = i.id AND a.attributeID =
         (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'involves')
-      JOIN messagesText_content c ON c.docid = a.messageID
-      WHERE i.kind = 'email' AND instr(
-        ' ' || replace(replace(replace(lower(coalesce(c.c3author, '')), '<', ' '), '>', ' '), ',', ' ') || ' ',
-        ' ' || i.value || ' ') = 0
+      WHERE i.kind = 'email' AND EXISTS (
+        SELECT 1 FROM headers h WHERE h.messageID = a.messageID AND h.header IN ('to', 'cc', 'bcc') AND h.identityID = i.id)
     SQL
     private_constant :RECIPIENTS
 
@@ -151,33 +140,13 @@ module ThunderbirdDesktop
     # "undefined" survives. A substring filter on the raw column needs no
     # stripping: the suffix never stops a substring from matching.
     #
-    # @param cell [String, nil] a +c3author+ value; {strip_names} is for +c4recipients+.
+    # @param cell [String, nil] a +c3author+ value; {People#to_header} is for +c4recipients+.
     # @return [String, nil] +cell+ without the suffix; +nil+ stays +nil+.
     def self.strip_undefined(cell)
       return cell unless cell&.match?(ADDRESS_END)
 
       *start, rest = cell.rpartition(ADDRESS_END)
       [*start, rest.gsub(/ undefined\b/, '')].join
-    end
-
-    # Removes the address-book names that Gloda writes at the end of
-    # +c4recipients+, an +undefined+ for each person without one:
-    #
-    #   Gloda.strip_names('Mira <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined Ilse Berg')
-    #   # => "Mira <mira@lumo.example>, tomas@garden.example"
-    #
-    # They would read as the last recipient's, and nothing tells whose they are:
-    # Ilse is in the mail's +Cc+. Such a name can be an address too, and is told from a
-    # recipient by the space before it. So one like +Pia <pia@old.example>+ or
-    # +Lind, pia@old.example+ still passes for a recipient.
-    #
-    # @param cell [String, nil] a +c4recipients+ value.
-    # @return [String, nil] the +To+ header's part of it, +""+ if the mail has none; +nil+ stays +nil+.
-    def self.strip_names(cell)
-      return cell if cell.nil?
-      return '' if cell.start_with?(' ') # only what Gloda adds
-
-      cell[NOBODY] || (cell.match?(HEADER_ADDRESS) ? cell.rpartition(HEADER_ADDRESS).first(2).join : cell)
     end
 
     # Folds the case of any script, where SQLite's +LIKE+ and +lower+ know only
@@ -340,6 +309,7 @@ module ThunderbirdDesktop
       close!
       @db = SQLite3::Database.new(@snapshot.path)
       @db.create_function('casefold', 1) { |func, text| func.result = text && Gloda.casefold(text.to_s) }
+      @db.execute(HEADERS)
       @db.execute(RECIPIENTS)
     end
 

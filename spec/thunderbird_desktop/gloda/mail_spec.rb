@@ -147,11 +147,61 @@ describe ThunderbirdDesktop::Gloda::Mail do
     end
   end
 
+  it 'loses no recipient of an odd header, in search and read' do
+    { 'Ann <ann @ x.example> undefined' => ['Ann <ann @ x.example>', 'ann@x.example'],
+      # With a card that Gloda knows, and ones that it doesn't, after which a part of the header can be lost:
+      'Ann <ann @ x.example> Ann Lee' => ['Ann <ann @ x.example>', 'Ann Lee <ann@x.example>'],
+      'bob@x.example, Ann <ann @ x.example> undefined Ann Lee' =>
+        ['bob@x.example, Ann <ann @ x.example> undefined Ann Lee', 'bob@x.example', 'ann@x.example'],
+      'ann@x.example, Team: ; undefined' => ['ann@x.example, Team: ;', 'ann@x.example'],
+      '<> undefined' => ['<>', 'null'],
+      'ann@x.example, bob@x.example, Ann <ann@x.example> Ann Lee undefined' =>
+        ['ann@x.example, bob@x.example,', 'ann@x.example', 'bob@x.example'],
+      "'ann@x.example' <ann@x.example> Ann Lee" => ["'ann@x.example' <ann@x.example>", 'ann@x.example'],
+      %("'ann@x.example'" <ann@x.example> Ann Lee) => [%("'ann@x.example'" <ann@x.example>), 'ann@x.example'],
+      "'ann@x.example' <ann@old.example> Ann Lee" => ["'ann@x.example'", 'ann@x.example'], # the card's is another
+      "'ann@x.example' <ann@x.example>, bob@x.example Ann Lee undefined" =>
+        ["'ann@x.example' <ann@x.example>, bob@x.example", 'ann@x.example', 'bob@x.example'],
+      'ann@x.example (Ann (work) Lee) Lee, Ann' => ['ann@x.example', 'ann@x.example'] }
+      .each do |text, (shown, *to)|
+        with_mail do |mail, fake|
+          fake.mail(id: 'odd@x', from: 'Bob <bob@example.com>', to:, subject: 'Odd')
+          sql(fake, "UPDATE messagesText_content SET c4recipients = ? WHERE c1subject = 'Odd'", text)
+          assert_equal [shown] * 2, [mail.search(query: 'odd', limit: 1).first.to, mail.read('odd@x').to]
+        end
+      end
+  end
+
+  it 'looks for a recipient in a mail to thousands in no time' do
+    with_mail do |mail, fake|
+      to, cc = %w[a b].map { |name| Array.new(5000) { "#{name}#{_1}@evil.example" } }
+      fake.mail(id: 'many@x', from: 'eve@evil.example', to:, cc:, subject: 'Many')
+      mail.search(query: '', limit: 1) # copies the index
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_equal %w[many@x], mail.search(query: '', limit: 9, to: 'evil').map(&:id)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    end
+  end
+
+  it 'shows and finds a mail whose people the index lacks' do
+    [nil, '{"43":'].each do |json|
+      with_mail do |mail, fake|
+        fake.mail(id: 'odd@x', from: 'Bob <bob@example.com>', to: ['ann@x.example'], subject: 'Odd')
+        sql(fake, "UPDATE messages SET jsonAttributes = ? WHERE headerMessageID = 'odd@x'", json)
+        [{ query: 'odd' }, { query: '', to: 'ann' }].each do |search|
+          assert_equal(['ann@x.example'], mail.search(**search, limit: 1).map(&:to))
+        end
+      end
+    end
+  end
+
   it 'shows no address-book name after the recipients, in search and read' do
     with_mail do |mail, fake|
-      sql(fake, "UPDATE messagesText_content SET c4recipients = ? WHERE c1subject = 'Lunch'",
+      fake.mail(id: 'people@x', from: 'Bob <bob@example.com>', to: ['Mira <mira@lumo.example>', 'tomas@garden.example'],
+                subject: 'People')
+      sql(fake, "UPDATE messagesText_content SET c4recipients = ? WHERE c1subject = 'People'",
           'Mira <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined')
-      [mail.search(query: 'lunch', limit: 1).first, mail.read('b@x')].each do |found|
+      [mail.search(query: 'people', limit: 1).first, mail.read('people@x')].each do |found|
         assert_equal 'Mira <mira@lumo.example>, tomas@garden.example', found.to
       end
     end

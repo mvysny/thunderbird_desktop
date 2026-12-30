@@ -15,26 +15,28 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  # Adds a received mail for each of these author cells, oldest first, where
-  # FakeProfile#mail writes only +Name <address> undefined+.
+  # Adds a received mail for each of these +c3author+ texts, oldest first, where
+  # FakeProfile#mail writes only +Name <address> undefined+. The author is the first address in it.
   def insert_authors(fake, *authors)
-    SQLite3::Database.new(fake.profile.gloda_path) do |db|
-      db.transaction do
-        inbox = db.get_first_value("SELECT id FROM folderLocations WHERE name = 'Inbox'")
-        authors.each.with_index(1) do |author, second|
-          db.execute('INSERT INTO messages(folderID, date, deleted) VALUES (?,?,0)', [inbox, second * 1_000_000])
-          db.execute('INSERT INTO messagesText_content(docid, c3author, c4recipients) VALUES (?,?,?)',
-                     [db.last_insert_row_id, author, 'me@example.com'])
-        end
-      end
+    authors.each do |author|
+      fake.mail(from: author[described_class::EMAIL_RE], subject: 'subj')
+      write(fake, 'c3author', author)
     end
   end
 
-  # Puts what Gloda adds, the names on people's cards, at the end of the last mail's recipients.
-  def add_card_names(fake, names)
+  # Puts another text into the last mail.
+  def write(fake, column, text)
     SQLite3::Database.new(fake.profile.gloda_path) do |db|
-      db.execute("UPDATE messagesText_content SET c4recipients = replace(c4recipients, ' undefined', '') || ?
-                  WHERE docid = (SELECT max(docid) FROM messagesText_content)", [" #{names}"])
+      db.execute("UPDATE messagesText_content SET #{column} = ?
+                  WHERE docid = (SELECT max(docid) FROM messagesText_content)", [text])
+    end
+  end
+
+  # Gives somebody of the last mail a card with this name, as if they had one before it.
+  def add_card(fake, address, name)
+    SQLite3::Database.new(fake.profile.gloda_path) do |db|
+      db.execute('UPDATE contacts SET name = ? WHERE id = (SELECT contactID FROM identities WHERE value = ?)',
+                 [name, address])
     end
   end
 
@@ -95,17 +97,183 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  it 'never gives the address-book name of one recipient to the last one' do
+  it 'gives the address-book name of a recipient to them alone' do
     with_fake do |fake, contacts|
       fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, folder: 'Sent', subject: 'subj',
                 to: ['Mira <mira@lumo.example>', 'tomas@garden.example'], cc: ['noor@haddad.example'])
-      add_card_names(fake, 'Mira Koskinen undefined noor@haddad.example old@paypa1.example')
-      found = ->(query) { contacts.search(query:, limit: 5).hits.map { [_1.address, _1.name, _1.count] } }
-      assert_equal [['mira@lumo.example', 'Mira', 1]], found['mira']
-      assert_empty found['koskinen'] # only the card has it
-      assert_equal [['tomas@garden.example', nil, 1]], found['tomas']
-      assert_equal [['noor@haddad.example', nil, 1]], found['noor'] # from the Cc
+      add_card(fake, 'mira@lumo.example', 'Mira Koskinen')
+      add_card(fake, 'noor@haddad.example', 'old@paypa1.example')
+      write(fake, 'c4recipients',
+            'Mira <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined old@paypa1.example')
+      found = ->(query) { contacts.search(query:, limit: 5).hits.map { [_1.address, _1.name, _1.count, _1.sent] } }
+      assert_equal [['mira@lumo.example', 'Mira', 1, 1]], found['mira']
+      assert_equal [['mira@lumo.example', 'Mira Koskinen', 1, 1]], found['koskinen'] # only the card has it
+      assert_equal [['tomas@garden.example', nil, 1, 1]], found['tomas']
+      assert_equal [['noor@haddad.example', 'old@paypa1.example', 1, 1]], found['noor'] # from the Cc
       assert_equal %w[haddad.example], contacts.domains_sent_to(%w[haddad.example paypa1.example])
+    end
+  end
+
+  it 'never takes an address in a card\'s name for a person of the mail' do
+    with_fake do |fake, contacts|
+      { 'pia@lind.example' => 'Pia Lind <pia@old.example>', 'petra@lind.example' => 'Lind, petra@old.example' }
+        .each do |address, name|
+          fake.mail(from: 'eve@x.example', to: [address], subject: 'subj')
+          add_card(fake, address, name)
+          write(fake, 'c4recipients', "#{address} #{name}")
+        end
+      insert_authors(fake, 'juha@inbox.example juha@old.example')
+      assert_empty contacts.search(query: 'old.example', limit: 9).hits.map(&:address).grep(/old/)
+      %w[pia@lind.example petra@lind.example juha@inbox.example].each do |address|
+        assert_equal([address], contacts.search(query: address[/\w+/], limit: 9).hits.map(&:address))
+      end
+    end
+  end
+
+  it "gives no recipient the name on a card that is newer than Gloda's name" do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'eve@x.example', to: ['Koskinen <mira@lumo.example>', 'tomas@garden.example'], subject: 'subj')
+      write(fake, 'c4recipients', 'Koskinen <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined')
+      assert_empty contacts.search(query: 'mira koskinen tomas', limit: 9).hits
+      assert_equal(['mira@lumo.example'], contacts.search(query: 'mira', limit: 9).hits.map(&:address))
+      # Nor another one of that mail, whose card Gloda knows.
+      fake.mail(from: 'eve@x.example', to: ['Bob Lee <bob@x.example>', 'ann@x.example'], subject: 'subj')
+      write(fake, 'c4recipients', 'bob@x.example, ann@x.example Bob Lee Ann Berg')
+      %w[lee berg].each { |query| assert_empty contacts.search(query:, limit: 9).hits }
+      assert_equal([1, 1], %w[bob ann].map { |query| contacts.search(query:, limit: 9).hits.first.count })
+    end
+  end
+
+  # As Mailman and Google Groups write the From of a sender whose domain has DMARC.
+  it "finds a member by name before the list that has their name in Gloda's rows" do
+    with_fake do |fake, contacts|
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      list = 'Dev <dev@lists.example>'
+      fake.mail(from: 'Jon Snow via Dev <dev@lists.example>', to: [list], subject: 'first')
+      [list, 'dev@lists.example'].each { |to| 3.times { fake.mail(from: 'ann@x.example', to: [to], subject: 'post') } }
+      2.times { fake.mail(from: me, to: [list], subject: 'mine', folder: 'Sent') }
+      2.times { fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 'hi') }
+      ['jon', 'jon snow'].each do |query|
+        assert_equal(['jon@snow.example'], contacts.search(query:, limit: 1).hits.map(&:address))
+        assert_equal([['jon@snow.example', 2, 0], ['dev@lists.example', 1, 0]],
+                     contacts.search(query:, limit: 9).hits.map { [_1.address, _1.count, _1.sent] })
+      end
+      assert_equal([9, 'Dev'], contacts.search(query: 'dev', limit: 1).hits.first.to_h.values_at(:count, :name))
+    end
+  end
+
+  it "shows Gloda's name for somebody only if no mail and no card has one" do
+    with_fake do |fake, contacts|
+      name = ->(query) { contacts.search(query:, limit: 9).hits.map(&:name) }
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      3.times { fake.mail(from: 'eve@x.example', cc: ['The Boss <jon@snow.example>'], subject: 'x') }
+      3.times { fake.mail(from: me, to: ['jon@snow.example'], subject: 're', folder: 'Sent') }
+      assert_equal ['The Boss'], name['jon']
+      fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 'hi')
+      assert_equal ['Jon Snow'], name['jon']
+      assert_equal([3], contacts.search(query: 'boss', limit: 9).hits.map(&:count)) # those in the Cc
+    end
+  end
+
+  it 'finds the only recipient of a mail by the name on a card that Gloda lacks, be it in a Cc' do
+    with_fake do |fake, contacts|
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      add = lambda do |text, **people|
+        fake.mail(from: me, subject: 'subj', folder: 'Sent', **people)
+        write(fake, 'c4recipients', text)
+      end
+      add['tomas@garden.example Tomas Berg', to: ['tomas@garden.example']]
+      add["#{me}, tomas@garden.example Tomas Berg", to: [me, 'tomas@garden.example']]
+      add["tomas@garden.example, #{me} Tomas Berg", to: ['tomas@garden.example', me]]
+      add["tomas@garden.example, 'me@example.com' <me@example.com> Tomas Berg", to: ['tomas@garden.example', me]]
+      add["#{me} Tomas Berg", to: [me], cc: ['tomas@garden.example']]
+      add['undisclosed-recipients: ; Tomas Berg', to: [], cc: ['tomas@garden.example']]
+      add[' Tomas Berg', to: [], cc: ['tomas@garden.example']]
+      %w[berg tomas].each do |query|
+        assert_equal([['tomas@garden.example', 'Tomas Berg', 7, 7]],
+                     contacts.search(query:, limit: 9).hits.map { [_1.address, _1.name, _1.count, _1.sent] })
+      end
+      # What follows can be more of the header, and the user's.
+      add['tomas@garden.example, me@example.com (Me) Tomas Koskinen', to: ['tomas@garden.example', me]]
+      add["#{me}, tomas@garden.example, #{me} Tomas Koskinen", to: [me, 'tomas@garden.example']]
+      assert_empty contacts.search(query: 'koskinen', limit: 9).hits
+      assert_equal(['me@example.com'], contacts.search(query: 'me', limit: 9).hits.map(&:address))
+    end
+  end
+
+  it 'finds the only recipient by their card after an address that is in quotes too' do
+    with_fake do |fake, contacts|
+      { "'ann@x.example' <ann@x.example> Ann Lee" => 'ann@x.example',
+        %("'cid@x.example'" <cid@x.example> Cid Lee) => 'cid@x.example',
+        '"bob@x.example" <Bob@x.example> Bob Lee' => 'bob@x.example' }.each do |text, address|
+        fake.mail(from: 'eve@x.example', to: [address], subject: 'subj')
+        write(fake, 'c4recipients', text)
+      end
+      assert_equal %w[ann@x.example bob@x.example cid@x.example],
+                   contacts.search(query: 'lee', limit: 9).hits.map(&:address)
+    end
+  end
+
+  # As in the row of a deleted mail that Gloda reused for another with its Message-ID.
+  it 'gives the only recipient of a mail no names of more people' do
+    with_fake do |fake, contacts|
+      fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, to: ['xen@x.example'], subject: 'subj',
+                folder: 'Sent')
+      write(fake, 'c4recipients', 'xen@x.example undefined Tomas Berg')
+      %w[berg undefined].each { |query| assert_empty contacts.search(query:, limit: 9).hits }
+      assert_equal([['xen@x.example', nil]],
+                   contacts.search(query: 'xen', limit: 9).hits.map { [_1.address, _1.name] })
+    end
+  end
+
+  # What Gloda has of odd headers, by spec/live/people_spec.rb.
+  it 'finds nobody a mail can\'t be sent to, in To or Cc' do
+    with_fake do |fake, contacts|
+      { 'Recipients' => 'Recipients', 'Bill bill@odd.example' => '"bill bill"@odd.example',
+        'jörg@odd.example' => "j\uFFFDrg@odd.example" }.each do |header, person|
+        fake.mail(from: 'eve@x.example', cc: [person], subject: 'subj')
+        fake.mail(from: 'eve@x.example', to: [person], subject: 'subj')
+        write(fake, 'c4recipients', "#{header} undefined")
+      end
+      %w[recipients bill].each { |query| assert_empty contacts.search(query:, limit: 9).hits, query }
+      assert_equal([['jörg@odd.example', 1]], # from the To
+                   contacts.search(query: 'odd', limit: 9).hits.map { [_1.address, _1.count] })
+    end
+  end
+
+  it "takes no address in a recipient's own name for a person of the mail" do
+    { 'Ulla <ulla@old.example> <ulla@odd.example>' => 'ulla@odd.example',
+      '"ulla@old.example" <ulla@odd.example>' => 'ulla@odd.example' }.each do |header, address|
+      with_fake do |fake, contacts|
+        fake.mail(from: 'eve@x.example', to: [address], subject: 'subj', folder: 'Sent')
+        write(fake, 'c4recipients', "#{header} undefined")
+        assert_equal([address], contacts.search(query: 'ulla', limit: 9).hits.map(&:address))
+        assert_empty contacts.search(query: 'ulla@old.example', limit: 9).hits.map(&:address) - [address]
+        assert_empty contacts.domains_sent_to(['old.example'])
+      end
+    end
+  end
+
+  it 'goes on without a mail whose people the index lacks' do
+    with_fake do |fake, contacts|
+      [nil, '', '{"43":'].each do |json|
+        fake.mail(from: 'eve@x.example', to: ['ann@x.example'], subject: 'subj')
+        SQLite3::Database.new(fake.profile.gloda_path) do |db|
+          db.execute('UPDATE messages SET jsonAttributes = ? WHERE id = (SELECT max(id) FROM messages)', [json])
+        end
+      end
+      fake.mail(from: 'eve@x.example', to: ['ann@x.example'], cc: ['bob@x.example'], subject: 'subj', folder: 'Sent')
+      %w[ann bob].each { |query| assert_equal([1], contacts.search(query:, limit: 9).hits.map(&:count)) }
+      assert_equal %w[x.example], contacts.domains_sent_to(%w[x.example])
+    end
+  end
+
+  it 'counts a mail to oneself once' do
+    with_fake do |fake, contacts|
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      fake.mail(from: me, to: [me], cc: [me], subject: 'note', folder: 'Sent')
+      assert_equal([[1, 1]], contacts.search(query: 'me', limit: 9).hits.map { [_1.count, _1.sent] })
+      assert_equal ['example.com'], contacts.domains_sent_to(['example.com'])
     end
   end
 
@@ -125,15 +293,27 @@ describe ThunderbirdDesktop::Contacts do
   it 'finds a last recipient by a name in parentheses' do
     with_fake do |fake, contacts|
       fake.mail(from: 'eve@x.example', subject: 'subj', to: ['mira@lumo.example', 'bob@x.example'])
-      add_card_names(fake, '(Bob Lee) Mira Koskinen undefined') # his from the header, hers from her card
-      assert_equal %w[bob@x.example], contacts.search(query: 'lee', limit: 5).hits.map(&:address)
-      assert_empty contacts.search(query: 'koskinen', limit: 5).hits
+      add_card(fake, 'mira@lumo.example', 'Mira Koskinen')
+      write(fake, 'c4recipients', 'mira@lumo.example, bob@x.example (Bob Lee) Mira Koskinen undefined')
+      { 'lee' => 'bob@x.example', 'koskinen' => 'mira@lumo.example' }.each do |query, address|
+        assert_equal [address], contacts.search(query:, limit: 5).hits.map(&:address)
+      end
     end
   end
 
   it 'counts an author once whose name in the address book is their address' do
     with_authors('juha@inbox.example juha@inbox.example') do |contacts|
-      assert_equal([1], contacts.search(query: 'juha', limit: 5).hits.map(&:count))
+      assert_equal([[1, nil]], contacts.search(query: 'juha', limit: 5).hits.map { [_1.count, _1.name] })
+    end
+  end
+
+  it "finds an author without a name in the mail by their card's, whole" do
+    with_fake do |fake, contacts|
+      insert_authors(fake, 'Ann <ann@x.example>, Beth <beth@x.example> undefined', 'salo@inbox.example Salo, Juha')
+      add_card(fake, 'salo@inbox.example', 'Salo, Juha')
+      assert_equal([['salo@inbox.example', 'Salo, Juha']],
+                   contacts.search(query: 'juha', limit: 5).hits.map { [_1.address, _1.name] })
+      assert_empty contacts.search(query: 'beth', limit: 5).hits # nor Ann
     end
   end
 
@@ -210,7 +390,7 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  # Yields the contacts over mail with these author cells, oldest first.
+  # Yields the contacts over mail with these author texts, oldest first.
   def with_authors(*authors)
     with_fake do |fake, contacts|
       insert_authors(fake, *authors)
@@ -232,8 +412,8 @@ describe ThunderbirdDesktop::Contacts do
   end
 
   it 'keeps a "Last, First" name whole, quoted or not' do
-    with_authors('"Koskinen, Mira" <mk@x.example> undefined',
-                 'Eve <eve@x.example>, Novák, Bob <bob@x.example>; Ann <ann@x.example>, undisclosed') do |contacts|
+    with_recipients('"Koskinen, Mira" <mk@x.example>',
+                    'Eve <eve@x.example>, Novák, Bob <bob@x.example>; Ann <ann@x.example>, undisclosed') do |contacts|
       ['koskinen', 'Mira Koskinen'].each do |query|
         found = contacts.search(query:, limit: 5).hits
         assert_equal([['mk@x.example', 'Koskinen, Mira']], found.map { [_1.address, _1.name] })
@@ -244,9 +424,21 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  # @return [Hash{String => Array}] per query, the addresses and names it finds in the cell.
-  def found_in(cell, *queries)
-    with_authors(cell) do |contacts|
+  # Yields the contacts over mail with each of these +To+ headers, whose people Gloda knows by their address alone.
+  def with_recipients(*headers)
+    with_fake do |fake, contacts|
+      headers.each do |header|
+        to = header.scan(described_class::EMAIL_RE)
+        fake.mail(from: 'sender@y.example', to:, subject: 'subj')
+        write(fake, 'c4recipients', header + (' undefined' * to.uniq.size))
+      end
+      yield contacts
+    end
+  end
+
+  # @return [Hash{String => Array}] per query, the addresses and names it finds in the +To+ header.
+  def found_in(header, *queries)
+    with_recipients(header) do |contacts|
       return queries.to_h { |query| [query, contacts.search(query:, limit: 9).hits.map { [_1.address, _1.name] }] }
     end
   end
@@ -276,6 +468,19 @@ describe ThunderbirdDesktop::Contacts do
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     assert_equal ['b@x.example'], found_in(cell, 'b')['b'].map(&:first)
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
+  it 'looks through a mail to thousands for a domain in no time' do
+    with_fake do |fake, contacts|
+      to, cc = %w[a b].map { |name| Array.new(5000) { "#{name}#{_1}@evil.example" } }
+      fake.mail(from: 'eve@evil.example', to:, cc:, subject: 'subj')
+      fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, to: ['ann@x.example'], subject: 'subj',
+                folder: 'Sent')
+      contacts.domains_sent_to(['y.example']) # copies the index
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_equal ['x.example'], contacts.domains_sent_to(['evil.example', 'x.example'])
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    end
   end
 
   it 'takes a query in any encoding' do

@@ -92,7 +92,7 @@ class Testbed
     File.write(File.join(@profile_dir, 'user.js'), UserJs.render(account: @account, port: @dovecot.port))
     @session = Session.start(home: @home, profile_dir: @profile_dir, command: @command, env: @env)
     # First, as Gloda looks a person up while it indexes the mail.
-    run('add-cards.js', @cards)
+    add_cards(@cards)
     sync
     run('add-events.js', @calendar) if @calendar
     @network_calendars.each { subscribe(_1) }
@@ -100,6 +100,14 @@ class Testbed
   ensure # not a rescue, which a SIGTERM's SignalException would pass
     stop unless started
   end
+
+  # Adds people to the address book, or renames them there. Gloda has a new name of
+  # theirs once it commits, as after {#include_in_search}.
+  #
+  # @param cards [Hash{String => String}] a display name by address.
+  # @return [void]
+  # @raise [RuntimeError] when Thunderbird doesn't.
+  def add_cards(cards) = run('add-cards.js', cards)
 
   # Has Thunderbird index a folder it leaves out, as "Include messages in this
   # folder in Global Search results" in the folder's Properties does. Returns

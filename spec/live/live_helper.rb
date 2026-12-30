@@ -80,6 +80,12 @@ module LiveThunderbird
           'look for your own profile in the wrong home, and open it. Unset HOME.'
   end
 
+  # @param home [String]
+  # @return [Hash{Symbol => Object}] what {Testbed.start} needs for a Flatpak.
+  def self.confinement(home)
+    FLATPAK ? { command: FLATPAK.command, env: FLATPAK.env, profile_dir: "#{FLATPAK.dir(home)}/profile" } : {}
+  end
+
   # An IMAP account nobody serves, as Thunderbird opens no draft without one, and
   # no first-run page or question.
   ACCOUNT = {

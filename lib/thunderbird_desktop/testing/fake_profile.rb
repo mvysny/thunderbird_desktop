@@ -59,8 +59,8 @@ module ThunderbirdDesktop
       # @return [Integer] the +attachmentInfos+ attribute's id.
       ATTACHMENT_INFOS = 51
 
-      # @return [Integer] the +involves+ attribute's id, of the people in a mail.
-      INVOLVES = 52
+      # @return [Hash{String => Integer}] the ids of the attributes that hold a mail's people.
+      PEOPLE = { 'from' => 43, 'to' => 44, 'cc' => 45, 'bcc' => 46, 'involves' => 52, 'recipients' => 53 }.freeze
 
       # @return [String] the index's tables, as far as the gem reads them.
       GLODA_SCHEMA = <<~SQL.freeze
@@ -69,7 +69,7 @@ module ThunderbirdDesktop
         CREATE TABLE messages(id INTEGER PRIMARY KEY, folderID INTEGER, date INTEGER, headerMessageID TEXT, deleted INTEGER, jsonAttributes TEXT);
         CREATE TABLE folderLocations(id INTEGER PRIMARY KEY, folderURI TEXT, name TEXT, indexingPriority INTEGER);
         CREATE TABLE attributeDefinitions(id INTEGER PRIMARY KEY, extensionName TEXT, name TEXT);
-        INSERT INTO attributeDefinitions VALUES (#{ATTACHMENT_INFOS}, 'built-in', 'attachmentInfos'), (#{INVOLVES}, 'built-in', 'involves');
+        INSERT INTO attributeDefinitions VALUES (#{ATTACHMENT_INFOS}, 'built-in', 'attachmentInfos'), #{PEOPLE.map { |name, id| "(#{id}, 'built-in', '#{name}')" }.join(', ')};
         CREATE TABLE contacts(id INTEGER PRIMARY KEY, name TEXT);
         CREATE TABLE identities(id INTEGER PRIMARY KEY, contactID INTEGER, kind TEXT, value TEXT UNIQUE);
         CREATE TABLE messageAttributes(messageID INTEGER, attributeID INTEGER, value NUMERIC);
@@ -390,20 +390,33 @@ module ThunderbirdDesktop
         end
         # A forwarded mail's own name isn't among the searched ones.
         names = infos.filter_map { |name, type| name unless type == 'message/rfc822' }.join("\n") if attachments
-        json = JSON.generate(attachments ? { ATTACHMENT_INFOS => infos } : {})
-        from = author.include?(ADDRESS) ? author : "#{author} undefined"
+        # The names on their cards, but nobody has one.
+        author_text = author.include?(ADDRESS) ? author : "#{author} undefined"
         on(@profile.gloda_path) do |db|
+          from, *receivers = [[author], to, cc].map { |people| identities(db, people) }
+          added = receivers.flatten.uniq - from
+          people = { 'from' => from.first, 'to' => receivers[0], 'cc' => receivers[1], 'bcc' => [],
+                     'involves' => from + added, 'recipients' => added }.transform_keys(PEOPLE)
+          json = JSON.generate(attachments ? { **people, ATTACHMENT_INFOS => infos } : people)
           db.execute(<<~SQL, [prtime(date), id, json, folder_uri(path)])
             INSERT INTO messages(folderID, date, headerMessageID, deleted, jsonAttributes)
             SELECT id, ?, ?, 0, ? FROM folderLocations WHERE folderURI = ?
           SQL
           db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
-                     [message = db.last_insert_row_id, body, subject.sub(/\A(?:Re:\s*)+/i, ''), names, from,
-                      to.join(', ') + (' undefined' * (to + cc).size)])
-          [author, *to, *cc].map { |person| identity(db, person) }.uniq.each do |identity|
-            db.execute('INSERT INTO messageAttributes VALUES (?,?,?)', [message, INVOLVES, identity])
+                     [message = db.last_insert_row_id, body, subject.sub(/\A(?:Re:\s*)+/i, ''), names, author_text,
+                      to.join(', ') + (' undefined' * added.size)])
+          (from + added).each do |identity|
+            db.execute('INSERT INTO messageAttributes VALUES (?,?,?)', [message, PEOPLE['involves'], identity])
           end
         end
+      end
+
+      # @param db [SQLite3::Database]
+      # @param people [Array<String>] a header's.
+      # @return [Array<Integer>] their ids, in Gloda's order: those it knew already come first.
+      def identities(db, people)
+        newest = db.get_first_value('SELECT coalesce(max(id), 0) FROM identities')
+        people.map { |person| identity(db, person) }.partition { |id| id <= newest }.flatten
       end
 
       # @param db [SQLite3::Database]

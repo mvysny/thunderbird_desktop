@@ -95,14 +95,15 @@ module ThunderbirdDesktop
                  after: nil, before: nil, folder_uris: nil)
         fetch = [limit * OVERFETCH, MIN_FETCH].max
         listing = query.to_s.strip.empty?
-        rows = @gloda.with_fresh_db(fts: !listing) do |db|
-          if listing
-            filter_only(db, from:, to:, subject:, after:, before:, folder_uris:, fetch:)
-          else
-            fts_search(db, query:, from:, to:, subject:, after:, before:, folder_uris:, fetch:)
-          end
+        rows, people = @gloda.with_fresh_db(fts: !listing) do |db|
+          rows = if listing
+                   filter_only(db, from:, to:, subject:, after:, before:, folder_uris:, fetch:)
+                 else
+                   fts_search(db, query:, from:, to:, subject:, after:, before:, folder_uris:, fetch:)
+                 end
+          [rows, People.of(db, rows.map { |row| row[1] })]
         end
-        dedup(rows).first(limit)
+        dedup(rows, people).first(limit)
       end
 
       # Full decoded body + headers + attachments for one message; of its
@@ -115,7 +116,7 @@ module ThunderbirdDesktop
       def read(id)
         gloda_id = id.to_s[/\Agloda:(\d+)\z/, 1]
         where, bind = gloda_id ? ['m.id = ?', gloda_id.to_i] : ['m.headerMessageID = ?', id]
-        row, attr_id, uris = @gloda.with_fresh_db do |db|
+        row, attr_id, uris, people = @gloda.with_fresh_db do |db|
           row = db.execute(<<~SQL, [bind]).first
             SELECT m.id, m.headerMessageID, m.date,
                    c.c0body, c.c1subject, c.c3author, c.c4recipients,
@@ -143,14 +144,14 @@ module ThunderbirdDesktop
                      WHERE m.headerMessageID = ? AND m.deleted = 0
                    SQL
                  end
-          [row, attr_id, uris]
+          [row, attr_id, uris, People.of(db, [row.first])[row.first]]
         end
         return nil unless row
 
         row_id, header_msgid, date_us, body, subject, author, recipients, folder_uri, json, downloaded = row
         Mailbox::Message.new(
           id: handle(header_msgid, row_id), date: to_time(date_us), from: Gloda.strip_undefined(author),
-          to: Gloda.strip_names(recipients), subject:, folder: MailFolder.path_of(folder_uri),
+          to: shown(recipients, people), subject:, folder: MailFolder.path_of(folder_uri),
           folder_uris: [folder_uri, *uris].compact.uniq, attachments: attachments(json, attr_id), body: body.to_s,
           downloaded: downloaded == 1
         )
@@ -334,10 +335,18 @@ module ThunderbirdDesktop
       def add_recipient(clauses, binds, needle)
         return if needle.nil? || needle.to_s.empty?
 
-        # The column has a name as this mail wrote it, the view the +Cc+ and +Bcc+ ones.
+        # The column has a +To+ name as this mail wrote it, the rows the one Gloda has, of +Cc+ and +Bcc+ too.
+        # By mail and not by person, or a mail to thousands would be read thousands of times.
         clauses << <<~SQL
-          (instr(casefold(c.c4recipients), ?) > 0 OR m.id IN
-            (SELECT messageID FROM recipients WHERE instr(casefold(coalesce(name, '') || ' <' || address || '>'), ?) > 0))
+          (instr(casefold(c.c4recipients), ?) > 0 OR m.id IN (
+            WITH people AS MATERIALIZED (
+              SELECT i.id FROM identities i LEFT JOIN contacts p ON p.id = i.contactID
+              WHERE i.kind = 'email' AND instr(casefold(coalesce(p.name, '') || ' <' || i.value || '>'), ?) > 0)
+            SELECT h.messageID
+            FROM (SELECT DISTINCT messageID FROM messageAttributes WHERE value IN people AND attributeID =
+              (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'involves')) r
+            CROSS JOIN headers h ON h.messageID = r.messageID
+            WHERE h.header IN ('to', 'cc', 'bcc') AND h.identityID IN people))
         SQL
         binds.push(*[Gloda.casefold(needle.to_s)] * 2)
       end
@@ -356,14 +365,15 @@ module ThunderbirdDesktop
       end
 
       # @param rows [Array<Array>] raw rows.
+      # @param people [Hash{Integer => Gloda::People}] by the mail's row id.
       # @return [Array<Mailbox::Hit>] deduped by id, in the order
       #   each id first appears; a hit is its first downloaded copy, or
       #   its first copy when none is.
-      def dedup(rows)
+      def dedup(rows, people)
         seen = {}
         rows.each do |row|
           downloaded = row.last == 1
-          hit = row_to_hit(row)
+          hit = row_to_hit(row, people[row[1]])
           kept = seen[hit.id]
           seen[hit.id] = [hit, downloaded] if kept.nil? || (downloaded && !kept.last)
         end
@@ -372,13 +382,19 @@ module ThunderbirdDesktop
 
       # @param row [Array] +[headerMessageID, id, date_us, subject, author,
       #   recipients, folder_uri, snippet, downloaded]+
+      # @param people [Gloda::People]
       # @return [Mailbox::Hit]
-      def row_to_hit(row)
+      def row_to_hit(row, people)
         header_msgid, row_id, date_us, subject, author, recipients, folder_uri, snippet, = row
         Mailbox::Hit.new(id: handle(header_msgid, row_id), date: to_time(date_us), from: Gloda.strip_undefined(author),
-                         to: Gloda.strip_names(recipients), subject:, folder: MailFolder.path_of(folder_uri),
-                         snippet: snippet.to_s.strip)
+                         to: shown(recipients, people), subject:,
+                         folder: MailFolder.path_of(folder_uri), snippet: snippet.to_s.strip)
       end
+
+      # @param recipients [String, nil] the mail's +c4recipients+.
+      # @param people [Gloda::People]
+      # @return [String, nil] its +To+ header, and rather names after it than a recipient less.
+      def shown(recipients, people) = recipients && (people.to_header(recipients).text || recipients)
 
       # @param header_msgid [String, nil] the +Message-ID+.
       # @param row_id [Integer] +messages.id+.
