@@ -162,6 +162,20 @@ describe ThunderbirdDesktop::Reader do
     end
   end
 
+  it "names the reason when a copy can't be written, not a busy Thunderbird" do
+    { 'mail' => 'global-messages-db.sqlite', 'calendar' => 'local.sqlite' }.each do |view, name|
+      with_reader do |reader, dir|
+        reader.health
+        copies = Dir.glob(File.join(dir, 'cache', view, '**', name))
+        reader.close
+        # A folder in the copy's place, which cp can't overwrite.
+        copies.each { |copy| FileUtils.mkdir_p(File.join(copy, name)) }
+        error = assert_raises(ThunderbirdDesktop::UnreadableDatabase) { reader.health }
+        assert_match(/cp failed copying/, error.message)
+      end
+    end
+  end
+
   it "raises one kind of error when the cache folder can't be written" do
     with_reader do |reader, dir|
       File.write(File.join(dir, 'cache'), 'a file in its place')

@@ -23,7 +23,8 @@ module ThunderbirdDesktop
   # break, would open a header of its own (+Bcc:+). So the header set is
   # fixed by construction — From, To, Cc, Subject, In-Reply-To, References,
   # X-Unsent and the MIME ones, nothing else, never an attachment — the
-  # subject loses its control characters, a Message-ID that isn't one
+  # subject loses its control characters, a recipient that isn't one bare
+  # address is refused, a Message-ID that isn't one
   # +id@host+ of visible ASCII is dropped, and the +mail+ gem encodes and
   # folds what is left.
   #
@@ -52,7 +53,9 @@ module ThunderbirdDesktop
     #   own last: +In-Reply-To+ is the last valid one, +References+ all.
     # @param body [String] the plain-text body.
     # @return [String] the +.eml+ bytes, CRLF throughout.
+    # @raise [InvalidAddress]
     def self.build(from:, to:, cc:, subject:, thread:, body:)
+      InvalidAddress.check([*to, *cc])
       message = ::Mail.new
       message.from = address(from) if from
       message.to = to unless to.empty?

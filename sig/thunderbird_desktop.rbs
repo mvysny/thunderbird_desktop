@@ -46,6 +46,15 @@ module ThunderbirdDesktop
     def initialize: (?String message) -> void
   end
 
+  # Text from a caller, who may have read it from a pipe or a socket.
+  module Utf8
+    # _@param_ `value` — in any encoding; binary counts as UTF-8.
+    # 
+    # _@return_ — valid UTF-8, with U+FFFD for what doesn't convert; +""+
+    # for +nil+.
+    def self.of: (String? value) -> String
+  end
+
   # What every expected failure here is a subclass of. The message can be shown
   # to the user.
   class Error < StandardError
@@ -235,6 +244,7 @@ module ThunderbirdDesktop
       OVERFETCH: Integer
       MIN_FETCH: Integer
       NEVER_INDEXED: Integer
+      CURRENT_FOLDERS: String
 
       # _@param_ `gloda` — the index service whose snapshot this queries.
       def initialize: (gloda: Gloda) -> void
@@ -445,7 +455,8 @@ module ThunderbirdDesktop
       # 
       # @!attribute [r] id
       #   @return [String] what {#read} takes: the +Message-ID+ without its angle
-      #     brackets, or +"gloda:7"+ for a message that has none.
+      #     brackets, or +"gloda:7"+ for a message that has none, or one that
+      #     looks like this and would open another message.
       # @!attribute [r] date
       #   @return [Time, nil]
       # @!attribute [r] from
@@ -465,7 +476,8 @@ module ThunderbirdDesktop
         def self.members: () -> ::Array[Symbol]
 
         # _@return_ — what {#read} takes: the +Message-ID+ without its angle
-        # brackets, or +"gloda:7"+ for a message that has none.
+        # brackets, or +"gloda:7"+ for a message that has none, or one that
+        # looks like this and would open another message.
         attr_reader id: String
 
         attr_reader date: Time?
@@ -647,6 +659,8 @@ module ThunderbirdDesktop
       SENT_WEIGHT: Integer
       SENT_PRIORITY: Integer
       EMAIL_RE: Regexp
+      PIECE: Regexp
+      SURNAME: Regexp
 
       # _@param_ `gloda` — the mail store whose snapshot this queries.
       def initialize: (gloda: Gloda) -> void
@@ -722,7 +736,7 @@ module ThunderbirdDesktop
       # _@return_ — ranked.
       def tally: (::Array[::Array[untyped]] rows, ::Array[String] terms) -> ::Array[Contact]
 
-      # Split a cell into comma/semicolon entries and pull the address + a
+      # Take a cell's {#entries} and pull the address + a
       # cleaned display name from each entry that matches *all* query terms.
       # The per-entry all-terms filter is why a co-recipient — or my own
       # address on a Sent message, or a mailbox that merely shares a domain
@@ -735,11 +749,36 @@ module ThunderbirdDesktop
       # 
       # _@param_ `cell` — with {Gloda.strip_undefined} applied.
       # 
-      # _@param_ `needles` — lower-cased query terms.
+      # _@param_ `needles` — {#fold}ed query terms.
       # 
       # _@return_ — +[address_downcased, name]+
       # per email token found (name +""+ when none survives cleaning).
       def extract: (String? cell, ::Array[String] needles) -> ::Array[[String, String]]
+
+      # The recipients of a cell, one string each. A comma also stands inside a
+      # name, which Gloda quotes or not, by how the sender encoded it
+      # (Thunderbird 162), so a surname belongs to the first name and address after it:
+      # 
+      #   entries('"Koskinen, Mira" <mk@x.example>, Novák, Bob <bob@x.example>')
+      #   # => ['"Koskinen, Mira" <mk@x.example>', ' Novák, Bob <bob@x.example>']
+      # 
+      # A piece that may be someone else's name goes to nobody, as a person missed
+      # is better than a stranger's address: the rest of a name that trails the
+      # address before, or a recipient without an address.
+      # 
+      #   entries('mk@x.example Koskinen, Mira, Bob <bob@x.example>')
+      #   # => ['mk@x.example Koskinen', ' Bob <bob@x.example>']
+      #   entries('Jane Doe, Bob <bob@x.example>')  # => [' Bob <bob@x.example>']
+      # 
+      # _@param_ `cell`
+      # 
+      # _@return_ — each with an address in it.
+      def entries: (String cell) -> ::Array[String]
+
+      # Without case and accents, which the FTS5 index ignores too.
+      # 
+      # _@param_ `text`
+      def fold: (String text) -> String
 
       # The display name for an entry: the text *before* the address (the
       # dominant +Name <addr>+ form; the trailing duplicate in a tri-part
@@ -860,6 +899,7 @@ module ThunderbirdDesktop
   #   reply.from     # => #<data Identity email="me@example.com", name="Me Myself">, the address the mail reached
   #   reply.to       # => ["mira@lumo.example"], its Reply-To, else its From
   #   reply.cc       # => ["ilse@example.com"], everyone else it went to, but the user
+  #   reply.skipped  # => [], whom {Drafts#reply} would refuse, so in neither of the two
   #   reply.subject  # => "Re: Plans"
   #   reply.thread   # => ["plan-1@lumo.example", "plan-2@example.com", "plan-3@lumo.example"]
   #   reply.author   # => "Mira Koskinen", for ReplyDraft.quote
@@ -875,9 +915,13 @@ module ThunderbirdDesktop
   #   @return [Accounts::Identity, nil] +nil+ when no account sends from there
   # @!attribute [r] to
   #   @return [Array<String>] bare addresses; empty when the original names no
-  #     readable one
+  #     usable one
   # @!attribute [r] cc
   #   @return [Array<String>] empty unless asked for +all+
+  # @!attribute [r] skipped
+  #   @return [Array<String>] the original's addresses that belong in +to+ or
+  #     +cc+ but aren't one bare address ({InvalidAddress}), like +root+ or
+  #     +"john.doe"@x.example+. Tell the user: the reply doesn't reach them.
   # @!attribute [r] subject
   #   @return [String]
   # @!attribute [r] thread
@@ -888,8 +932,8 @@ module ThunderbirdDesktop
   # @!attribute [r] own
   #   @return [Boolean] see {#own?}
   class Reply < ::Data
-    def self.new: (from: Accounts::Identity?, to: ::Array[String], cc: ::Array[String], subject: String, thread: ::Array[String], author: String, own: bool) -> instance
-                | (Accounts::Identity? from, ::Array[String] to, ::Array[String] cc, String subject, ::Array[String] thread, String author, bool own) -> instance
+    def self.new: (from: Accounts::Identity?, to: ::Array[String], cc: ::Array[String], skipped: ::Array[String], subject: String, thread: ::Array[String], author: String, own: bool) -> instance
+                | (Accounts::Identity? from, ::Array[String] to, ::Array[String] cc, ::Array[String] skipped, String subject, ::Array[String] thread, String author, bool own) -> instance
     alias self.[] self.new
     def self.members: () -> ::Array[Symbol]
 
@@ -921,6 +965,18 @@ module ThunderbirdDesktop
     # _@return_ — the header's addresses; none when it is absent or
     # doesn't parse as addresses.
     def self.addresses: (::Mail::Message header, String name) -> ::Array[String]
+
+    # One odd address must not keep the rest from an answer, so it is set aside.
+    # A +Reply-To+ that is one isn't replaced by the +From+: the sender asked for
+    # mail elsewhere.
+    # 
+    # _@param_ `to`
+    # 
+    # _@param_ `cc`
+    # 
+    # _@return_ — +to+, +cc+ and
+    # {#skipped}.
+    def self.usable: (::Array[String] to, ::Array[String] cc) -> [::Array[String], ::Array[String], ::Array[String]]
 
     # _@param_ `header`
     # 
@@ -954,11 +1010,16 @@ module ThunderbirdDesktop
     attr_reader from: Accounts::Identity?
 
     # _@return_ — bare addresses; empty when the original names no
-    # readable one
+    # usable one
     attr_reader to: ::Array[String]
 
     # _@return_ — empty unless asked for +all+
     attr_reader cc: ::Array[String]
+
+    # _@return_ — the original's addresses that belong in +to+ or
+    # +cc+ but aren't one bare address ({InvalidAddress}), like +root+ or
+    # +"john.doe"@x.example+. Tell the user: the reply doesn't reach them.
+    attr_reader skipped: ::Array[String]
 
     attr_reader subject: String
 
@@ -1944,7 +2005,8 @@ module ThunderbirdDesktop
     #   # => standup's hit with start: 2026-11-18 07:00 UTC — Wednesday's
     # 
     # It keeps its stored first date when nothing falls within
-    # {Recurrence::MAX_SPAN} either side, or the series won't expand.
+    # {Recurrence::MAX_SPAN} either side, or the series won't expand. When that
+    # date was edited or deleted as well, it is marked +gone+ ({#pick_current}).
     # 
     # _@param_ `hit` — the master's hit (see {#search_db}).
     # 
@@ -1964,7 +2026,8 @@ module ThunderbirdDesktop
     # 
     # _@param_ `today` — local midnight.
     # 
-    # _@return_ — the earliest on or after +today+, else the latest.
+    # _@return_ — the earliest on or after +today+, else the latest; one
+    # marked +gone+, whose date no longer takes place, only if all are.
     def pick_current: (::Array[::Hash[untyped, untyped]] hits, Time today) -> ::Hash[untyped, untyped]
 
     # Names the calendar, not the event: the organizer's program wrote the UID.
@@ -2113,6 +2176,8 @@ module ThunderbirdDesktop
                     ) -> ::Hash[untyped, untyped]
 
     # _@param_ `prtime_us` — PRTime microseconds since epoch.
+    # 
+    # _@return_ — 0 is a date too, that of a birthday on 1970-01-01.
     def to_time: (Integer? prtime_us) -> Time?
 
     # _@param_ `time`
@@ -2461,7 +2526,7 @@ module ThunderbirdDesktop
     # 
     # _@param_ `title` — event summary (SUMMARY).
     # 
-    # _@param_ `start` — start instant (timed) or day (all-day, date part used).
+    # _@param_ `start` — start instant (timed) or day (all-day: its date in its own zone, so a {Calendar::Hit}'s UTC midnight works as a local one does).
     # 
     # _@param_ `finish` — end instant / last all-day date; +nil+ defaults to +start + 1h+ (timed) or the same single day (all-day).
     # 
@@ -2505,11 +2570,6 @@ module ThunderbirdDesktop
     # 
     # _@return_ — +"YYYYMMDDTHHMMSSZ"+ (UTC).
     def self.utc_stamp: (Time time) -> String
-
-    # _@param_ `time`
-    # 
-    # _@return_ — its day, machine-local.
-    def self.local_date: (Time time) -> Date
 
     # _@param_ `date`
     # 
@@ -2570,19 +2630,19 @@ module ThunderbirdDesktop
   #   # => "mailto:a@x.com?subject=Re%3A%20hi&body=Line%201%0ALine%202%20%26%20more"
   # 
   # Multiple recipients ride comma-separated (the commas stay literal — they
-  # delimit addresses; each address is encoded individually). The caller
-  # has already split and validated the addresses, so a comma
-  # here only ever separates two vetted recipients.
+  # delimit addresses; each address is encoded individually). Encoding a comma
+  # inside one wouldn't help, as Thunderbird decodes it before it splits the
+  # recipients, so an entry that isn't one bare address is refused.
   # 
   # Immutable.
   module MailtoUri
     UNRESERVED: Regexp
 
-    # _@param_ `to` — validated recipient addresses (may be empty — the human then types the recipient in the opened window).
+    # _@param_ `to` — bare recipient addresses (may be empty — the human then types the recipient in the opened window).
     # 
-    # _@param_ `cc` — validated Cc addresses.
+    # _@param_ `cc` — bare Cc addresses.
     # 
-    # _@param_ `bcc` — validated Bcc addresses.
+    # _@param_ `bcc` — bare Bcc addresses.
     # 
     # _@param_ `subject` — subject line, or +nil+ to omit.
     # 
@@ -2637,7 +2697,9 @@ module ThunderbirdDesktop
   # at 09:00 and matches +BYDAY+ on the local weekday. Each date then goes
   # back through the event's zone to an instant. ice_cube's own iCal reader
   # drops +TZID+, so only the RRULE value goes through it; +UNTIL+, +EXDATE+
-  # and +RDATE+ are parsed here.
+  # and +RDATE+ are parsed here. It ignores +BYSETPOS+, which is applied here
+  # ({#positioned}), and departs from RFC 5545 where a rule leaves a part out,
+  # so {#complete} fills those in.
   # 
   # A stranger's invitation can write a rule into the calendar, and ice_cube
   # has no loop guard: a +COUNT+ rule walks from DTSTART whatever the window,
@@ -2652,6 +2714,7 @@ module ThunderbirdDesktop
     MAX_COUNT: Integer
     MAX_PER_DAY: Integer
     MAX_SPAN: Integer
+    MAX_CANDIDATES: Integer
     SLACK: Integer
 
     # _@param_ `start` — the master row's start instant (DTSTART).
@@ -2684,7 +2747,53 @@ module ThunderbirdDesktop
     def read_line: (String raw) -> void
 
     # _@param_ `value` — an RRULE value, e.g. +"FREQ=WEEKLY;UNTIL=20270101T000000Z"+.
-    def rule: (String value) -> IceCube::Rule
+    def read_rule: (String value) -> void
+
+    # _@param_ `parts`
+    def ice_rule: (::Hash[String, String] parts) -> IceCube::Rule
+
+    # Spells out what a rule leaves to DTSTART or to a default, where ice_cube 0.17
+    # reads it otherwise than RFC 5545: its weeks begin on Sunday, it moves the
+    # 31st to the end of a shorter month, and it keeps a yearly rule in DTSTART's
+    # month.
+    # 
+    #   complete('FREQ' => 'MONTHLY')                      # => +BYMONTHDAY=31, for a DTSTART on a 31st
+    #   complete('FREQ' => 'YEARLY', 'BYMONTHDAY' => '15') # => +BYMONTH=1,2,…,12
+    # 
+    # _@param_ `parts`
+    def complete: (::Hash[String, String] parts) -> ::Hash[String, String]
+
+    # _@param_ `parts` — {#complete}.
+    # 
+    # _@param_ `last`
+    def by_position: (::Hash[String, String] parts, Time? last) -> Positioned
+
+    # The dates a {Positioned} rule picks. It chooses from whole periods, so also
+    # from the days before DTSTART in its month, and those after the window.
+    # 
+    # _@param_ `set`
+    # 
+    # _@param_ `from` — a wall clock, as +to+.
+    # 
+    # _@param_ `to`
+    # 
+    # _@return_ — wall clocks from DTSTART on, a few outside the window
+    # included.
+    def positioned: (Positioned set, Time from, Time to) { (Integer size) -> void } -> ::Array[Time]
+
+    # _@param_ `set`
+    # 
+    # _@param_ `choice` — every date of one period, ascending.
+    def pick: (Positioned set, ::Array[Time] choice) -> ::Array[Time]
+
+    # _@param_ `set`
+    # 
+    # _@param_ `wall`
+    # 
+    # _@param_ `ahead` — how many periods later.
+    # 
+    # _@return_ — the first day of +wall+'s month or year, at DTSTART's time.
+    def period: (Positioned set, Time wall, ?Integer ahead) -> Time
 
     # _@param_ `line` — an +EXDATE+ or +RDATE+ line.
     # 
@@ -2712,8 +2821,9 @@ module ThunderbirdDesktop
     # _@return_ — the local time in +zone+, labelled UTC.
     def wall_of: (Time instant, (TZInfo::Timezone | Integer)? zone) -> Time
 
-    # A local time DST skipped (02:30 on a spring-forward night) moves an
-    # hour on, as RFC 5545 says; one that happens twice takes the first.
+    # A local time the zone skipped (02:30 on a spring-forward night, or the
+    # whole of 2011-12-30 in Samoa) moves on by as much, as RFC 5545 says; one
+    # that happens twice takes the first.
     # 
     # _@param_ `wall` — the local time in +zone+, labelled UTC.
     # 
@@ -2727,6 +2837,41 @@ module ThunderbirdDesktop
     # quotes it: {Calendar} logs the message, and an invitation's sender wrote the
     # value.
     class Unexpandable < ThunderbirdDesktop::Error
+    end
+
+    # A +BYSETPOS+ rule, +FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=1+ being the
+    # first weekday of each month.
+    # 
+    # @!attribute [r] parts
+    #   @return [Hash{String => String}] the RRULE's, for the dates to choose from
+    # @!attribute [r] positions
+    #   @return [Array<Integer>] which of a period's dates, from 1, or from -1 backwards
+    # @!attribute [r] yearly
+    #   @return [Boolean] whether the period is a year, else a month
+    # @!attribute [r] count
+    #   @return [Integer, nil] its +COUNT+
+    # @!attribute [r] last
+    #   @return [Time, nil] its +UNTIL+, a wall clock
+    class Positioned < ::Data
+      def self.new: (parts: ::Hash[String, String], positions: ::Array[Integer], yearly: bool, count: Integer?, last: Time?) -> instance
+                  | (::Hash[String, String] parts, ::Array[Integer] positions, bool yearly, Integer? count, Time? last) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # _@return_ — the RRULE's, for the dates to choose from
+      attr_reader parts: ::Hash[String, String]
+
+      # _@return_ — which of a period's dates, from 1, or from -1 backwards
+      attr_reader positions: ::Array[Integer]
+
+      # _@return_ — whether the period is a year, else a month
+      attr_reader yearly: bool
+
+      # _@return_ — its +COUNT+
+      attr_reader count: Integer?
+
+      # _@return_ — its +UNTIL+, a wall clock
+      attr_reader last: Time?
     end
   end
 
@@ -2899,7 +3044,8 @@ module ThunderbirdDesktop
   # break, would open a header of its own (+Bcc:+). So the header set is
   # fixed by construction — From, To, Cc, Subject, In-Reply-To, References,
   # X-Unsent and the MIME ones, nothing else, never an attachment — the
-  # subject loses its control characters, a Message-ID that isn't one
+  # subject loses its control characters, a recipient that isn't one bare
+  # address is refused, a Message-ID that isn't one
   # +id@host+ of visible ASCII is dropped, and the +mail+ gem encodes and
   # folds what is left.
   # 
@@ -3178,6 +3324,12 @@ module ThunderbirdDesktop
     # text, in order
     attr_reader body_parts: ::Array[::Mail::Part]
 
+    # Its parts are nested too deep to take apart, which no mail program does.
+    class TooDeep < ThunderbirdDesktop::Error
+      # _@param_ `message`
+      def initialize: (?String message) -> void
+    end
+
     # One attachment of a forwarded email.
     # 
     # @!attribute [r] part
@@ -3221,6 +3373,23 @@ module ThunderbirdDesktop
 
     # _@return_ — every folder there is.
     attr_reader folders: ::Array[MailFolder]
+  end
+
+  # A recipient isn't one bare address. Thunderbird would read
+  # +"a@x.example, eve@y.example"+ as two, one more than the caller sees.
+  class InvalidAddress < ThunderbirdDesktop::Error
+    BARE: Regexp
+
+    # _@param_ `address`
+    # 
+    # _@return_ — whether a draft may go to it.
+    def self.bare?: (String address) -> bool
+
+    # _@param_ `addresses`
+    def self.check: (::Array[String] addresses) -> void
+
+    # _@param_ `address`
+    def initialize: (String address) -> void
   end
 
   # Says whose Trash a mail search didn't cover, so a program can tell the
@@ -3388,7 +3557,7 @@ module ThunderbirdDesktop
     # 
     # _@return_ — why the last try failed, or +nil+ once a
     # settled copy is in place.
-    def copy_bracketed: (Integer attempts, Float backoff) -> String?
+    def copy_bracketed: (Integer attempts, Float backoff) -> (CopyFailed | String)?
 
     def make_dirs: () -> void
 
@@ -3420,6 +3589,11 @@ module ThunderbirdDesktop
     # _@return_ — absolute path of the current snapshot copy. It moves
     # to the other slot on each successful {#refresh}.
     attr_reader path: String
+
+    # The copy can't be written, as on a full disk; waiting for Thunderbird
+    # won't help.
+    class CopyFailed < ThunderbirdDesktop::Error
+    end
   end
 
   # Thunderbird keeps every folder of the name asked for out of its index, so a
@@ -3472,7 +3646,7 @@ module ThunderbirdDesktop
     # _@param_ `database` — which one, e.g. +"mail index"+.
     # 
     # _@param_ `cause`
-    def initialize: (String database, (SQLite3::Exception | SystemCallError) cause) -> void
+    def initialize: (String database, (SQLite3::Exception | SystemCallError | DatabaseSnapshot::CopyFailed) cause) -> void
   end
 
   # The attachment is listed, but its content isn't there to read.

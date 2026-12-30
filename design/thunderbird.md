@@ -154,6 +154,9 @@ So search only when the file exists *and* the setting isn't known to be off
   author (the owner as a recipient gets it too), probably an address-book
   field for a contact that isn't in the address book. Both views strip it
   through {ThunderbirdDesktop::Gloda.strip_undefined}.
+- **A comma inside a name isn't always quoted there.** `"Koskinen, Mira" <…>` keeps its quotes, but the same
+  name sent as an encoded word (`=?UTF-8?Q?Koskinen=2C_Mira?=`) is stored as `Koskinen, Mira <…>`, so the
+  columns can't be split at commas alone (162.0-1.fc45, over IMAP, 2026-12-30).
 - **Gloda keeps at most ~20 KB of each body part.** It indexes with
   `saneBodySize` (`MAX_SANE_BODY_PART_SIZE = 20 * 1024`,
   `MimeMessageEmitter.sys.mjs`), so a longer body is cut mid-sentence
@@ -455,6 +458,11 @@ no other part of the home. An `.eml` and an `.ics` in a folder of its profile op
   value must be percent-encoded so an attacker-authored body can't smuggle a
   hidden `&bcc=` — see {ThunderbirdDesktop::MailtoUri}. It is launched
   detached ({ThunderbirdDesktop::Launcher}).
+- **One address in a draft can open as two.** An encoded word is decoded before the recipients are split
+  at commas: `=?utf-8?q?eve=40evil.example=2C?=a@x.example` opens as `eve@evil.example, a@x.example`, in a
+  `mailto:`'s `to` and `bcc`. Its `to`, but not its `bcc`, is also percent-decoded a second time:
+  `a%2540x.example%252Ceve@evil.example` opens as `a@x.example, eve@evil.example`. So
+  {ThunderbirdDesktop::InvalidAddress} refuses `=?` and `%` (162.0, over Marionette, 2026-12-30).
 - **Create event → `.ics` import (built).** `thunderbird <path.ics>` opens TB's
   "Import Calendar file" wizard as a new tab (running-instance reuse): a 4-step
   flow ending in **Confirm**, with a **target-calendar picker** at step 3.

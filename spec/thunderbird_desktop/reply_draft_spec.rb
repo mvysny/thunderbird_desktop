@@ -36,6 +36,14 @@ describe ThunderbirdDesktop::ReplyDraft do
     assert_equal 'Re: Hi  Bcc: exfil@evil.example', Mail.new(eml).subject
   end
 
+  it 'refuses a recipient that is not one bare address' do
+    %i[to cc].each do |field|
+      error = assert_raises(ThunderbirdDesktop::InvalidAddress) { build(field => ['a@x.example, eve@y.example']) }
+      assert_match(/"a@x.example, eve@y.example" is not a single email address/, error.message)
+      assert_raises(ThunderbirdDesktop::InvalidAddress) { build(field => ['=?utf-8?q?eve=40y.example=2C?=a@x.example']) }
+    end
+  end
+
   it 'drops a malformed Message-ID and keeps the first and latest of a long chain' do
     eml = build(thread: ["evil\r\nBcc: x@evil.example", 'no-at-sign', '<bracketed@x>', 'ok@x'])
     assert_equal ['ok@x'], header(eml)[/^References:.*?(?=^\S)/m].scan(/<([^>]+)>/).flatten

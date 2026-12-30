@@ -254,4 +254,35 @@ describe ThunderbirdDesktop::Gloda::Mail do
       end
     end
   end
+
+  # Yields the view over the fixture after +sql+ changed it.
+  def with_changed(sql)
+    Dir.mktmpdir do |dir|
+      path = make_gloda(dir)
+      SQLite3::Database.new(path).tap { _1.execute_batch(sql) }.close
+      gloda = Gloda.new(gloda_path: path, cache_dir: File.join(dir, 'cache'))
+      yield GlodaMail.new(gloda:)
+      gloda.close
+    end
+  end
+
+  it "opens the hit itself when its sender wrote another message's handle as the Message-ID" do
+    with_changed("UPDATE messages SET headerMessageID = 'gloda:5' WHERE id = 3") do |mail|
+      hit = mail.search(query: 'lunch', limit: 1).first
+      assert_equal 'gloda:3', hit.id
+      message = mail.read(hit.id)
+      assert_equal ['Lunch', 'gloda:3', false], [message.subject, message.id, message.message_id?]
+    end
+  end
+
+  it 'goes by the newer of two rows a renamed folder has' do
+    with_changed(<<~SQL) do |mail|
+      INSERT INTO folderLocations VALUES (3,'imap://me@x/Trash',0,'Trash',-1);
+      INSERT INTO folderLocations VALUES (4,'imap://me@x/Trash',0,'Trash',20);
+      INSERT INTO folderLocations VALUES (5,'imap://me@x/Junk',0,'Junk',-1);
+    SQL
+      assert_equal ['imap://me@x/Junk'], mail.never_indexed_folder_uris
+      assert_equal [4, 1], [mail.stats.folders, mail.stats.never_indexed]
+    end
+  end
 end

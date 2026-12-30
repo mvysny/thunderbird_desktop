@@ -34,6 +34,19 @@ describe ThunderbirdDesktop::Drafts do
                  [reply['to'], reply['references'], reply['body'].strip]
     stop
 
+    # Whatever the gem lets through is one recipient to Thunderbird too, which may
+    # put the part before the @ in quotes.
+    odd = "o'b+tag=y.example!\#$&*/?^_`{|}~=20=2C@x.example"
+    drafts.mail(to: [odd], bcc: [odd], subject: 'Odd', body: 'x')
+    mail = wait_for('odd recipient') { compose_window(profile, 'Odd') }
+    assert_equal([odd, odd], [mail['to'], mail['bcc']].map { _1.delete('"') })
+    stop
+
+    drafts.reply(from:, to: [odd], subject: 'Re: Odd', thread: [], body: 'x')
+    reply = wait_for('reply to it') { compose_window(profile, 'Re: Odd') }
+    assert_equal odd, reply['to'].delete('"')
+    stop
+
     drafts.event(title: 'Planning', start: Time.new(2027, 1, 5, 10))
     wait_for('event') { import_tab(profile)&.include?('Planning') }
   end
