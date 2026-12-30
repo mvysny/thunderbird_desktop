@@ -24,19 +24,61 @@ describe ThunderbirdDesktop::Gloda do
 
   def add_message(fake) = fake.mail(from: 'eve@x.example', subject: 'Z', body: 'a zebra appeared')
 
-  it 'strips every literal undefined, but only after the last address' do
-    assert_equal 'Mira <mira@lumo.example>, bob@x.example',
-                 Gloda.strip_undefined('Mira <mira@lumo.example>, bob@x.example undefined undefined')
-    # Of three people, the second is in the address book.
-    assert_equal 'A <a@x.example>, B <b@x.example>, C <c@x.example> Bob',
-                 Gloda.strip_undefined('A <a@x.example>, B <b@x.example>, C <c@x.example> undefined Bob undefined')
-    assert_equal 'undefined <u@x.example>, B <b@x.example>',
-                 Gloda.strip_undefined('undefined <u@x.example>, B <b@x.example> undefined undefined')
-    assert_equal 'undisclosed-recipients:;', Gloda.strip_undefined('undisclosed-recipients:;')
+  it "strips the literal undefined after an author's address, and keeps an address-book name" do
     assert_equal 'Undefined <u@x.example>', Gloda.strip_undefined('Undefined <u@x.example> undefined')
     assert_equal 'me@x.example', Gloda.strip_undefined('me@x.example')
     assert_equal 'Martin <m@x.example> Martin Vyšný', Gloda.strip_undefined('Martin <m@x.example> Martin Vyšný')
+    assert_equal 'juha@x.example Juha Salo', Gloda.strip_undefined('juha@x.example Juha Salo')
     assert_nil Gloda.strip_undefined(nil)
+  end
+
+  it "strips everything after the recipients' last address" do
+    assert_equal 'Mira <mira@lumo.example>, bob@x.example',
+                 Gloda.strip_names('Mira <mira@lumo.example>, bob@x.example undefined undefined')
+    # As Thunderbird 162 wrote it. The last two are in the mail's Cc and Bcc, the latter's name is an address.
+    to = '"Koskinen, Mira" <mira@lumo.example>, Virtánen, Jana <jana@pottery.example>, tomas@garden.example'
+    assert_equal to, Gloda.strip_names("#{to} Koskinen, Mira undefined undefined Ilse Berg noor@haddad.example")
+    assert_equal 'undefined <u@x.example>', Gloda.strip_names('undefined <u@x.example> undefined')
+    assert_equal 'Foo <foo>', Gloda.strip_names('Foo <foo> undefined')
+    assert_equal 'Mira mira@lumo.example', Gloda.strip_names('Mira mira@lumo.example undefined b@old.example')
+    ['bob@x.example', 'undisclosed-recipients:;', nil].each do |cell|
+      assert_equal [cell], [Gloda.strip_names(cell)]
+    end
+  end
+
+  it 'strips the names too when no recipient has an address' do
+    # As Thunderbird 162 wrote it: of a Bcc alone, with Thunderbird's own To or without any.
+    assert_equal 'undisclosed-recipients: ;',
+                 Gloda.strip_names('undisclosed-recipients: ; Mira Koskinen noor@old.example')
+    assert_equal 'Nezverejnení príjemcovia:;', Gloda.strip_names('Nezverejnení príjemcovia:; undefined')
+    assert_equal '', Gloda.strip_names(' Mira Koskinen noor@old.example undefined')
+    assert_equal '', Gloda.strip_names(' undefined')
+  end
+
+  it 'hides no recipient after an address that a word follows' do
+    ['mira@lumo.example via List <list@x.example>', '"mira@lumo.example Lumo, Inc" <list@x.example>',
+     'info@acme.example Acme, Inc <sales@acme.example>', '@mira @lumo <m@lumo.example>',
+     '<victim@x.example> Victim, ceo@acme.example', 'mira@lumo.example Mira; ceo@acme.example',
+     'mira@lumo.example <mira@lumo.example>', 'mira@lumo.example (Mira)', 'A > B <a@x.example>',
+     'Bob 5" <b@x.example>', "'mira@lumo.example'", 'Team: mira@lumo.example', 'Team:;'].each do |first|
+      to = "#{first}, bob@x.example"
+      assert_equal to, Gloda.strip_names("#{to} undefined Bob Lee b@old.example")
+    end
+  end
+
+  it 'hides no last recipient, however the header writes the address' do
+    ["sean.o'brien@acme.example", "Seán <sean.o'brien@acme.example>", "'sean.o'brien@acme.example'",
+     'bob@x.example (Bob Lee)', 'Bob < bob@x.example >', '"john..doe"@docomo.example',
+     'Team: bob@x.example'].each do |last|
+      to = "Mira <mira@lumo.example>, #{last}"
+      assert_equal to, Gloda.strip_names("#{to} Mira Koskinen undefined b@old.example")
+    end
+  end
+
+  it 'strips a hostile cell of any length at once' do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ['@', ':', ',', '<', '< ', ', ', ':a', '"', '('].each { |text| Gloda.strip_names("#{text * 60_000}@") }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
   end
 
   it 'reports availability by the index file existing' do

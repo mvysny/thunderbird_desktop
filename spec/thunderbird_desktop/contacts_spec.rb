@@ -30,6 +30,14 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  # Puts what Gloda adds, the names on people's cards, at the end of the last mail's recipients.
+  def add_card_names(fake, names)
+    SQLite3::Database.new(fake.profile.gloda_path) do |db|
+      db.execute("UPDATE messagesText_content SET c4recipients = replace(c4recipients, ' undefined', '') || ?
+                  WHERE docid = (SELECT max(docid) FROM messagesText_content)", [" #{names}"])
+    end
+  end
+
   # Yields contacts of the shapes real mail has.
   def with_contacts
     with_fake do |fake, contacts|
@@ -84,6 +92,48 @@ describe ThunderbirdDesktop::Contacts do
     end
     with_authors('martin@vysny.me Martin Vyšný') do |contacts|
       assert_equal(['Martin Vyšný'], contacts.search(query: 'martin', limit: 10).hits.map(&:name))
+    end
+  end
+
+  it 'never gives the address-book name of one recipient to the last one' do
+    with_fake do |fake, contacts|
+      fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, folder: 'Sent', subject: 'subj',
+                to: ['Mira <mira@lumo.example>', 'tomas@garden.example'], cc: ['noor@haddad.example'])
+      add_card_names(fake, 'Mira Koskinen undefined noor@haddad.example old@paypa1.example')
+      found = ->(query) { contacts.search(query:, limit: 5).hits.map { [_1.address, _1.name, _1.count] } }
+      assert_equal [['mira@lumo.example', 'Mira', 1]], found['mira']
+      assert_empty found['koskinen'] # only the card has it
+      assert_equal [['tomas@garden.example', nil, 1]], found['tomas']
+      assert_equal [['noor@haddad.example', nil, 1]], found['noor'] # from the Cc
+      assert_equal %w[haddad.example], contacts.domains_sent_to(%w[haddad.example paypa1.example])
+    end
+  end
+
+  it 'finds an address with an apostrophe whole, in brackets or bare, and never its end alone' do
+    with_fake do |fake, contacts|
+      ["sean.o'brien@acme.example", "Seán <sean.o'brien@acme.example>"].each do |to|
+        fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, folder: 'Sent', subject: 'subj',
+                  to: ['mira@lumo.example', to])
+      end
+      %w[sean brien].each do |query|
+        assert_equal([["sean.o'brien@acme.example", 'Seán', 2]],
+                     contacts.search(query:, limit: 5).hits.map { [_1.address, _1.name, _1.count] })
+      end
+    end
+  end
+
+  it 'finds a last recipient by a name in parentheses' do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'eve@x.example', subject: 'subj', to: ['mira@lumo.example', 'bob@x.example'])
+      add_card_names(fake, '(Bob Lee) Mira Koskinen undefined') # his from the header, hers from her card
+      assert_equal %w[bob@x.example], contacts.search(query: 'lee', limit: 5).hits.map(&:address)
+      assert_empty contacts.search(query: 'koskinen', limit: 5).hits
+    end
+  end
+
+  it 'counts an author once whose name in the address book is their address' do
+    with_authors('juha@inbox.example juha@inbox.example') do |contacts|
+      assert_equal([1], contacts.search(query: 'juha', limit: 5).hits.map(&:count))
     end
   end
 
