@@ -34,8 +34,8 @@ end
 #                                         #   …
 #   def with_dbs: () ?{ … } -> Object     # def with_dbs: () { … } -> Object
 #
-# YARD drops a +Data.define(…)+ superclass, and sord writes every block as optional, while each of
-# this gem's methods that takes one needs it.
+# YARD makes a +Data.define(…)+ superclass a bare +Data+ (0.9.45 dropped it), and sord writes every
+# block as optional, while each of this gem's methods that takes one needs it.
 #
 # @param rbs [String] sord's output.
 # @return [String]
@@ -46,7 +46,8 @@ def sig_complete(rbs)
   _, _, decls = RBS::Parser.parse_signature(rbs)
   # From the end, so that an insertion leaves the earlier positions as they were.
   sig_data_classes(decls).sort_by { |decl, _| -decl.location[:name].end_pos }.each do |decl, klass|
-    rbs.insert(decl.location[:name].end_pos, sig_data_header(decl, klass))
+    name_end = decl.location[:name].end_pos
+    rbs[name_end...(decl.super_class&.location&.end_pos || name_end)] = sig_data_header(decl, klass)
   end
   rbs
 end
