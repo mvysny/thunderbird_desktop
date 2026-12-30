@@ -1,0 +1,83 @@
+From: Pavel Dorn <pavel@dorn.example>
+To: Alex Novak <alex@novak.example>
+Subject: Budget for the workshop
+Message-ID: <budget@dorn.example>
+Date: Mon, 07 Dec 2026 15:02:00 +0100
+Mime-Version: 1.0 (Apple Message framework v753.1)
+Content-Type: multipart/mixed; boundary=Apple-Mail-7-901345678
+
+--Apple-Mail-7-901345678
+Content-Transfer-Encoding: 7bit
+Content-Type: text/plain;
+	charset=US-ASCII;
+	format=flowed
+
+Hi Alex, the budget and the plan.
+
+--Apple-Mail-7-901345678
+Content-Type: multipart/appledouble;
+	boundary=Apple-Mail-8-901345679
+Content-Disposition: attachment
+
+--Apple-Mail-8-901345679
+Content-Transfer-Encoding: base64
+Content-Type: application/applefile;
+	name="budget.xls"
+Content-Disposition: attachment;
+	filename=budget.xls
+
+AAUWBwACAABNYWMgT1MgWCAgICAgICAgZm9yaw==
+
+--Apple-Mail-8-901345679
+Content-Transfer-Encoding: base64
+Content-Type: application/vnd.ms-excel;
+	x-mac-creator=5843454C;
+	x-unix-mode=0644;
+	x-mac-type=584C5338;
+	name="budget.xls"
+Content-Disposition: attachment;
+	filename=budget.xls
+
+QlVER0VUAP8=
+
+--Apple-Mail-8-901345679--
+
+--Apple-Mail-7-901345678
+Content-Type: multipart/appledouble; boundary="B_3248"
+
+--B_3248
+Content-Type: application/applefile; name="plan.doc"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment
+
+AAUWBwACAABNYWMgT1MgWCAgICAgICAgZm9yaw==
+--B_3248
+Content-Type: application/msword; name="plan.doc"; x-mac-type="5738424E"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment
+
+UExBTgD/
+--B_3248--
+
+--Apple-Mail-7-901345678
+Content-Type: multipart/appledouble; boundary="B_3249"
+
+--B_3249
+Content-Type: application/pdf; name="lone.pdf"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment
+
+TE9ORQ==
+--B_3249--
+
+--Apple-Mail-7-901345678
+Content-Transfer-Encoding: base64
+Content-Type: application/pdf;
+	x-unix-mode=0644;
+	name="map.pdf"
+Content-Disposition: attachment;
+	filename=map.pdf
+
+TUFQ
+
+--Apple-Mail-7-901345678--

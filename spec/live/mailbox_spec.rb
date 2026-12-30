@@ -82,7 +82,7 @@ describe 'a mailbox the installed Thunderbird wrote',
   # @return [Array<String>] mails as other programs build them, each also forwarded, and long ones.
   def shapes
     names = { claim: 'claim-outlook', quote: 'quote-apple-mail', statement: 'statement-odd-leaves',
-              offer: 'offer-related', minutes: 'minutes-empty-parts' }
+              offer: 'offer-related', minutes: 'minutes-empty-parts', budget: 'budget-appledouble' }
     originals = names.transform_values { mail(_1).first }
     forwards = originals.to_h { |id, eml| [id, forward("fwd-#{id}", eml)] }
     fwd_lunch = forward('fwd-lunch', mail('lunch').first, name: '')
@@ -138,8 +138,8 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'has every message in its index, and its search on' do
     health = @reader.health
     puts "Thunderbird #{health.thunderbird_version}, Gloda schema #{health.schemas[:mail]}, #{health.messages} messages"
-    assert_equal [:on, :present, 27], [health.search_setting, health.index, health.messages]
-    assert_equal 27, @reader.mail.stats.downloaded
+    assert_equal [:on, :present, 29], [health.search_setting, health.index, health.messages]
+    assert_equal 29, @reader.mail.stats.downloaded
     assert health.profile.mail_account?
   end
 
@@ -206,6 +206,16 @@ describe 'a mailbox the installed Thunderbird wrote',
                 ['plan.png', 'image/png', "\x89PNG\r\n\x1A\nplan".b]]
     assert_equal expected, attachments('minutes@horak.example')
     assert_equal expected, attachments('fwd-minutes@brandt.example', forward: '1')
+  end
+
+  # The Mac's resource fork comes first; Thunderbird lists the two as one, unless a part is missing.
+  it 'opens the file itself of a multipart/appledouble, in a forward too' do
+    expected = [['budget.xls', 'multipart/appledouble', "BUDGET\x00\xFF".b],
+                ['plan.doc', 'application/msword', "PLAN\x00\xFF".b],
+                ['lone.pdf', 'application/pdf', 'LONE'],
+                ['map.pdf', 'application/pdf', 'MAP']]
+    assert_equal expected, attachments('budget@dorn.example')
+    assert_equal expected, attachments('fwd-budget@brandt.example', forward: '1')
   end
 
   it 'takes the text of a mail without a Content-Type for its body, in a forward too' do

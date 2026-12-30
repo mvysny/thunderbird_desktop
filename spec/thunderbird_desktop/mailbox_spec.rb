@@ -265,6 +265,17 @@ describe ThunderbirdDesktop::Mailbox do
       end
     end
 
+    it "opens a Mac's file where the index lists its multipart/appledouble, never that itself" do
+      invite = "Content-Type: application/ics; name=\"invite.ics\"\r\n\r\nBEGIN:VCALENDAR"
+      double = "Content-Type: Multipart/AppleDouble; boundary=D\r\n\r\n" \
+               "--D\r\nContent-Type: application/applefile\r\n\r\nfork"
+      file = "\r\n--D\r\nContent-Type: application/ics\r\nContent-Transfer-Encoding: base64\r\n\r\n" \
+             "#{['the file'].pack('m0')}"
+      assert_equal 'the file', bytes_with(invite, "#{double}#{file}\r\n--D--", handle: '6')
+      # One without its file, which Thunderbird wouldn't list as this part.
+      assert_raises(ThunderbirdDesktop::NotStored) { bytes_with(invite, "#{double}\r\n--D--", handle: '6') }
+    end
+
     it 'opens one of a mail whose boundary is not ASCII, in a forward too' do
       stored = stored_message.gsub(/^--[BC](?=\r|--)/) { "#{_1}é" }.gsub(/boundary="([BC])"/, 'boundary="\\1é"')
       with_mailbox(stored:) do |mailbox|

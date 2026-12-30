@@ -263,18 +263,28 @@ So search only when the file exists *and* the setting isn't known to be off
     are listed. Not listed, unless marked as an attachment: `image/*`, `text/*` (calendar, enriched, markdown, x-vcard),
     `message/delivery-status`, `message/global`, `message/news`, and anything but a forward that is an `alternative`'s rendition,
     like an invitation's `text/calendar`. So the HTML half of a newsletter's `alternative` is never listed.
+  - A **`multipart/appledouble`**, a Mac's file as an `application/applefile` and then the file itself, is one
+    attachment under the multipart's own number, and Thunderbird opens the file. The name and the type are the
+    multipart's if it has a `Content-Disposition`, whose file name may also be on a part's, else those of the
+    first of these whose `Content-Type` has a name: the multipart, the file, the `application/applefile`. With
+    other than two parts, or as the whole mail, the parts are listed as in any multipart. Under `related`, or
+    directly under `alternative`, 162.0 and 153.7.0 open the multipart's source; the gem always opens the file.
+    No Apple program was asked: `spec/live/mail/budget-appledouble.eml` is made up in the form of theirs.
   - The **signature** of a `multipart/signed` isn't listed, named or not. Of the PDF beside the signed text, 162.0
     listed it and 153.7.0 didn't, but the signatures were made up; no real one was tried.
   - **`ForwardedMail` still differs** in these: it lists the unnamed leaves that Gloda leaves out, but for those under
     `related`, and the signatures, so a forwarded bounce has a `Part 1.2` before the returned mail. It doesn't list a forward
     that is an `alternative`'s rendition. A mail that is one unnamed file is `Part 1` to it, and to Gloda
     `""`, or `attachment.txt` for a text. A file name with raw Latin-1 in it, which only a `Content-Type`
-    gives, is none to it. It lists an image that the HTML shows by its `Content-Location`. Each of its numbers
+    gives, is none to it. It lists an image that the HTML shows by its `Content-Location`, and a `multipart/appledouble`
+    whose only names are its parts' `Content-Disposition`'s, that has no name, or whose file is a forward. One that has a
+    `Content-Disposition`, but names only in its parts' `Content-Type`, has another type and maybe another part's name. Each of its numbers
     opens what it lists under it.
   - **An empty part counts** in the part numbers if an empty line ends its headers. One without that line, with or
     without headers, doesn't count, nor does what follows the closing boundary. A boundary may be of any bytes, not only
     ASCII. The `mail` gem counts otherwise and raises for such a boundary, so {ThunderbirdDesktop::MimeParts}
-    splits a multipart.
+    splits a multipart. Not followed: when a multipart and one inside it have the same boundary, Thunderbird gives
+    each part to the inner one until that is closed, and the gem to the outer, so a number opens another part.
   - A forward's text body is appended to the outer message's `c0body`
     with no separator, at any depth, as is any further text part of a mail.
 - Ignore: `imConversations*`, `ext_mimeTypes`.

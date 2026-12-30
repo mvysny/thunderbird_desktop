@@ -63,15 +63,16 @@ module ThunderbirdDesktop
     def self.parse(bytes)
       mail = ::Mail.new(bytes.b)
       leaves = leaves(mail)
-      new(mail:, attachments: leaves.filter_map { |part, path, kind| attachment(part, path) if kind == :attachment },
+      listed = leaves.select { |_, _, kind| kind == :attachment }
+      new(mail:, attachments: listed.map { |part, path, _, named| attachment(part, path, named) },
           body_parts: leaves.filter_map { |part, _, kind| part if kind == :body })
     rescue SystemStackError # the mail gem recurses per level; how many fit depends on the caller's stack
       raise TooDeep
     end
 
     # @param mail [::Mail::Message]
-    # @return [Array<Array(::Mail::Part, String, Symbol)>] every leaf, its
-    #   part path and its {.kind}.
+    # @return [Array<Array(::Mail::Part, String, Symbol, Array<::Mail::Part>)>]
+    #   as {.walk} yields them.
     def self.leaves(mail)
       out = []
       # Each multipart is split once and each HTML read once, however deep in others whose images are looked up.
@@ -86,18 +87,24 @@ module ThunderbirdDesktop
 
     # @param part [::Mail::Part]
     # @param path [String]
+    # @param named [Array<::Mail::Part>] as in {.walk}.
     # @return [ForwardedMail::Attachment]
-    def self.attachment(part, path)
-      content_type = (part.mime_type || 'text/plain').downcase
-      name = file_name(part) || (content_type == 'message/rfc822' ? mail_name(part) : "Part #{path}")
+    def self.attachment(part, path, named)
+      name_from = named.find { file_name(_1) } || part
+      type_from = named.first.header[:content_disposition] ? named.first : name_from
+      content_type = (type_from.mime_type || 'text/plain').downcase
+      name = file_name(name_from) || (content_type == 'message/rfc822' ? mail_name(part) : "Part #{path}")
       Attachment.new(part:, name:, content_type:)
     end
     private_class_method :attachment
 
     # @param part [::Mail::Part]
-    # @return [String, nil] +nil+ also for an empty one, as +filename=""+.
+    # @return [String, nil] +nil+ also for an empty one, as +filename=""+, and for
+    #   a +Content-Location+, which the +mail+ gem takes for one.
     def self.file_name(part)
       name = part.filename
+      return if %i[content_disposition content_type].none? { name_in?(part, _1) }
+
       name = part.header[:content_type]&.filename if name == ''
       name unless name == ''
     rescue EncodingError # an encoded word beside raw bytes, which the mail gem can't join
@@ -105,6 +112,15 @@ module ThunderbirdDesktop
       ::Mail::Encodings.value_decode(name) if name
     end
     private_class_method :file_name
+
+    # @param part [::Mail::Part]
+    # @param header [Symbol]
+    # @return [Boolean] whether that header has a file name; one that can't be parsed hasn't.
+    def self.name_in?(part, header)
+      field = part.header[header]
+      field.respond_to?(:filename) && !field.filename.nil?
+    end
+    private_class_method :name_in?
 
     # Gloda's name for a forwarded mail without one: its subject's first line, but
     # only if the mail's own +Content-Type+ names a charset.
@@ -135,9 +151,16 @@ module ThunderbirdDesktop
     # @yieldparam leaf [::Mail::Part]
     # @yieldparam path [String]
     # @yieldparam kind [Symbol]
+    # @yieldparam named [Array<::Mail::Part>] the parts that may name it: itself, or {.mac_parts}.
     # @return [void]
     def self.walk(part, path, parts, ids, related:, alternative:, shown:, &)
-      return yield(part, path, kind(part, related:, alternative:, shown:)) unless part.multipart?
+      return yield(part, path, kind(part, [part], related:, alternative:, shown:), [part]) unless part.multipart?
+
+      file = MimeParts.mac_file(part, parts[part]) unless path == '1' # of a whole mail Gloda lists both parts
+      if file
+        named = mac_parts(part, *parts[part])
+        return yield(file, path, kind(file, named, related:, alternative:, shown:), named)
+      end
 
       images = part.sub_type == 'related' ? shown_images(part, parts, ids) : []
       related ||= part.sub_type == 'related'
@@ -147,6 +170,19 @@ module ThunderbirdDesktop
       end
     end
     private_class_method :walk
+
+    # The parts of a Mac's file, in the order in which Gloda looks for one with a
+    # name, which gives the type too. If the outer one has a +Content-Disposition+,
+    # the type is its own whichever has the name.
+    #
+    # @param double [::Mail::Part] a +multipart/appledouble+.
+    # @param fork [::Mail::Part]
+    # @param file [::Mail::Part]
+    # @return [Array<::Mail::Part>]
+    def self.mac_parts(double, fork, file)
+      double.header[:content_disposition] ? [double, fork, file] : [double, file, fork]
+    end
+    private_class_method :mac_parts
 
     # The images that a +multipart/related+'s HTML shows, as +<img src="cid:logo@x">+
     # does the one with +Content-ID: <logo@x>+. Of two with one id it is the last.
@@ -201,6 +237,7 @@ module ThunderbirdDesktop
     #
     #   related > [html, image by cid:, pdf]   # :body, :hidden, :attachment
     #   mixed > [plain, pdf, csv by name only] # :body, :attachment, :attachment
+    #   mixed > [plain, appledouble > [applefile, xls]] # :body, :attachment (the xls)
     #   alternative > [plain, unnamed ics]     # :body, :hidden (an invitation)
     #   alternative > [plain, mixed > [html, named pdf, html]] # Apple Mail: the pdf is :attachment
     #
@@ -210,20 +247,25 @@ module ThunderbirdDesktop
     # rendition, or an image under +related+. One without a type is text.
     #
     # @param part [::Mail::Part]
+    # @param named [Array<::Mail::Part>] as in {.walk}.
     # @param related [Boolean]
     # @param alternative [Boolean]
     # @param shown [Boolean]
     # @return [Symbol] +:attachment+, +:body+ (text shown as the body) or
     #   +:hidden+.
-    def self.kind(part, related:, alternative:, shown:)
+    def self.kind(part, named, related:, alternative:, shown:)
       return :hidden if shown
 
-      disposition = part.header[:content_disposition]&.value.to_s.b
-      return :attachment if file_name(part) || disposition.match?(/\Aattachment/i)
+      return :attachment if named.any? { file_name(_1) || attached?(_1) }
       return :body if [nil, 'text/plain', 'text/html'].include?(part.mime_type)
 
       alternative || (related && part.mime_type.to_s.match?(%r{\A(?:image|text)/}i)) ? :hidden : :attachment
     end
     private_class_method :kind
+
+    # @param part [::Mail::Part]
+    # @return [Boolean] whether its +Content-Disposition+ says so.
+    def self.attached?(part) = part.header[:content_disposition]&.value.to_s.b.match?(/\Aattachment/i)
+    private_class_method :attached?
   end
 end

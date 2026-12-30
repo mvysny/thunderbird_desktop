@@ -130,7 +130,9 @@ module ThunderbirdDesktop
     # Whether a mail's body looks cut at {PART_CAP}, or up to 2 below it: Gloda
     # drops the newlines at the end after it counted them, and a cut often falls
     # between two paragraphs. It misses a cut in a longer run of empty lines, and
-    # that of an HTML mail, whose markup counted too.
+    # that of an HTML mail, whose markup counted too. It also takes a whole mail
+    # for cut whose texts are only together this long, as Gloda joins them: one of
+    # 12,000 characters that forwards another of 12,000 as an attachment.
     # 
     # _@param_ `text` — the body, as Gloda keeps it.
     def self.cut?: (String text) -> bool
@@ -1042,6 +1044,8 @@ module ThunderbirdDesktop
     # _@param_ `message`
     # 
     # _@param_ `path` — {AttachmentInfo}'s +part+, e.g. +"1.2"+.
+    # 
+    # _@return_ — the file itself, of one that a Mac sent as two parts.
     def part_at: (Message message, String path) -> ::Mail::Part
 
     # One search result.
@@ -2915,6 +2919,21 @@ module ThunderbirdDesktop
     # _@return_ — empty when it isn't a multipart.
     def self.of: ((::Mail::Message | ::Mail::Part) part) -> ::Array[::Mail::Part]
 
+    # The file itself in a +multipart/appledouble+, which some of a Mac's mail
+    # programs send for one: its second part, after an +application/applefile+
+    # with what only a Mac needs. Thunderbird lists the two as one attachment,
+    # under the multipart's number.
+    # 
+    # _@param_ `part`
+    # 
+    # _@param_ `parts` — {.of} it.
+    # 
+    # _@return_ — +nil+ for another type, or when it isn't two parts.
+    def self.mac_file: ((::Mail::Message | ::Mail::Part) part, ?::Array[::Mail::Part] parts) -> ::Mail::Part?
+
+    # _@param_ `part`
+    def self.apple_double?: ((::Mail::Message | ::Mail::Part) part) -> bool
+
     # A multipart's content as the sender wrote it. Not +part.body+, which raises
     # an +EncodingError+ for a boundary that isn't ASCII.
     # 
@@ -3588,19 +3607,28 @@ module ThunderbirdDesktop
 
     # _@param_ `mail`
     # 
-    # _@return_ — every leaf, its
-    # part path and its {.kind}.
-    def self.leaves: (::Mail::Message mail) -> ::Array[[::Mail::Part, String, Symbol]]
+    # _@return_ — as {.walk} yields them.
+    def self.leaves: (::Mail::Message mail) -> ::Array[[::Mail::Part, String, Symbol, ::Array[::Mail::Part]]]
 
     # _@param_ `part`
     # 
     # _@param_ `path`
-    def self.attachment: (::Mail::Part part, String path) -> ForwardedMail::Attachment
+    # 
+    # _@param_ `named` — as in {.walk}.
+    def self.attachment: (::Mail::Part part, String path, ::Array[::Mail::Part] named) -> ForwardedMail::Attachment
 
     # _@param_ `part`
     # 
-    # _@return_ — +nil+ also for an empty one, as +filename=""+.
+    # _@return_ — +nil+ also for an empty one, as +filename=""+, and for
+    # a +Content-Location+, which the +mail+ gem takes for one.
     def self.file_name: (::Mail::Part part) -> String?
+
+    # _@param_ `part`
+    # 
+    # _@param_ `header`
+    # 
+    # _@return_ — whether that header has a file name; one that can't be parsed hasn't.
+    def self.name_in?: (::Mail::Part part, Symbol header) -> bool
 
     # Gloda's name for a forwarded mail without one: its subject's first line, but
     # only if the mail's own +Content-Type+ names a charset.
@@ -3634,7 +3662,18 @@ module ThunderbirdDesktop
                      related: bool,
                      alternative: bool,
                      shown: bool
-                   ) { (::Mail::Part leaf, String path, Symbol kind) -> void } -> void
+                   ) { (::Mail::Part leaf, String path, Symbol kind, ::Array[::Mail::Part] named) -> void } -> void
+
+    # The parts of a Mac's file, in the order in which Gloda looks for one with a
+    # name, which gives the type too. If the outer one has a +Content-Disposition+,
+    # the type is its own whichever has the name.
+    # 
+    # _@param_ `double` — a +multipart/appledouble+.
+    # 
+    # _@param_ `fork`
+    # 
+    # _@param_ `file`
+    def self.mac_parts: (::Mail::Part double, ::Mail::Part fork, ::Mail::Part file) -> ::Array[::Mail::Part]
 
     # The images that a +multipart/related+'s HTML shows, as +<img src="cid:logo@x">+
     # does the one with +Content-ID: <logo@x>+. Of two with one id it is the last.
@@ -3670,6 +3709,7 @@ module ThunderbirdDesktop
     # 
     #   related > [html, image by cid:, pdf]   # :body, :hidden, :attachment
     #   mixed > [plain, pdf, csv by name only] # :body, :attachment, :attachment
+    #   mixed > [plain, appledouble > [applefile, xls]] # :body, :attachment (the xls)
     #   alternative > [plain, unnamed ics]     # :body, :hidden (an invitation)
     #   alternative > [plain, mixed > [html, named pdf, html]] # Apple Mail: the pdf is :attachment
     # 
@@ -3679,6 +3719,8 @@ module ThunderbirdDesktop
     # rendition, or an image under +related+. One without a type is text.
     # 
     # _@param_ `part`
+    # 
+    # _@param_ `named` — as in {.walk}.
     # 
     # _@param_ `related`
     # 
@@ -3690,10 +3732,16 @@ module ThunderbirdDesktop
     # +:hidden+.
     def self.kind: (
                      ::Mail::Part part,
+                     ::Array[::Mail::Part] named,
                      related: bool,
                      alternative: bool,
                      shown: bool
                    ) -> Symbol
+
+    # _@param_ `part`
+    # 
+    # _@return_ — whether its +Content-Disposition+ says so.
+    def self.attached?: (::Mail::Part part) -> bool
 
     # _@return_ — for its headers
     attr_reader mail: ::Mail::Message

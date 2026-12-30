@@ -350,12 +350,13 @@ module ThunderbirdDesktop
 
     # @param message [Message]
     # @param path [String] {AttachmentInfo}'s +part+, e.g. +"1.2"+.
-    # @return [::Mail::Part]
+    # @return [::Mail::Part] the file itself, of one that a Mac sent as two parts.
     def part_at(message, path)
-      path.split('.').drop(1).reduce(::Mail.new(@store.message(message))) do |part, number|
-        MimeParts.of(part)[number.to_i - 1] or
-          raise NotStored, "the stored copy of this message doesn't match Thunderbird's index."
+      found = path.split('.').drop(1).reduce(::Mail.new(@store.message(message))) do |part, number|
+        part && MimeParts.of(part)[number.to_i - 1]
       end
+      found = MimeParts.mac_file(found) if found && MimeParts.apple_double?(found)
+      found or raise NotStored, "the stored copy of this message doesn't match Thunderbird's index."
     end
   end
 end

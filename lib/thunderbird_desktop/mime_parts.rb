@@ -25,6 +25,20 @@ module ThunderbirdDesktop
       parts.grep(/\n\r?(?:\n|\z)/n).map { ::Mail::Part.new(_1) }
     end
 
+    # The file itself in a +multipart/appledouble+, which some of a Mac's mail
+    # programs send for one: its second part, after an +application/applefile+
+    # with what only a Mac needs. Thunderbird lists the two as one attachment,
+    # under the multipart's number.
+    #
+    # @param part [::Mail::Message, ::Mail::Part]
+    # @param parts [Array<::Mail::Part>] {.of} it.
+    # @return [::Mail::Part, nil] +nil+ for another type, or when it isn't two parts.
+    def self.mac_file(part, parts = of(part)) = (parts[1] if apple_double?(part) && parts.size == 2)
+
+    # @param part [::Mail::Message, ::Mail::Part]
+    # @return [Boolean]
+    def self.apple_double?(part) = part.mime_type == 'multipart/appledouble'
+
     # A multipart's content as the sender wrote it. Not +part.body+, which raises
     # an +EncodingError+ for a boundary that isn't ASCII.
     #

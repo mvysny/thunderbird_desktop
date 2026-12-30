@@ -74,7 +74,9 @@ module ThunderbirdDesktop
     # Whether a mail's body looks cut at {PART_CAP}, or up to 2 below it: Gloda
     # drops the newlines at the end after it counted them, and a cut often falls
     # between two paragraphs. It misses a cut in a longer run of empty lines, and
-    # that of an HTML mail, whose markup counted too.
+    # that of an HTML mail, whose markup counted too. It also takes a whole mail
+    # for cut whose texts are only together this long, as Gloda joins them: one of
+    # 12,000 characters that forwards another of 12,000 as an attachment.
     #
     # @param text [String] the body, as Gloda keeps it.
     # @return [Boolean]

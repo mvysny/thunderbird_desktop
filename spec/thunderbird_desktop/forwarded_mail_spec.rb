@@ -197,6 +197,61 @@ describe ThunderbirdDesktop::ForwardedMail do
     end
   end
 
+  it "takes no Content-Location for a file's name, as an HTML's is then its text" do
+    html = "Content-Type: text/html\nContent-Location: index.html\n\n<p>hi</p>"
+    ["Content-Type: multipart/related; boundary=\"A\"\n\n--A\n#{html}\n--A--\n",
+     "Content-Type: multipart/mixed; boundary=\"A\"\n\n--A\n#{html}\n--A--\n", "#{html}\n"].each do |tree|
+      forward = described_class.parse(mail(tree))
+      assert_equal([[], ['<p>hi</p>']], [forward.attachments, forward.body_parts.map { _1.decoded.strip }], tree)
+    end
+    pdf = "Content-Type: application/pdf\nContent-Location: doc.pdf\n\n%PDF"
+    assert_equal ['Part 1.1'], listed("Content-Type: multipart/mixed; boundary=\"A\"\n\n--A\n#{pdf}\n--A--\n")
+  end
+
+  # @param outer [String] the multipart/appledouble's further headers.
+  # @param parts [Array<String>] its parts.
+  # @param sub_type [String] of what it is in.
+  # @return [Array<Array(String, String, String)>] what is listed: name, type, content.
+  def apple_double(outer, *parts, sub_type: 'mixed')
+    double = "Content-Type: multipart/appledouble; boundary=\"B\"\n#{outer}\n" \
+             "#{parts.map { "--B\n#{_1}\n" }.join}--B--\n"
+    tree = "Content-Type: multipart/#{sub_type}; boundary=\"A\"\n\n" \
+           "--A\nContent-Type: text/plain\n\nhi\n--A\n#{double}--A--\n"
+    described_class.parse(mail(tree)).attachments.map { |a| [a.name, a.content_type, a.part.decoded.strip] }
+  end
+
+  it "lists a Mac's file once, by the name and type that Gloda gives, and opens it and not its resource fork" do
+    named = ->(type, name) { "Content-Type: #{type}; name=#{name}\n\n#{type}" }
+    fork = named.call('application/applefile', 'a.xls')
+    file = named.call('application/pdf', 'a.pdf')
+    bare = "Content-Type: application/pdf\n\napplication/pdf"
+    %w[mixed related alternative].each do |sub_type|
+      assert_equal [%w[a.pdf application/pdf application/pdf]], apple_double('', fork, file, sub_type:)
+    end
+    assert_equal [%w[a.xls application/applefile application/pdf]], apple_double('', fork, bare)
+    outer = "Content-Disposition: attachment; filename=b.pdf\n"
+    assert_equal [%w[b.pdf multipart/appledouble application/pdf]], apple_double(outer, fork, file)
+    marked = %w[application/applefile application/pdf].map do |type|
+      "Content-Type: #{type}\nContent-Disposition: attachment; filename=c.pdf\n\n#{type}"
+    end
+    assert_equal [%w[c.pdf multipart/appledouble application/pdf]],
+                 apple_double("Content-Disposition: inline\n", *marked)
+    # Not a pair: the parts are listed as in any multipart.
+    assert_equal [%w[a.pdf application/pdf application/pdf]], apple_double('', file)
+    assert_equal %w[a.xls a.pdf a.pdf], apple_double('', fork, file, file).map(&:first)
+    # Nor as the whole mail.
+    whole = "Content-Type: multipart/appledouble; boundary=B\n\n--B\n#{fork}\n--B\n#{file}\n--B--\n"
+    assert_equal %w[a.xls a.pdf], listed(whole)
+  end
+
+  it "takes a Mac's text without a name for the body" do
+    tree = "Content-Type: multipart/mixed; boundary=\"A\"\n\n--A\n" \
+           "Content-Type: multipart/appledouble; boundary=\"B\"\n\n" \
+           "--B\nContent-Type: application/applefile\n\nfork\n--B\nContent-Type: text/plain\n\nhi\n--B--\n--A--\n"
+    forward = described_class.parse(mail(tree))
+    assert_equal([[], ['hi']], [forward.attachments, forward.body_parts.map { _1.decoded.strip }])
+  end
+
   # @param html [String]
   # @param parts [Array<String>] each a type, a name and a Content-ID.
   # @return [String]
@@ -228,6 +283,16 @@ describe ThunderbirdDesktop::ForwardedMail do
     end
     # Two with one id: the last is shown.
     assert_equal ['a.png'], listed(related('<img src="cid:i@x">', 'image/png a.png i@x', 'image/png b.png i@x'))
+  end
+
+  it 'hides an image that the HTML shows even if it is marked as an attachment' do
+    tree = related('<img src="cid:logo@x">', 'image/png logo.png logo@x', 'image/png map.png map@x')
+    assert_equal ['map.png'], listed(tree.gsub('Disposition: inline', 'Disposition: attachment'))
+  end
+
+  it 'lists no image or text without a name that is beside an HTML, but any other file' do
+    tree = related('<p>hi</p>', 'image/png logo.png logo@x', 'text/css style.css style@x', 'application/pdf a.pdf a@x')
+    assert_equal ['Part 1.4'], listed(tree.gsub(/; name=".*?"/, ''))
   end
 
   it 'goes by the HTML that start names, and by none if no part has that id' do
