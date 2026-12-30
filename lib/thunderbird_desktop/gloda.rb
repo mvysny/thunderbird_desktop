@@ -219,7 +219,7 @@ module ThunderbirdDesktop
     def translate_errors
       yield
     rescue SQLite3::SQLException => e
-      raise UnsupportedSchema, "can't read this version of Thunderbird's mail index (#{e.message})."
+      raise UnsupportedSchema.new('mail index', e.message)
     rescue SQLite3::Exception, SystemCallError => e
       raise UnreadableDatabase.new('mail index', e)
     end
