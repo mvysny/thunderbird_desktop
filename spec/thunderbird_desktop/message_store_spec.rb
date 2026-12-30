@@ -99,4 +99,19 @@ describe ThunderbirdDesktop::MessageStore do
       assert_includes err.message, 'maildirstore'
     end
   end
+
+  it 'finds a message whose Message-ID has no angle brackets, by all of it' do
+    mbox = mbox_message('x', 'longer').sub('<x>', 'target@x.example') +
+           mbox_message('x', 'the one').sub('<x>', 'target@x')
+    with_store(mbox:) { |store| assert_includes raw(store), 'the one' }
+  end
+
+  it 'reads a copy in another folder when the first folder is out of reach' do
+    with_store(mbox: mbox_message('target@x', 'here')) do |store|
+      ['imap://gone@old.example/INBOX', 'imap://md@imap.maildir.com/INBOX'].each do |uri|
+        assert_includes raw(store, 'target@x', [uri, all_mail]), 'here'
+        assert_raises(described_class::Error) { raw(store, 'other@x', [uri, all_mail]) }
+      end
+    end
+  end
 end

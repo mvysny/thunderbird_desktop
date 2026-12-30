@@ -35,6 +35,7 @@ module ThunderbirdDesktop
     # @param subject [String, nil]
     # @param body [String, nil] plain text.
     # @return [void]
+    # @raise [InvalidAddress]
     # @raise [Launcher::Error]
     def mail(to: [], cc: [], bcc: [], subject: nil, body: nil)
       @launcher.launch(MailtoUri.build(to:, cc:, bcc:, subject:, body:))
@@ -47,6 +48,7 @@ module ThunderbirdDesktop
     # @param thread [Array<String>] Message-IDs without brackets, oldest first.
     # @param body [String] plain text, the quote included ({ReplyDraft.quote}).
     # @return [void]
+    # @raise [InvalidAddress]
     # @raise [Launcher::Error]
     # @raise [Outbox::Error]
     def reply(from:, to:, subject:, thread:, body:, cc: [])

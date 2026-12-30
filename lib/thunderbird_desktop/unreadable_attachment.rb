@@ -8,7 +8,8 @@ module ThunderbirdDesktop
       encrypted: 'is encrypted.',
       online: 'is a link to an online file, not stored in the message.',
       detached: 'was detached or deleted in Thunderbird; only a placeholder is left in the message.',
-      undecodable: "is in an encoding that can't be decoded."
+      undecodable: "is in an encoding that can't be decoded.",
+      too_deep: 'is an email nested too deep to be read.'
     }.freeze
 
     # @return [String] e.g. +"2.1"+, see {Mailbox#attachment}.

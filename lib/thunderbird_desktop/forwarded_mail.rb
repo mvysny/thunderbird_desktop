@@ -29,6 +29,12 @@ module ThunderbirdDesktop
   #   @return [Array<::Mail::Part>] the plain-text and HTML leaves shown as its
   #     text, in order
   class ForwardedMail < Data.define(:mail, :attachments, :body_parts)
+    # Its parts are nested too deep to take apart, which no mail program does.
+    class TooDeep < Error
+      # @param message [String]
+      def initialize(message = 'this email is nested too deep to be read.') = super
+    end
+
     # One attachment of a forwarded email.
     #
     # @!attribute [r] part
@@ -42,11 +48,14 @@ module ThunderbirdDesktop
 
     # @param bytes [String] the +message/rfc822+ part's decoded body.
     # @return [ForwardedMail]
+    # @raise [TooDeep]
     def self.parse(bytes)
       mail = ::Mail.new(bytes.b)
       leaves = leaves(mail)
       new(mail:, attachments: leaves.filter_map { |part, path, kind| attachment(part, path) if kind == :attachment },
           body_parts: leaves.filter_map { |part, _, kind| part if kind == :body })
+    rescue SystemStackError # the mail gem recurses per level; how many fit depends on the caller's stack
+      raise TooDeep
     end
 
     # @param mail [::Mail::Message]

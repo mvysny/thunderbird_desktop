@@ -154,6 +154,9 @@ So search only when the file exists *and* the setting isn't known to be off
   author (the owner as a recipient gets it too), probably an address-book
   field for a contact that isn't in the address book. Both views strip it
   through {ThunderbirdDesktop::Gloda.strip_undefined}.
+- **A comma inside a name isn't always quoted there.** `"Koskinen, Mira" <…>` keeps its quotes, but the same
+  name sent as an encoded word (`=?UTF-8?Q?Koskinen=2C_Mira?=`) is stored as `Koskinen, Mira <…>`, so the
+  columns can't be split at commas alone (162.0-1.fc45, over IMAP, 2026-12-30).
 - **Gloda keeps at most ~20 KB of each body part.** It indexes with
   `saneBodySize` (`MAX_SANE_BODY_PART_SIZE = 20 * 1024`,
   `MimeMessageEmitter.sys.mjs`), so a longer body is cut mid-sentence

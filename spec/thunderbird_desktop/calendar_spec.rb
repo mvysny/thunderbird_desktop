@@ -568,4 +568,54 @@ describe ThunderbirdDesktop::Calendar do
       assert bob.optional?
     end
   end
+
+  # Yields a calendar of these rows, +[id, title, start, flags, recurrence_id]+,
+  # and recurrence lines by id.
+  def with_rows(rows, lines = {})
+    Dir.mktmpdir do |dir|
+      path = make_calendar(dir)
+      db = SQLite3::Database.new(path)
+      db.execute('DELETE FROM cal_events')
+      rows.each do |id, title, start, flags, original|
+        db.execute('INSERT INTO cal_events VALUES (?,?,?,?,?,?,?,?,?,?)',
+                   ['c1', id, title, start.to_i * 1_000_000, (start.to_i + 3600) * 1_000_000, 'UTC', 'UTC', flags,
+                    'CONFIRMED', original && (original.to_i * 1_000_000)])
+      end
+      lines.each { |id, line| db.execute('INSERT INTO cal_recurrence VALUES (?,?,?)', [id, 'c1', line]) }
+      db.close
+      cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'cache'))
+      yield cal
+      cal.close
+    end
+  end
+
+  it 'shows a series whose every occurrence was moved at a date it takes place' do
+    old = Time.utc(2027, 1, 5, 10)
+    now = Time.utc(2027, 1, 3)
+    # A lone invitation to one occurrence comes with a master without a title.
+    [['Plan', now], [nil, now], ['Plan', Time.utc(2027, 3, 1)]].each do |title, today|
+      with_rows([['m', title, old, 16, nil], ['m', 'Plan moved', old + 86_400, 0, old]],
+                'm' => 'RRULE:FREQ=WEEKLY;COUNT=1') do |cal|
+        event = cal.read('m', now: today)
+        assert_equal ['Plan moved', old + 86_400, true], [event.title, event.start, event.recurring]
+        assert_equal([['Plan moved', old + 86_400]],
+                     cal.search(query: 'plan', limit: 5, now: today).map { [_1.title, _1.start] })
+      end
+    end
+  end
+
+  it 'still finds a series of which nothing is left' do
+    old = Time.utc(2027, 1, 5, 10)
+    with_rows([['m', 'Plan', old, 16, nil]], 'm' => "RRULE:FREQ=WEEKLY;COUNT=1\r\nEXDATE:20270105T100000Z") do |cal|
+      assert_equal 'Plan', cal.read('m').title
+      assert_equal 1, cal.search(query: 'plan', limit: 5).size
+    end
+  end
+
+  it 'takes 1970-01-01 for the date it is' do
+    with_rows([['b', 'Birthday', Time.at(0), 24, nil]], 'b' => 'RRULE:FREQ=YEARLY') do |cal|
+      found = cal.search(query: 'birthday', limit: 5, after: Time.utc(2026, 12, 30), before: Time.utc(2027, 2, 1))
+      assert_equal [Time.utc(2027, 1, 1)], found.map(&:start)
+    end
+  end
 end

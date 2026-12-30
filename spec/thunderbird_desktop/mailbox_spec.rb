@@ -244,6 +244,18 @@ describe ThunderbirdDesktop::Mailbox do
       end
     end
 
+    it 'says so of a forwarded mail nested too deep, and takes any depth outside one' do
+      nested = (1..5000).map { "Content-Type: multipart/mixed; boundary=b#{_1}\r\n\r\n--b#{_1}\r\n" }.join
+      forward = "Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n#{[nested].pack('m')}"
+      stored = "From - x\r\nMessage-ID: <att@x>\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n" \
+               "#{["\r\nx\r\n", nested, "\r\nx\r\n", "\r\nx\r\n", forward].map { "--B\r\n#{_1}" }.join}--B--\r\n"
+      with_mailbox(stored:) do |mailbox|
+        error = assert_raises(ThunderbirdDesktop::UnreadableAttachment) { mailbox.attachment('att@x', '4.1') }
+        assert_equal ['4', :too_deep], [error.handle, error.reason]
+        assert_operator mailbox.attachment('att@x', '1').bytes.bytesize, :>, 100_000
+      end
+    end
+
     it 'gives a multipart whole where the index lists an attachment' do
       part = "Content-Type: multipart/mixed; boundary=\"D\"\r\n\r\n--D\r\nContent-Type: text/plain\r\n\r\nHi\r\n--D--"
       invite = "Content-Type: application/ics; name=\"invite.ics\"\r\n\r\nBEGIN:VCALENDAR"

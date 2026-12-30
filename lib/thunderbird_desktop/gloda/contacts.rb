@@ -26,7 +26,8 @@ module ThunderbirdDesktop
     # the user would count as known.
     class Contacts
       # @return [Integer] max matched messages scanned when tallying contact
-      #   frequency in {#resolve} — bounds work on a very common name.
+      #   frequency in {#resolve} — bounds work on a very common name. The best
+      #   matches come first, or the +com+ of an address alone would fill it.
       SCAN = 2000
 
       # @return [Integer] extra weight a Sent-folder appearance adds over a
@@ -91,7 +92,8 @@ module ThunderbirdDesktop
       #   query has no alphanumeric terms or nothing matches.
       # @raise [EmptyIndex] when nothing matches because there is no mail.
       def resolve(query, limit:)
-        terms = query.to_s.scan(/[[:alnum:]]+/)
+        # Composed, as an accent of its own would split the word.
+        terms = query.to_s.unicode_normalize(:nfc).scan(/[[:alnum:]]+/)
         return [] if terms.empty?
 
         rows = @gloda.with_fresh_db(fts: true) do |db|
@@ -102,6 +104,7 @@ module ThunderbirdDesktop
             JOIN messagesText_content c ON c.docid = fts.rowid
             LEFT JOIN folderLocations fl ON fl.id = m.folderID
             WHERE fts MATCH ? AND m.deleted = 0
+            ORDER BY bm25(fts), m.date DESC
             LIMIT ?
           SQL
         end
@@ -179,7 +182,7 @@ module ThunderbirdDesktop
       #   entries that actually match (see {#extract}).
       # @return [Array<Contact>] ranked.
       def tally(rows, terms)
-        needles = terms.map(&:downcase)
+        needles = terms.map { |term| fold(term) }
         agg = Hash.new { |h, k| h[k] = { address: k, names: Hash.new(0), count: 0, sent: 0 } }
         rows.each do |author, recipients, priority|
           sent = (priority == SENT_PRIORITY)
@@ -196,7 +199,7 @@ module ThunderbirdDesktop
            .sort_by { |c| [-c.score, -c.count, c.address] }
       end
 
-      # Split a cell into comma/semicolon entries and pull the address + a
+      # Take a cell's {#entries} and pull the address + a
       # cleaned display name from each entry that matches *all* query terms.
       # The per-entry all-terms filter is why a co-recipient — or my own
       # address on a Sent message, or a mailbox that merely shares a domain
@@ -208,19 +211,37 @@ module ThunderbirdDesktop
       # nicknames.
       #
       # @param cell [String, nil] with {Gloda.strip_undefined} applied.
-      # @param needles [Array<String>] lower-cased query terms.
+      # @param needles [Array<String>] {#fold}ed query terms.
       # @return [Array<Array(String, String)>] +[address_downcased, name]+
       #   per email token found (name +""+ when none survives cleaning).
       def extract(cell, needles)
-        cell.to_s.split(/[,;]/).flat_map do |piece|
-          next [] unless needles.all? { |n| piece.downcase.include?(n) }
+        entries(cell.to_s).flat_map do |entry|
+          folded = fold(entry)
+          next [] unless needles.all? { |n| folded.include?(n) }
 
-          emails = piece.scan(EMAIL_RE)
-          next [] if emails.empty?
-
-          emails.map { |e| [e.downcase, entry_name(piece, emails.first)] }
+          emails = entry.scan(EMAIL_RE)
+          emails.map { |e| [e.downcase, entry_name(entry, emails.first)] }
         end
       end
+
+      # The recipients of a cell, one string each. A comma also stands inside a
+      # name, which Gloda quotes or not, by how the sender encoded it
+      # (Thunderbird 162), so a piece without an address belongs to the next one:
+      #
+      #   entries('"Koskinen, Mira" <mk@x.example>, Novák, Bob <bob@x.example>')
+      #   # => ['"Koskinen, Mira" <mk@x.example>', ' Novák, Bob <bob@x.example>']
+      #
+      # @param cell [String]
+      # @return [Array<String>] each with an address in it.
+      def entries(cell)
+        cell.scan(/(?:"[^"]*"|[^,;])+/).slice_after(EMAIL_RE).map { |pieces| pieces.join(',') }.grep(EMAIL_RE)
+      end
+
+      # Without case and accents, which the FTS5 index ignores too.
+      #
+      # @param text [String]
+      # @return [String]
+      def fold(text) = text.scrub.unicode_normalize(:nfd).gsub(/\p{Mn}/, '').downcase(:fold)
 
       # The display name for an entry: the text *before* the address (the
       # dominant +Name <addr>+ form; the trailing duplicate in a tri-part

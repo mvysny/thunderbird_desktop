@@ -225,7 +225,8 @@ module ThunderbirdDesktop
     def mail_account?
       return false unless File.file?(prefs_path)
 
-      File.foreach(prefs_path, encoding: 'UTF-8').any? do |line|
+      # Bytes, as one that isn't valid UTF-8 would raise.
+      File.foreach(prefs_path, encoding: 'BINARY').any? do |line|
         line.match?(/\Auser_pref\("mail\.server\.server\d+\.type",\s*"(?!none")/)
       end
     end
@@ -351,14 +352,16 @@ module ThunderbirdDesktop
     def self.read_ini(path)
       sections = {}
       current = nil
-      File.foreach(path, encoding: 'UTF-8') do |line|
+      utf8 = ->(bytes) { bytes.strip.force_encoding(Encoding::UTF_8) }
+      # Parsed as bytes: a path needn't be valid UTF-8, and must stay as it is.
+      File.foreach(path, encoding: 'BINARY') do |line|
         line = line.strip
         next if line.empty? || line.start_with?(';', '#')
 
         if (m = line.match(/\A\[(.+)\]\z/))
-          current = (sections[m[1]] ||= {})
+          current = (sections[utf8.call(m[1])] ||= {})
         elsif current && (m = line.match(/\A([^=]+)=(.*)\z/))
-          current[m[1].strip] = m[2].strip
+          current[utf8.call(m[1])] = utf8.call(m[2])
         end
       end
       sections

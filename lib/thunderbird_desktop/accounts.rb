@@ -48,6 +48,7 @@ module ThunderbirdDesktop
       default = nil
       if File.file?(profile.prefs_path)
         File.foreach(profile.prefs_path, encoding: 'UTF-8') do |line|
+          line = line.scrub # one stray byte must not cost the user every account
           if (m = line.match(PREF))
             prefs[m[1]][m[2]][m[3]] = pref_value(m[4])
           elsif (d = line[/\Auser_pref\("mail\.accountmanager\.defaultaccount",\s*(".*")\);/, 1])

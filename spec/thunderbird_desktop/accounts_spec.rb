@@ -94,4 +94,11 @@ describe ThunderbirdDesktop::Accounts do
       assert_empty a.identities_for(work)
     end
   end
+
+  it "reads the accounts of a prefs.js with a byte that isn't UTF-8" do
+    accounts(prefs.b.sub('Alex N.', "Ren\xE9".b)) do |found|
+      assert_equal ["Ren\uFFFD", 'Alex Novak'], found.identities.map(&:name).values_at(-1, 0)
+      assert_equal 'imap', found.server_for(work)['type']
+    end
+  end
 end

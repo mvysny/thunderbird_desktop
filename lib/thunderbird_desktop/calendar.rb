@@ -256,7 +256,7 @@ module ThunderbirdDesktop
             event = pick_current([master, *edited], today).merge(recurring: true)
           end
           recurrence_id, status = event[:row].last(2)
-          return Event.new(**event.except(:row), **properties(db, cal_id, event_id, recurrence_id),
+          return Event.new(**event.except(:row, :gone), **properties(db, cal_id, event_id, recurrence_id),
                            status:, attendees: attendees(db, cal_id, event_id))
         end
       end
@@ -296,7 +296,7 @@ module ThunderbirdDesktop
       end
     rescue SQLite3::SQLException => e
       raise UnsupportedSchema.new('calendar', e.message)
-    rescue SQLite3::Exception, SystemCallError => e
+    rescue SQLite3::Exception, SystemCallError, DatabaseSnapshot::CopyFailed => e
       raise UnreadableDatabase.new('calendar', e)
     end
 
@@ -424,7 +424,8 @@ module ThunderbirdDesktop
     #   # => standup's hit with start: 2026-11-18 07:00 UTC — Wednesday's
     #
     # It keeps its stored first date when nothing falls within
-    # {Recurrence::MAX_SPAN} either side, or the series won't expand.
+    # {Recurrence::MAX_SPAN} either side, or the series won't expand. When that
+    # date was edited or deleted as well, it is marked +gone+ ({#pick_current}).
     #
     # @param hit [Hash] the master's hit (see {#search_db}).
     # @param cal_id [String]
@@ -437,7 +438,9 @@ module ThunderbirdDesktop
       today = frame(hit, today)
       rec = recurrence(hit, cal_id, series)
       start = rec.starts(after: today, before: nil).first || rec.starts(after: nil, before: today - 1).last
-      start ? starting_at(hit, start) : hit
+      return starting_at(hit, start) if start
+
+      rec.starts(after: hit[:start], before: hit[:start]).empty? ? hit.merge(gone: true) : hit
     rescue Recurrence::Unexpandable => e
       log_unexpandable(cal_id, e)
       hit
@@ -445,8 +448,10 @@ module ThunderbirdDesktop
 
     # @param hits [Array<Hash>] dated hits of one series.
     # @param today [Time] local midnight.
-    # @return [Hash] the earliest on or after +today+, else the latest.
+    # @return [Hash] the earliest on or after +today+, else the latest; one
+    #   marked +gone+, whose date no longer takes place, only if all are.
     def pick_current(hits, today)
+      hits = hits.reject { |h| h[:gone] }.then { |live| live.empty? ? hits : live }
       upcoming = hits.select { |h| h[:start] && h[:start] >= frame(h, today) }
       upcoming.empty? ? hits.max_by { |h| h[:start].to_i } : upcoming.min_by { |h| h[:start] }
     end
@@ -574,7 +579,7 @@ module ThunderbirdDesktop
       recurring = group.any? { |h| h[:recurring] || h[:occurrence] }
       rep = pick_current(group, today)
       rep.merge(recurring: recurring, score: group.map { |h| h[:score] }.max,
-                phrase: group.any? { |h| h[:phrase] }).except(:occurrence)
+                phrase: group.any? { |h| h[:phrase] }).except(:occurrence, :gone)
     end
 
     # One flat scan of the LOCATION/DESCRIPTION properties (vs. a correlated
@@ -637,12 +642,8 @@ module ThunderbirdDesktop
     end
 
     # @param prtime_us [Integer, nil] PRTime microseconds since epoch.
-    # @return [Time, nil]
-    def to_time(prtime_us)
-      return nil if prtime_us.nil? || prtime_us.to_i.zero?
-
-      Time.at(prtime_us / 1_000_000).utc
-    end
+    # @return [Time, nil] 0 is a date too, that of a birthday on 1970-01-01.
+    def to_time(prtime_us) = prtime_us && Time.at(prtime_us / 1_000_000).utc
 
     # @param time [Time]
     # @return [Integer]

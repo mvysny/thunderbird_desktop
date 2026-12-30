@@ -27,7 +27,9 @@ module ThunderbirdDesktop
   # at 09:00 and matches +BYDAY+ on the local weekday. Each date then goes
   # back through the event's zone to an instant. ice_cube's own iCal reader
   # drops +TZID+, so only the RRULE value goes through it; +UNTIL+, +EXDATE+
-  # and +RDATE+ are parsed here.
+  # and +RDATE+ are parsed here. It ignores +BYSETPOS+, which is applied here
+  # ({#positioned}), and departs from RFC 5545 where a rule leaves a part out,
+  # so {#complete} fills those in.
   #
   # A stranger's invitation can write a rule into the calendar, and ice_cube
   # has no loop guard: a +COUNT+ rule walks from DTSTART whatever the window,
@@ -58,6 +60,25 @@ module ThunderbirdDesktop
     # @return [Integer] seconds: the longest window expanded, two years.
     MAX_SPAN = 731 * 86_400
 
+    # @return [Integer] the most dates a +BYSETPOS+ rule may choose from; ice_cube
+    #   takes 0.2 s for them.
+    MAX_CANDIDATES = 5000
+
+    # A +BYSETPOS+ rule, +FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=1+ being the
+    # first weekday of each month.
+    #
+    # @!attribute [r] parts
+    #   @return [Hash{String => String}] the RRULE's, for the dates to choose from
+    # @!attribute [r] positions
+    #   @return [Array<Integer>] which of a period's dates, from 1, or from -1 backwards
+    # @!attribute [r] yearly
+    #   @return [Boolean] whether the period is a year, else a month
+    # @!attribute [r] count
+    #   @return [Integer, nil] its +COUNT+
+    # @!attribute [r] last
+    #   @return [Time, nil] its +UNTIL+, a wall clock
+    class Positioned < Data.define(:parts, :positions, :yearly, :count, :last); end
+
     # @return [Integer] seconds of slack each side of the wall-clock window,
     #   covering any zone's offset; the exact bounds are applied after.
     SLACK = 86_400
@@ -75,6 +96,7 @@ module ThunderbirdDesktop
       @start = wall_of(start, @zone)
       @overridden = overridden
       @rules = []
+      @positioned = []
       @exdates = Set.new
       @exdays = Set.new
       @rdates = []
@@ -89,10 +111,12 @@ module ThunderbirdDesktop
       from, to = window(after, before)
       schedule = IceCube::Schedule.new(@start)
       @rules.each { |rule| schedule.add_recurrence_rule(rule) }
-      walls = schedule.occurrences_between(wall_of(from, @zone) - SLACK, wall_of(to, @zone) + SLACK)
-                      .map { |occurrence| Time.at(occurrence.to_i).utc }
+      wall_from = wall_of(from, @zone) - SLACK
+      wall_to = wall_of(to, @zone) + SLACK
+      walls = schedule.occurrences_between(wall_from, wall_to).map { |occurrence| Time.at(occurrence.to_i).utc }
+      walls.concat(@positioned.flat_map { |set| positioned(set, wall_from, wall_to) })
       walls = (walls + [@start] + @rdates).uniq.reject { |w| @exdates.include?(w) || @exdays.include?(w.to_date) }
-      walls.map { |w| instant_of(w, @zone) }
+      walls.map { |w| instant_of(w, @zone) }.uniq
            .select { |t| t.between?(from, to) && !@overridden.include?(t.to_i) }
            .sort
     end
@@ -114,7 +138,7 @@ module ThunderbirdDesktop
     def read_line(raw)
       line = IcalLine.parse(raw.to_s.strip)
       case line.name
-      when 'RRULE' then @rules << rule(line.value)
+      when 'RRULE' then read_rule(line.value)
       when 'EXDATE'
         dates(line).each { |kind, wall| kind == :date ? @exdays << wall.to_date : @exdates << wall }
       when 'RDATE' then @rdates.concat(dates(line).map(&:last))
@@ -123,8 +147,8 @@ module ThunderbirdDesktop
     end
 
     # @param value [String] an RRULE value, e.g. +"FREQ=WEEKLY;UNTIL=20270101T000000Z"+.
-    # @return [IceCube::Rule]
-    def rule(value)
+    # @return [void]
+    def read_rule(value)
       parts = value.split(';').to_h { |part| part.split('=', 2).then { |k, v| [k.to_s.upcase, v.to_s] } }
       raise Unexpandable, "FREQ is none of #{FREQUENCIES.join(', ')}" unless FREQUENCIES.include?(parts['FREQ'])
       raise Unexpandable, "COUNT over #{MAX_COUNT}" if parts['COUNT'].to_i > MAX_COUNT
@@ -133,14 +157,109 @@ module ThunderbirdDesktop
                        .map { |list| list.split(',').size }.reduce(1, :*)
       raise Unexpandable, "over #{MAX_PER_DAY} times a day" if @per_day > MAX_PER_DAY
 
-      until_value = parts.delete('UNTIL')
-      rule = IceCube::Rule.from_ical(parts.map { |k, v| "#{k}=#{v}" }.join(';'))
-      return rule unless until_value
+      kind, last = date(parts.delete('UNTIL'), {}) if parts['UNTIL']
+      last += 86_399 if kind == :date # it includes its whole day
+      parts = complete(parts)
+      return @positioned << by_position(parts, last) if parts['BYSETPOS']
 
-      kind, wall = date(until_value, {})
-      rule.until(kind == :date ? wall + 86_399 : wall) # a DATE UNTIL includes its whole day
+      rule = ice_rule(parts)
+      @rules << (last ? rule.until(last) : rule)
     rescue ArgumentError, NoMethodError
       raise Unexpandable, 'unreadable RRULE'
+    end
+
+    # @param parts [Hash{String => String}]
+    # @return [IceCube::Rule]
+    def ice_rule(parts) = IceCube::Rule.from_ical(parts.map { |k, v| "#{k}=#{v}" }.join(';'))
+
+    # Spells out what a rule leaves to DTSTART or to a default, where ice_cube 0.17
+    # reads it otherwise than RFC 5545: its weeks begin on Sunday, it moves the
+    # 31st to the end of a shorter month, and it keeps a yearly rule in DTSTART's
+    # month.
+    #
+    #   complete('FREQ' => 'MONTHLY')                      # => +BYMONTHDAY=31, for a DTSTART on a 31st
+    #   complete('FREQ' => 'YEARLY', 'BYMONTHDAY' => '15') # => +BYMONTH=1,2,…,12
+    #
+    # @param parts [Hash{String => String}]
+    # @return [Hash{String => String}]
+    def complete(parts)
+      by_day = parts.key?('BYDAY') || parts.key?('BYMONTHDAY')
+      day = { 'BYMONTHDAY' => @start.day.to_s }
+      case parts['FREQ']
+      when 'WEEKLY' then { 'WKST' => 'MO' }.merge(parts)
+      when 'MONTHLY' then by_day ? parts : parts.merge(day)
+      when 'YEARLY'
+        return parts if parts.key?('BYYEARDAY')
+        return { 'BYMONTH' => @start.month.to_s, **day }.merge(parts) unless by_day
+        return parts if parts.key?('BYMONTH')
+        # ice_cube counts within the month only.
+        raise Unexpandable, 'the nth weekday of a year' if parts['BYDAY'].to_s.match?(/\d/)
+
+        parts.merge('BYMONTH' => (1..12).to_a.join(','))
+      else parts
+      end
+    end
+
+    # @param parts [Hash{String => String}] {#complete}.
+    # @param last [Time, nil]
+    # @return [Positioned]
+    def by_position(parts, last)
+      if !%w[MONTHLY YEARLY].include?(parts['FREQ']) || %w[BYHOUR BYMINUTE BYSECOND].any? { |part| parts.key?(part) }
+        raise Unexpandable, 'BYSETPOS other than for days of a month or year'
+      end
+
+      positions = parts['BYSETPOS'].split(',').map { |position| Integer(position, 10) }
+      ice_rule(parts) # raises now for what it can't read
+      Positioned.new(parts: parts.except('BYSETPOS', 'COUNT'), positions:, yearly: parts['FREQ'] == 'YEARLY',
+                     count: parts['COUNT']&.to_i, last:)
+    end
+
+    # The dates a {Positioned} rule picks. It chooses from whole periods, so also
+    # from the days before DTSTART in its month, and those after the window.
+    #
+    # @param set [Positioned]
+    # @param from [Time] a wall clock, as +to+.
+    # @param to [Time]
+    # @return [Array<Time>] wall clocks from DTSTART on, a few outside the window
+    #   included.
+    # @raise [Unexpandable] past {MAX_CANDIDATES}.
+    def positioned(set, from, to)
+      first = period(set, @start)
+      schedule = IceCube::Schedule.new(first)
+      last = period(set, to, 1) - 1
+      schedule.add_recurrence_rule(ice_rule(set.parts).until(last))
+      # A COUNT counts from DTSTART, wherever the window is.
+      dates = if set.count then schedule.all_occurrences_enumerator
+              else schedule.occurrences_between([first, period(set, from)].max, last)
+              end
+      seen = 0
+      picked = []
+      dates.lazy.map { |date| Time.at(date.to_i).utc }.slice_when { |a, b| period(set, a) != period(set, b) }
+           .each do |choice|
+        seen += choice.size
+        raise Unexpandable, "BYSETPOS over #{MAX_CANDIDATES} dates" if seen > MAX_CANDIDATES
+
+        picked.concat(pick(set, choice))
+        break if set.count && picked.size >= set.count
+      end
+      set.count ? picked.first(set.count) : picked
+    end
+
+    # @param set [Positioned]
+    # @param choice [Array<Time>] every date of one period, ascending.
+    # @return [Array<Time>]
+    def pick(set, choice)
+      set.positions.reject(&:zero?).filter_map { |n| choice[n.positive? ? n - 1 : n] }.uniq.sort
+         .select { |wall| wall >= @start && (set.last.nil? || wall <= set.last) }
+    end
+
+    # @param set [Positioned]
+    # @param wall [Time]
+    # @param ahead [Integer] how many periods later.
+    # @return [Time] the first day of +wall+'s month or year, at DTSTART's time.
+    def period(set, wall, ahead = 0)
+      date = set.yearly ? Date.new(wall.year + ahead, 1, 1) : Date.new(wall.year, wall.month, 1) >> ahead
+      Time.utc(date.year, date.month, 1, @start.hour, @start.min, @start.sec)
     end
 
     # @param line [IcalLine::Parsed] an +EXDATE+ or +RDATE+ line.
@@ -199,8 +318,9 @@ module ThunderbirdDesktop
       end
     end
 
-    # A local time DST skipped (02:30 on a spring-forward night) moves an
-    # hour on, as RFC 5545 says; one that happens twice takes the first.
+    # A local time the zone skipped (02:30 on a spring-forward night, or the
+    # whole of 2011-12-30 in Samoa) moves on by as much, as RFC 5545 says; one
+    # that happens twice takes the first.
     #
     # @param wall [Time] the local time in +zone+, labelled UTC.
     # @param zone [TZInfo::Timezone, Integer, nil]
@@ -213,7 +333,7 @@ module ThunderbirdDesktop
         begin
           zone.local_to_utc(wall, &:first).utc
         rescue TZInfo::PeriodNotFound
-          zone.local_to_utc(wall + 3600, &:first).utc
+          (zone.local_to_utc(wall - 86_400, &:first) + 86_400).utc # by the offset of the day before
         end
       end
     end

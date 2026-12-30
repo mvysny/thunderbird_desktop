@@ -82,4 +82,48 @@ describe ThunderbirdDesktop::Recurrence do
       Recurrence.new(start: Time.utc(2026, 1, 1), tz: 'Mars/Olympus', lines: [], overridden: Set.new)
     end
   end
+
+  # The dates of a rule at 09:00 UTC, in 2026-10 to 2028-10.
+  def days(rule, first)
+    starts(start: Time.utc(*first, 9), tz: 'UTC', lines: ["RRULE:#{rule}"], after: Time.utc(2026, 10, 1),
+           before: Time.utc(2028, 9, 30)).map { _1.strftime('%F') }
+  end
+
+  it 'picks the dates BYSETPOS names out of each month or year' do
+    weekday = 'BYDAY=MO,TU,WE,TH,FR'
+    assert_equal %w[2026-11-02 2026-12-01 2027-01-01],
+                 days("FREQ=MONTHLY;#{weekday};BYSETPOS=1", [2026, 11, 2]).first(3)
+    assert_equal %w[2026-10-30 2026-12-31 2027-02-26],
+                 days("FREQ=MONTHLY;INTERVAL=2;#{weekday};BYSETPOS=-1", [2026, 10, 30]).first(3)
+    assert_equal %w[2026-11-02 2026-12-01], days("FREQ=MONTHLY;#{weekday};BYSETPOS=1;UNTIL=20261231", [2026, 11, 2])
+    assert_equal %w[2026-12-31 2027-12-31], days("FREQ=YEARLY;#{weekday};BYSETPOS=-1", [2026, 12, 31])
+    # Counted from DTSTART: August's first weekday is before it, and the first three are before the window.
+    assert_equal %w[2026-10-01 2026-10-30 2026-11-02],
+                 days("FREQ=MONTHLY;#{weekday};BYSETPOS=1,-1;COUNT=6", [2026, 8, 31])
+  end
+
+  it 'reads a rule that leaves parts out as RFC 5545 does' do
+    assert_equal %w[2026-11-07 2026-11-08 2026-11-21 2026-11-22],
+                 days('FREQ=WEEKLY;INTERVAL=2;BYDAY=SA,SU;COUNT=4', [2026, 11, 7]), 'weeks begin on Monday'
+    assert_equal %w[2026-10-31 2026-12-31 2027-01-31 2027-03-31], days('FREQ=MONTHLY', [2026, 10, 31]).first(4)
+    assert_equal %w[2028-02-29], days('FREQ=YEARLY', [2024, 2, 29])
+    assert_equal %w[2026-11-15 2026-12-15 2027-01-15], days('FREQ=YEARLY;BYMONTHDAY=15', [2026, 11, 15]).first(3)
+    assert_equal 100, days('FREQ=YEARLY;BYDAY=MO', [2026, 11, 2]).size
+    assert_equal %w[2026-11-02 2027-01-04], days('FREQ=YEARLY;BYDAY=1MO;BYMONTH=1,11', [2026, 11, 2]).first(2)
+  end
+
+  it 'moves an occurrence on a day its zone skipped to the next, once' do
+    # Samoa went from 29 to 31 December 2011.
+    got = starts(start: Time.utc(2011, 12, 28, 19), tz: 'Pacific/Apia', lines: ['RRULE:FREQ=DAILY;COUNT=4'],
+                 after: Time.utc(2011, 12, 1), before: Time.utc(2012, 1, 31))
+    assert_equal [28, 29, 30].map { |d| Time.utc(2011, 12, d, 19) }, got
+  end
+
+  it 'refuses a BYSETPOS or a yearly weekday it would get wrong' do
+    all = 'BYDAY=MO,TU,WE,TH,FR,SA,SU'
+    ['FREQ=WEEKLY;BYDAY=MO,TU;BYSETPOS=1', 'FREQ=MONTHLY;BYDAY=MO;BYHOUR=8,9;BYSETPOS=1', 'FREQ=YEARLY;BYDAY=1MO',
+     'FREQ=MONTHLY;BYDAY=MO;BYSETPOS=x', "FREQ=MONTHLY;#{all};BYSETPOS=1;COUNT=1000"].each do |rule|
+      assert_raises(Recurrence::Unexpandable, rule) { days(rule, [1900, 1, 1]) }
+    end
+  end
 end

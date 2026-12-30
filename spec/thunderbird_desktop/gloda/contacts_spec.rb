@@ -144,4 +144,52 @@ describe ThunderbirdDesktop::Gloda::Contacts do
       end
     end
   end
+
+  # Yields a resolver over these author cells, oldest first.
+  def with_authors(*authors)
+    Dir.mktmpdir do |dir|
+      path = make_gloda(dir)
+      db = SQLite3::Database.new(path)
+      db.execute_batch('DELETE FROM messages; DELETE FROM messagesText_content')
+      db.transaction do
+        authors.each.with_index(1) do |author, id|
+          db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)', [id, 'b', 's', '', author, 'me@x.org'])
+          db.execute('INSERT INTO messages VALUES (?,1,?,?,0)', [id, id * US, "<m#{id}@x>"])
+        end
+      end
+      db.close
+      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: path, cache_dir: File.join(dir, 'cache'))
+      yield Contacts.new(gloda:)
+      gloda.close
+    end
+  end
+
+  it 'finds an address whose .com more messages share than it scans' do
+    others = Array.new(Contacts::SCAN + 1) { |i| "S#{i} <s#{i}@b#{i}.com>" }
+    with_authors(*others, 'Jon Snow <jon@acme.com>') do |contacts|
+      assert_equal(['jon@acme.com'], contacts.resolve('jon@acme.com', limit: 5).map(&:address))
+    end
+  end
+
+  it 'keeps a "Last, First" name whole, quoted or not' do
+    with_authors('"Koskinen, Mira" <mk@x.example> undefined',
+                 'Eve <eve@x.example>, Novák, Bob <bob@x.example>; Ann <ann@x.example>, undisclosed') do |contacts|
+      ['koskinen', 'Mira Koskinen'].each do |query|
+        found = contacts.resolve(query, limit: 5)
+        assert_equal([['mk@x.example', 'Koskinen, Mira']], found.map { [_1.address, _1.name] })
+      end
+      assert_equal([['bob@x.example', 'Novák, Bob']],
+                   contacts.resolve('bob novák', limit: 5).map { [_1.address, _1.name] })
+      assert_equal(['Ann'], contacts.resolve('ann', limit: 5).map(&:name))
+    end
+  end
+
+  it 'matches a name with or without its accents' do
+    with_authors('Lea Mäkinen <lea@x.example>', 'Jose Garcia <jose@x.example>') do |contacts|
+      %W[makinen MÄKINEN Ma\u0308kinen].each do |query|
+        assert_equal(['lea@x.example'], contacts.resolve(query, limit: 5).map(&:address), query)
+      end
+      assert_equal(['jose@x.example'], contacts.resolve('José García', limit: 5).map(&:address))
+    end
+  end
 end

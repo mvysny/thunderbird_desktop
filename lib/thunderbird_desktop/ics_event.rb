@@ -55,7 +55,8 @@ module ThunderbirdDesktop
     # Build the +.ics+ document for one event.
     #
     # @param title [String] event summary (SUMMARY).
-    # @param start [Time] start instant (timed) or day (all-day, date part used).
+    # @param start [Time] start instant (timed) or day (all-day: its date in its
+    #   own zone, so a {Calendar::Hit}'s UTC midnight works as a local one does).
     # @param finish [Time, nil] end instant / last all-day date; +nil+ defaults
     #   to +start + 1h+ (timed) or the same single day (all-day).
     # @param all_day [Boolean] emit +VALUE=DATE+ instead of a UTC datetime.
@@ -86,8 +87,8 @@ module ThunderbirdDesktop
     def self.date_lines(start, finish, all_day)
       return timed_lines(start, finish) unless all_day
 
-      ["DTSTART;VALUE=DATE:#{date_stamp(local_date(start))}",
-       "DTEND;VALUE=DATE:#{date_stamp(local_date(finish || start) + 1)}"] # exclusive: last day + 1
+      ["DTSTART;VALUE=DATE:#{date_stamp(start.to_date)}",
+       "DTEND;VALUE=DATE:#{date_stamp((finish || start).to_date + 1)}"] # exclusive: last day + 1
     end
     private_class_method :date_lines
 
@@ -104,11 +105,6 @@ module ThunderbirdDesktop
     def self.utc_stamp(time) = time.getutc.strftime('%Y%m%dT%H%M%SZ')
     private_class_method :utc_stamp
 
-    # @param time [Time]
-    # @return [Date] its day, machine-local.
-    def self.local_date(time) = time.getlocal.to_date
-    private_class_method :local_date
-
     # @param date [Date]
     # @return [String] +"YYYYMMDD"+ (for all-day VALUE=DATE).
     def self.date_stamp(date) = date.strftime('%Y%m%d')
@@ -123,17 +119,26 @@ module ThunderbirdDesktop
       # Block form: the returned strings are used literally, sidestepping
       # gsub's backreference interpretation of a replacement String. Backslash
       # first, so the escapes introduced below aren't themselves re-escaped.
-      value.to_s.b.delete(CONTROL).force_encoding(Encoding::UTF_8)
-           .gsub('\\') { '\\\\' }
-           .gsub(';') { '\\;' }
-           .gsub(',') { '\\,' }
-           .gsub(/\r\n|\r|\n/) { '\\n' }
+      utf8(value).b.delete(CONTROL).force_encoding(Encoding::UTF_8)
+                 .gsub('\\') { '\\\\' }
+                 .gsub(';') { '\\;' }
+                 .gsub(',') { '\\,' }
+                 .gsub(/\r\n|\r|\n/) { '\\n' }
     end
     private_class_method :escape
 
+    # @param value [String] in any encoding; binary counts as UTF-8.
+    # @return [String] valid UTF-8, with U+FFFD for what doesn't convert.
+    def self.utf8(value)
+      text = value.to_s
+      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+    end
+    private_class_method :utf8
+
     # @param value [String, nil]
     # @return [Boolean]
-    def self.present?(value) = !value.nil? && !value.to_s.strip.empty?
+    def self.present?(value) = !utf8(value).strip.empty?
     private_class_method :present?
   end
 end
