@@ -3453,7 +3453,16 @@ module ThunderbirdDesktop
 
   # One of Thunderbird's databases lacks a table or column a query needs, or has
   # something else in it: a version of Thunderbird this gem doesn't know.
+  # 
+  # Raised by the query that needs it, never for an unknown version number
+  # alone ({Reader::Health#schemas}): a new Thunderbird can raise the number
+  # without touching what is read here, and refusing it would cut off its users
+  # until this gem's next release.
   class UnsupportedSchema < ThunderbirdDesktop::Error
+    # _@param_ `database` — which one, e.g. +"mail index"+.
+    # 
+    # _@param_ `detail` — what is wrong with it, e.g. an SQLite error's message.
+    def initialize: (String database, String detail) -> void
   end
 
   # One of Thunderbird's databases couldn't be copied or queried, whatever its

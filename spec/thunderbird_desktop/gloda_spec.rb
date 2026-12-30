@@ -146,7 +146,7 @@ describe ThunderbirdDesktop::Gloda do
   it "says so when Thunderbird's index has another shape than this gem knows" do
     with_gloda do |gloda|
       err = assert_raises(ThunderbirdDesktop::UnsupportedSchema) { gloda.with_fresh_db { |db| db.execute('SELECT gone FROM messages') } }
-      assert_match(/can't read this version of Thunderbird's mail index \(.*gone/, err.message)
+      assert_equal "can't read this version of Thunderbird's mail index (no such column: gone).", err.message
     end
   end
 

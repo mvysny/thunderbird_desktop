@@ -278,7 +278,7 @@ module ThunderbirdDesktop
         (JSON.parse(json)[attr_id.to_s] || []).map { |entry| Attachment.from_gloda(entry) }
       rescue NoMatchingPatternError, JSON::ParserError
         # Without the error's message, which quotes the mail.
-        raise UnsupportedSchema, "can't read this version of Thunderbird's mail index (unknown attachment data)."
+        raise UnsupportedSchema.new('mail index', 'unknown attachment data')
       end
 
       # @param db [SQLite3::Database]

@@ -328,7 +328,9 @@ calendars. Enabling it populated `cache.sqlite` to **62 MB / 5414 events** and
 it mirrors `local.sqlite`'s schema exactly (`cal_calendar_schema_version=23`;
 `user_version` is 0 — gate on the table, not the pragma). It is 23 in Debian's 153.7.0 ESR and in
 162.0, and 24 in 163.0b4, where an empty one reads fine; what changed isn't known (first
-starts, 2026-12-30). So a caller should
+starts, 2026-12-30). A missing column raises {ThunderbirdDesktop::UnsupportedSchema}, but one that keeps
+its name and changes its meaning, say a date in milliseconds, is read wrong in silence: only a test with
+real events on that version finds it, and CI meets 24 when Fedora ships 163. So a caller should
 tell "no events" from "nothing cached" ({ThunderbirdDesktop::Calendar#event_count}).
 
 `cal_events` is normalized columns, not opaque ICS:
