@@ -371,7 +371,8 @@ describe ThunderbirdDesktop::Contacts do
       found = ->(query) { contacts.search(query:, limit: 9).hits.map { [_1.address, _1.name, _1.count, _1.sent] } }
       assert_equal [['ilse@berg.example', 'Ilse Bergström', 3, 1]], found['ilse bergstrom']
       assert_equal [['bob@x.example', nil, 1, 1]], found['bob']
-      assert_empty found['bergst'], 'a part of a word finds nobody, in a Cc as in a To'
+      assert_equal found['ilse bergstrom'], found['bergst il'], 'the start of a word is enough, in a Cc as in a To'
+      assert_empty found['strom'], 'its end is not'
 
       # The user wrote to Ilse and Bob; Eve is in a mail they received, and their own address is an author's.
       assert_equal %w[berg.example x.example],
@@ -479,6 +480,78 @@ describe ThunderbirdDesktop::Contacts do
       contacts.domains_sent_to(['y.example']) # copies the index
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       assert_equal ['x.example'], contacts.domains_sent_to(['evil.example', 'x.example'])
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    end
+  end
+
+  it 'finds somebody by the start of each word of their name or address, and by no other part' do
+    with_fake do |fake, contacts|
+      found = ->(query) { contacts.search(query:, limit: 9).hits.map(&:address) }
+      fake.mail(from: 'Mira Koskinen <mira@lumo.example>', subject: 'hi',
+                to: ['Johannes Berg <jb@garden.example>', 'Ann Müller <ann@x.example>'],
+                cc: ['Pia Lindström <pl@y.example>'])
+      ['kosk', 'mira kosk', 'KOS mi', 'mira@lum', 'mira@lumo.ex', 'm k l e'].each do |query|
+        assert_equal ['mira@lumo.example'], found[query], query
+      end
+      ['johan', 'berg gard'].each { |query| assert_equal ['jb@garden.example'], found[query], query }
+      %w[mull MÜ ann].each { |query| assert_equal ['ann@x.example'], found[query], query }
+      ['linds', 'pia lindst y.ex'].each { |query| assert_equal ['pl@y.example'], found[query], query }
+      ['oskinen', 'mira oskinen', 'nes', 'johannes erg', 'pia strom', 'ann berg'].each do |query|
+        assert_empty found[query], query # the last are two people
+      end
+    end
+  end
+
+  # FTS5 takes only a letter's first accent off, and an ß for no ss.
+  it 'finds by all words somebody whom the index has by one of them' do
+    with_authors('Nguyễn Văn <nv@x.example>', 'Jan Strauß <js@x.example>', 'हिन्दी <h@x.example>') do |contacts|
+      { 'nguyen van' => 'nv@x.example', 'jan strauss' => 'js@x.example', 'हिन्दी' => 'h@x.example' }.each do |q, who|
+        assert_equal([who], contacts.search(query: q, limit: 5).hits.map(&:address))
+      end
+    end
+  end
+
+  it 'finds somebody in a Cc by a word of their name and one of their address' do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'eve@x.example', to: [], cc: ['Ilse <ilse@berg.example>'], subject: 'subj')
+      assert_equal(['ilse@berg.example'], contacts.search(query: 'ils berg.ex', limit: 5).hits.map(&:address))
+    end
+  end
+
+  it 'ranks whom the user has sent mail to above anybody who only wrote' do
+    with_fake do |fake, contacts|
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      20.times { fake.mail(from: 'Mira <mira@phish.example>', subject: 'subj') }
+      2.times { fake.mail(from: me, to: ['Mira <mira@lumo.example>'], subject: 'subj', folder: 'Sent') }
+      3.times { fake.mail(from: me, to: ['Mira <mira@garden.example>'], subject: 'subj', folder: 'Sent') }
+      assert_equal([['mira@garden.example', 12], ['mira@lumo.example', 8], ['mira@phish.example', 20]],
+                   contacts.search(query: 'mira', limit: 5).hits.map { [_1.address, _1.score] })
+    end
+  end
+
+  it 'finds everybody by a short start that more mails have than it scans' do
+    with_fake do |fake, contacts|
+      long = 'word ' * 50
+      fake.mail(from: 'Jon Snow <snow@x.example>', to: ['a@x.example'], cc: ['Jon Lee <lee@x.example>'], subject: 's',
+                body: long)
+      fake.mail(from: 'Jonna <jonna@x.example>', to: ['a@x.example'], subject: 's', body: long)
+      (described_class::SCAN + 1).times do
+        fake.mail(from: 'Jonathan <jonathan@jon-a.example>', to: [], cc: ['jonas@jon-b.example'], subject: 's')
+      end
+      %w[jo jon].each do |query|
+        assert_equal %w[jonas@jon-b.example jonathan@jon-a.example jonna@x.example lee@x.example snow@x.example],
+                     contacts.search(query:, limit: 9).hits.map(&:address).sort, query
+      end
+    end
+  end
+
+  it 'finds one of thousands in a Cc in no time' do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'eve@x.example', to: [], cc: Array.new(10_000) { "Ann B#{_1} <a#{_1}@x.example>" }, subject: 's')
+      contacts.search(query: 'nobody', limit: 1) # copies the index
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_equal(['a9999@x.example'], contacts.search(query: 'ann b9999', limit: 5).hits.map(&:address))
+      assert_equal 5, contacts.search(query: 'ann', limit: 5).hits.size
       assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
     end
   end

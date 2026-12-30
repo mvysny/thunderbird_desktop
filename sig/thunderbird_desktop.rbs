@@ -2492,15 +2492,17 @@ module ThunderbirdDesktop
     #   # => [#<data Contact address="martin@vysny.me", name="Martin Vysny",
     #   #      count=42, sent=12, score=78>, …]
     # 
-    # The +query+ terms match the names and addresses that the mails wrote, the names on
-    # cards of the address book ({#written}), and those in a +Cc+ or +Bcc+ ({#copied}).
-    # The addresses are ranked by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
+    # Each word of the +query+ must be the start of one in the person's name or address, case and
+    # accents aside: +mar vys+ and +martin@vys+ find him too, +artin+ doesn't. The names are those that the
+    # mails wrote, those on cards of the address book ({#written}), and those in a +Cc+ or +Bcc+ ({#copied}).
+    # Whom the user has sent mail to comes before anybody who only wrote to them, however often; within
+    # both, the rank is by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
     # auto-picks — several people/addresses come back and disambiguation is
     # the caller's job (silently choosing one sends mail to
     # the wrong person). Reverse lookup (address → who?) is
     # the same call with the address as +query+.
     # 
-    # _@param_ `query` — a name or partial address, e.g. "Jon Snow".
+    # _@param_ `query` — a name or address, or the start of one, e.g. "Jon Snow" or "jon@ac".
     # 
     # _@param_ `limit` — max candidates returned.
     # 
@@ -2535,29 +2537,67 @@ module ThunderbirdDesktop
     # The authors and +To+ recipients whose name or address matches, and a mail's only
     # recipient also in +Cc+ or +Bcc+, whose name on a card is known too:
     # 
-    #   written(db, %w[Mira], %w[mira])  # => { [7, "mira@lumo.example"] => ["Mira", "Mira Koskinen", 60] }
+    #   written(db, %w[Mira], known, needles)  # => { [7, "mira@lumo.example"] => ["Mira", "Mira Koskinen", 60] }
     # 
     # _@param_ `db`
     # 
     # _@param_ `terms`
     # 
-    # _@param_ `needles` — the {#fold}ed terms.
+    # _@param_ `known` — {#known}.
+    # 
+    # _@param_ `needles` — each finds the start of a {#fold}ed word.
     # 
     # _@return_ — by mail and address
     # the name in the mail or on their card (+""+ if none), the one Gloda has (likewise), and the
-    # folder's priority, of the {SCAN} best matching mails.
-    def written: (SQLite3::Database db, ::Array[String] terms, ::Array[String] needles) -> ::Hash[[Integer, String], [String, String, Integer]]
+    # folder's priority, of the first {SCAN} {#candidates} that match, and one more for each {#known} person.
+    def written: (
+                   SQLite3::Database db,
+                   ::Array[String] terms,
+                   ::Hash[Integer, [String, String]] known,
+                   ::Array[Regexp] needles
+                 ) -> ::Hash[[Integer, String], [String, String, Integer]]
 
-    # Who is in a mail's +Cc+ or +Bcc+ but not in its +To+, once per mail:
+    # The mails to look for people in: the newest of each {#known} person, the {SCAN} best that have any
+    # of the terms as a whole word, and the {SCAN} best that have words starting with each of them.
     # 
-    #   copied(db, %w[ilse])  # => { [7, "ilse@berg.example"] => ["", "Ilse Berg", 60] }
+    # The first are for the +Margaret+ that a +mar+ wouldn't find if the user is a +Martin+, who is in
+    # every mail. The second are for the +Jon+ that more mails to a +Jonathan+ would push out, and for a
+    # word that FTS5 has otherwise than {#fold}: of +Nguyễn Văn+ it finds only the +van+.
     # 
     # _@param_ `db`
     # 
-    # _@param_ `needles` — {#fold}ed query terms, which match as in {#extract}, one of them a whole word, as FTS5 has it for the columns.
+    # _@param_ `terms`
     # 
-    # _@return_ — as {#written}, of the {SCAN} newest.
-    def copied: (SQLite3::Database db, ::Array[String] needles) -> ::Hash[[Integer, String], [String, String, Integer]]
+    # _@param_ `known`
+    # 
+    # _@return_ — ids of +messages+, those that must not be left out first.
+    def candidates: (SQLite3::Database db, ::Array[String] terms, ::Hash[Integer, [String, String]] known) -> ::Array[Integer]
+
+    # Everybody whose address or the name that Gloda has matches:
+    # 
+    #   known(db, [/(?<![[:alnum:]])ils/])  # => { 4 => ["ilse@berg.example", "Ilse Berg"] }
+    # 
+    # _@param_ `db`
+    # 
+    # _@param_ `needles`
+    # 
+    # _@return_ — address and name by +identities.id+.
+    def known: (SQLite3::Database db, ::Array[Regexp] needles) -> ::Hash[Integer, [String, String]]
+
+    # Who is in a mail's +Cc+ or +Bcc+ but not in its +To+, once per mail:
+    # 
+    #   copied(db, { 4 => ["ilse@berg.example", "Ilse Berg"] }, needles)
+    #   # => { [7, "ilse@berg.example"] => ["", "Ilse Berg", 60] }
+    # 
+    # _@param_ `db`
+    # 
+    # _@param_ `known` — {#known}.
+    # 
+    # _@param_ `needles`
+    # 
+    # _@return_ — as {#written}, of {SCAN} people
+    # and mails: the newest mail of each person first, a person with a whole word of the query before others.
+    def copied: (SQLite3::Database db, ::Hash[Integer, [String, String]] known, ::Array[Regexp] needles) -> ::Hash[[Integer, String], [String, String, Integer]]
 
     # Whether a mail can be sent to what Gloda has for an address. Of a broken header it has the
     # +Recipients+ of +To: Recipients+, +info@acme.example acme+, or +"bob bob"@x.example+ of
@@ -2568,14 +2608,6 @@ module ThunderbirdDesktop
     # _@param_ `name`
     def address?: (String address, String? name) -> bool
 
-    # FTS5 expression matching any query term, restricted to the author /
-    # recipient columns (each term phrase-quoted so punctuation in the name
-    # is inert). A partial address like +vysny+ matches the tokenized
-    # +martin@vysny.me+ the same way a name does.
-    # 
-    # _@param_ `terms`
-    def match_expr: (::Array[String] terms) -> String
-
     # Tally each address's appearances + Sent-folder appearances, and rank.
     # 
     # _@param_ `found` — {#written} and {#copied}.
@@ -2585,7 +2617,7 @@ module ThunderbirdDesktop
 
     # The people of a header who match *all* query terms, by their {#entries entry} in it, or
     # their address, and the name on their card.
-    # FTS matched the *message* by any term; going by the person keeps out a
+    # FTS matched the *message*; going by the person keeps out a
     # co-recipient, the user's own address on a Sent message, and a mailbox that merely
     # shares a domain token with a full-address query. Tolerates the real-data noise:
     # missing brackets, quoted nicknames.
@@ -2594,17 +2626,17 @@ module ThunderbirdDesktop
     # 
     # _@param_ `people` — who is in it; any other address there is a part of a name.
     # 
-    # _@param_ `needles` — {#fold}ed query terms.
+    # _@param_ `needles`
     # 
     # _@return_ — the names, as in {#written}, by address.
-    def extract: (Gloda::People::Header header, ::Array[Gloda::People::Person] people, ::Array[String] needles) -> ::Hash[String, [String, String]]
+    def extract: (Gloda::People::Header header, ::Array[Gloda::People::Person] people, ::Array[Regexp] needles) -> ::Hash[String, [String, String]]
 
     # _@param_ `text`
     # 
-    # _@param_ `needles` — {#fold}ed query terms.
+    # _@param_ `needles`
     # 
-    # _@return_ — whether all of them are in it.
-    def match?: (String? text, ::Array[String] needles) -> bool
+    # _@return_ — whether it has, case and accents aside, a word for each of them.
+    def match?: (String? text, ::Array[Regexp] needles) -> bool
 
     # _@param_ `name`
     # 
@@ -2672,7 +2704,7 @@ module ThunderbirdDesktop
     # @!attribute [r] sent
     #   @return [Integer] how many of those the user sent
     # @!attribute [r] score
-    #   @return [Integer] what they are ranked by
+    #   @return [Integer] what they are ranked by, among those with a {#sent} or those without
     class Contact < ::Data
       def self.new: (address: String, name: String?, count: Integer, sent: Integer, score: Integer) -> instance
                   | (String address, String? name, Integer count, Integer sent, Integer score) -> instance
@@ -2691,7 +2723,7 @@ module ThunderbirdDesktop
       # _@return_ — how many of those the user sent
       attr_reader sent: Integer
 
-      # _@return_ — what they are ranked by
+      # _@return_ — what they are ranked by, among those with a {#sent} or those without
       attr_reader score: Integer
     end
 
