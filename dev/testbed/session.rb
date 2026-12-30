@@ -33,9 +33,9 @@ class Testbed
       @pid = Process.spawn(env, 'thunderbird', '--headless', '--no-remote', '--marionette', '-profile', @profile_dir,
                            pgroup: true, in: File::NULL, out: log, err: %i[child out])
       @port = wait_for_port
-    rescue StandardError
-      stop
-      raise
+      started = true
+    ensure # not a rescue, which a SIGTERM's SignalException would pass
+      stop unless started
     end
 
     # @param script [String] see {Marionette#execute}.

@@ -47,9 +47,9 @@ class Testbed
       File.write("#{@dir}/dovecot.conf", config)
       @pid = Process.spawn('dovecot', '-F', '-c', "#{@dir}/dovecot.conf", in: File::NULL, out: log, err: %i[child out])
       wait_until_listening
-    rescue StandardError
-      stop
-      raise
+      started = true
+    ensure # not a rescue, which a SIGTERM's SignalException would pass
+      stop unless started
     end
 
     # Its mail goes with it.

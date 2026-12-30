@@ -57,9 +57,9 @@ class Testbed
     File.write(File.join(@profile_dir, 'user.js'), UserJs.render(account: @account, port: @dovecot.port))
     @session = Session.start(home: @home, profile_dir: @profile_dir)
     sync
-  rescue StandardError
-    stop
-    raise
+    started = true
+  ensure # not a rescue, which a SIGTERM's SignalException would pass
+    stop unless started
   end
 
   # @return [void]

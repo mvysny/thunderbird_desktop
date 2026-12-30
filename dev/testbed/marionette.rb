@@ -21,6 +21,9 @@ class Testbed
     # Thunderbird answered with an error, or not at all.
     class Error < StandardError; end
 
+    # @return [Integer] seconds a command may take, unless it is a script.
+    REPLY_TIMEOUT = 30
+
     # @param port [Integer]
     # @return [Marionette]
     # @raise [Error]
@@ -29,6 +32,7 @@ class Testbed
     # @param socket [TCPSocket]
     def initialize(socket)
       @socket = socket
+      @socket.timeout = REPLY_TIMEOUT
       @last_id = 0
       read_packet # its greeting
     end
@@ -44,15 +48,21 @@ class Testbed
     # @param args [Array] its other arguments, anything JSON can say.
     # @param timeout [Numeric] seconds.
     # @return [Object] the result.
-    # @raise [Error]
+    # @raise [Error] also when Thunderbird is frozen, 10 s after the timeout.
     def execute(script, args: [], timeout: 60)
-      command('WebDriver:ExecuteAsyncScript', { script:, args:, scriptTimeout: (timeout * 1000).to_i })['value']
+      @socket.timeout = timeout + 10
+      # ExecuteAsyncScript has a scriptTimeout of its own, which Thunderbird 162 ignores.
+      command('WebDriver:SetTimeouts', { script: (timeout * 1000).to_i })
+      command('WebDriver:ExecuteAsyncScript', { script:, args: })['value']
+    ensure
+      @socket.timeout = REPLY_TIMEOUT
     end
 
     # Thunderbird serves one session at a time, so the next one waits for this.
     #
     # @return [void]
     def close
+      @socket.timeout = 5
       command('WebDriver:DeleteSession', {})
     rescue Error, IOError, SystemCallError
       nil # it is quitting
@@ -78,9 +88,12 @@ class Testbed
     end
 
     # @return [Object]
+    # @raise [Error]
     def read_packet
       length = @socket.gets(':') or raise Error, 'Thunderbird closed the connection'
       JSON.parse(@socket.read(Integer(length.chomp(':'))).force_encoding(Encoding::UTF_8))
+    rescue IO::TimeoutError
+      raise Error, "no answer from Thunderbird in #{@socket.timeout} s"
     end
   end
 end
