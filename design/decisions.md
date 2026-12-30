@@ -18,8 +18,8 @@ say.
 only in Thunderbird's offline store, outside the databases that everything else is read from.
 
 **Decision.** `prefs.js` and the mbox files are read too. {ThunderbirdDesktop::MessageStore} maps a Gloda
-folder to its mbox through `prefs.js` and scans that for the `Message-ID:` header, and the `mail` gem walks to
-Gloda's part number. The attachments are numbered as Gloda's `attachmentInfos` lists them, so to read a
+folder to its mbox through `prefs.js` and scans that for the `Message-ID:` header, and {ThunderbirdDesktop::MimeParts}
+walks to Gloda's part number with the `mail` gem. The attachments are numbered as Gloda's `attachmentInfos` lists them, so to read a
 message never touches the mbox. What is stored where: `thunderbird.md` § "Mail: mbox on disk".
 
 **Alternatives rejected.**
@@ -33,7 +33,8 @@ message never touches the mbox. What is stored where: `thunderbird.md` § "Mail:
   `c2attachmentNames`, Gloda's cheap list, omits forwarded mails. Nor is a walk needed: on a real profile
   all 1286 part numbers in `attachmentInfos` were there in the stored mails.
 - **A MIME walker of our own** — ~20 lines matched every part, but a forwarded mail needs its headers decoded
-  (RFC 2047), which the standard library can't do.
+  (RFC 2047), which the standard library can't do. Only the split at the boundaries is ours, as the `mail` gem
+  leaves out most empty parts, and then a number opens another attachment.
 
 ## D_attachment_handle — Why is an attachment named by a path like `"2.1"`, rather than by a second number or its MIME part number?
 

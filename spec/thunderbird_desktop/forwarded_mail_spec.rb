@@ -151,6 +151,75 @@ describe ThunderbirdDesktop::ForwardedMail do
     assert_equal %w[ForwardedMessage.eml terms.eml], listed(tree)
   end
 
+  it "names one by its subject's first line if its Content-Type has a charset" do
+    text = 'Content-Type: text/plain; charset=UTF-8'
+    { "Subject: Lunch on Friday\n#{text}" => 'Lunch on Friday.eml',
+      "Subject: =?UTF-8?Q?=C5=BDiados=C5=A5?=\n =?UTF-8?Q?_o_z=C4=BEavu?=\n#{text}" => 'Žiadosť.eml',
+      "Subject: =?UTF-8?Q?a=0D=0AX=3A_b?=\n#{text}" => 'aX: b.eml',
+      "Subject: \xE1 raw\n#{text}" => "\uFFFD raw.eml",
+      "Subject:\n#{text}" => '.eml',
+      text => 'ForwardedMessage.eml',
+      "Subject: Lunch\nContent-Type: text/plain" => 'ForwardedMessage.eml' }.each do |headers, name|
+      ['', '; filename=""'].each do |file|
+        tree = "Content-Type: multipart/mixed; boundary=\"A\"\n\n--A\nContent-Type: message/rfc822\n" \
+               "Content-Disposition: attachment#{file}\n\n"
+        assert_equal [name], listed("#{tree}#{headers}\n\nhi\n--A--\n".b), headers
+      end
+    end
+  end
+
+  it 'takes the next name for an empty one' do
+    tree = <<~MIME
+      Content-Type: multipart/mixed; boundary="A"
+
+      --A
+      Content-Type: application/pdf; name="terms.pdf"
+      Content-Disposition: attachment; filename=""
+
+      %PDF-1.4
+      --A
+      Content-Type: application/pdf
+      Content-Disposition: attachment; filename=""
+
+      %PDF-1.4
+      --A--
+    MIME
+
+    assert_equal ['terms.pdf', 'Part 1.2'], listed(tree)
+  end
+
+  # @param html [String]
+  # @param parts [Array<String>] each a type, a name and a Content-ID.
+  # @return [String]
+  def related(html, *parts)
+    leaves = parts.map do |part|
+      type, name, id = part.split
+      "Content-Type: #{type}; name=\"#{name}\"\nContent-Disposition: inline\nContent-ID: <#{id}>\n\ndata\n"
+    end
+    "Content-Type: multipart/related; boundary=\"A\"\n\n" \
+      "#{["Content-Type: text/html\n\n#{html}\n", *leaves].map { "--A\n#{_1}" }.join}--A--\n"
+  end
+
+  it 'lists what is beside an HTML, but no image that it shows' do
+    parts = ['image/png logo.png logo@x', 'image/png map.png map@x', 'application/pdf offer.pdf offer@x',
+             'image/heic photo.heic photo@x', 'application/octet-stream sign.jpg sign@x']
+    html = %w[logo offer photo sign].map { "<img src=\"cid:#{_1}@x\">" }.join
+    assert_equal %w[map.png offer.pdf photo.heic], listed(related(html, *parts))
+  end
+
+  it 'lists an image that the HTML only seems to show' do
+    ['<img src=cid:logo@x>', "<img alt=a\nsrc='CID:logo@x'>", '<td background="cid:logo@x">'].each do |html|
+      assert_empty listed(related(html, 'image/png logo.png logo@x')), html
+    end
+    ['cid:logo@x', '<p>="cid:logo@x"</p>', '<img src="cid:logo@xy">', '<img src="cid:LOGO@x">',
+     '<!-- <img src="cid:logo@x"> -->', '<!-- <img src="cid:logo@x">',
+     '<p style="background:url(cid:logo@x)">'].each do |html|
+      assert_equal ['logo.png'], listed(related(html, 'image/png logo.png logo@x')), html
+    end
+    # Two with one id: the last is shown.
+    assert_equal ['a.png'], listed(related('<img src="cid:i@x">', 'image/png a.png i@x', 'image/png b.png i@x'))
+  end
+
   it "doesn't list an invitation's unnamed text/calendar alternative" do
     tree = <<~MIME
       Content-Type: multipart/alternative; boundary="A"
@@ -168,6 +237,26 @@ describe ThunderbirdDesktop::ForwardedMail do
     MIME
 
     assert_empty listed(tree)
+  end
+
+  it 'numbers a part without a name after an empty one as Thunderbird does' do
+    tree = <<~MIME
+      Content-Type: multipart/mixed; boundary="A"
+
+      --A
+      Content-Type: text/plain
+
+      hi
+      --A
+
+      --A
+      Content-Type: application/octet-stream
+
+      bytes
+      --A--
+    MIME
+
+    assert_equal ['Part 1.3'], listed(tree)
   end
 
   it 'raises an error of its own for a mail nested too deep' do

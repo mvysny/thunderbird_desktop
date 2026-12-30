@@ -2,9 +2,10 @@
 
 Facts about Thunderbird, not about this gem, each with the version and date it was seen on. They took a
 real, populated Thunderbird to find, and span several classes; why one class is shaped as it is, is in
-its doc comment. "Testbed" is a demo profile that a real Thunderbird built, for now in
-[pikuri](https://github.com/mvysny/pikuri)'s `pikuri-thunderbird/dev/testbed/`, as are the `dev/` paths
-below, except `dev/testbed/js/sync.js`, which is here; a `pikuri:D_…` is an entry of its `design/decisions.md`.
+its doc comment. "Testbed" is a demo profile that a real Thunderbird built, by scripts that
+[pikuri](https://github.com/mvysny/pikuri) dropped on 2026-12-30: they are in its git at `babeb47e`, in
+`pikuri-thunderbird/dev/testbed/`, as are the `dev/` paths below, except `dev/testbed/js/sync.js`, which is here.
+A `pikuri:D_…` is an entry of its `design/decisions.md`.
 
 A new fact goes here with its version, its package and its date.
 
@@ -185,9 +186,11 @@ So search only when the file exists *and* the setting isn't known to be off
   columns can't be split at commas alone (162.0-1.fc45, over IMAP, 2026-12-30).
 - **Gloda keeps about 20,000 characters of each body part.** It indexes with
   `saneBodySize` (`MAX_SANE_BODY_PART_SIZE = 20 * 1024`, `MimeMessageEmitter.sys.mjs`) and takes
-  no more once a part is that long, so a plain text ends with the line that got it there. The source's comment
+  no more once a part is that long, so a plain text ends with the line that got it there. The newlines at the end
+  count but aren't kept: of 150 texts in paragraphs, 7 were cut and yet 1 or 2 characters short of the cap, and more empty
+  lines at that place leave it shorter still. The source's comment
   says bytes, but it counts a JavaScript string's length: a text of 21 KB is kept whole when its letters take
-  two bytes and so it has fewer characters. An HTML part is cut
+  two bytes and so it has fewer characters; an emoji counts as two. An HTML part is cut
   before its markup is stripped, so less of its text is left
   (162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-30). The cap is
   {ThunderbirdDesktop::Gloda::PART_CAP}, which {ThunderbirdDesktop::Mailbox::Message#cut?} goes by.
@@ -210,7 +213,7 @@ So search only when the file exists *and* the setting isn't known to be off
   size for every binary part, but `-1` when unknown, a few percent off for
   text, and noise for a `message/rfc822`: `0` for every one on the Gmail
   account, an unrelated non-zero number on the testbed's dovecot account (526
-  to 6941, Thunderbird 159; 162.0 and 153.7.0 differ on one mail). `isExternal` marks a part
+  to 6941, Thunderbird 159; for several forwards 162.0 and 153.7.0 gave different ones). `isExternal` marks a part
   whose bytes are at a remote URL — never set on IMAP, and **not** the flag
   for a detached attachment (that is a `text/x-moz-deleted` part). The FTS
   column `c2attachmentNames` **omits forwarded mails**, so a
@@ -220,24 +223,44 @@ So search only when the file exists *and* the setting isn't known to be off
   so a search can find a mail by an attachment name its listing
   never shows. {ThunderbirdDesktop::ForwardedMail}
   lists it.
-- **What `attachmentInfos` lists** (159; the same on 162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-30).
-  Thunderbird's C++ MIME code decides this, so the rule is measured, not read off source;
-  {ThunderbirdDesktop::ForwardedMail} follows it. `spec/live/mail/` holds the
-  Apple Mail, Outlook and odd-leaf trees it was measured on, and
-  `spec/live/mailbox_spec.rb` checks that the two agree and that each number opens the right part.
+- **What `attachmentInfos` lists.** Thunderbird's C++ MIME code decides this, so the rules are measured, not read
+  off source: on 159 the Apple Mail, Outlook and odd-leaf mails of `spec/live/mail/`, on 162.0-1.fc45 and
+  Debian's 153.7.0 ESR (2026-12-30) those and over 200 made-up ones, each in a folder and forwarded. The two
+  versions gave the same but where noted. {ThunderbirdDesktop::ForwardedMail} follows the rules but where
+  noted, and `spec/live/mailbox_spec.rb` checks that the two agree and that each number opens the right part.
   - A **file name, or `Content-Disposition: attachment` alone**, lists a
     leaf at any depth: Apple Mail's PDF inside
     `alternative > mixed > [html, pdf, html]` too. A leaf with no name
-    is listed as `Part 1.2`, after its part path, a forward with none as `ForwardedMessage.eml`.
+    is listed as `Part 1.2`, after its part path; `filename=""` is no name.
     "Part" is translated (`mime.properties`; no other language tried).
-  - **Inside `multipart/related`, nothing** is listed, named or not: an
-    image an HTML part shows by `cid:` (Outlook's `image001.png`). The
-    same image `inline` under `mixed` is listed.
+  - **A forward without a name** is `<subject>.eml` if the forwarded mail's own `Content-Type` names a charset,
+    as one of a single text does, and `ForwardedMessage.eml` if not, as with most multiparts, or without a
+    `Subject`. Of a folded subject only the first line is taken; an empty one gives `.eml`. Not followed: a charset
+    that Thunderbird doesn't know counts as none, and a forwarded mail that is itself just a `message/rfc822`, or
+    has headers only, goes by a subject without any charset.
+  - **Inside `multipart/related`** only an image that the HTML shows is left out, even one marked as an
+    attachment: a direct child whose `Content-ID` is in an attribute, `src="cid:…"`, of the first part (or the
+    one `start` names). Listed are an image that no tag names, or only a style's `url()`, a
+    percent-encoded `cid:` or another case of the id; TIFF, HEIC, EMF and other images a browser
+    doesn't show; and any PDF, sound or other file, though the HTML names it. An `application/octet-stream` goes by its
+    file name. The versions differ on an image named only in a comment, and on a named text or CSS that the HTML
+    names: 162.0 lists them, 153.7.0 doesn't; JPEG XL is the other way round. The gem lists all of these.
+    An image `inline` under `mixed` is always listed.
   - An **unnamed leaf** is body when it is text/plain or text/html, under
-    `mixed` too (a trailing footer). Any other unnamed leaf is listed,
-    unless it is an `alternative`'s rendition, like an invitation's
-    `text/calendar`. So the HTML half of a newsletter's `alternative` is
-    never listed.
+    `mixed` too (a trailing footer). Of the others tried, `application/*` and `audio/*`
+    are listed. Not listed, unless marked as an attachment: `image/*`, `text/*` (calendar, enriched, markdown, x-vcard),
+    `message/delivery-status`, `message/global`, `message/news`, and anything but a forward that is an `alternative`'s rendition,
+    like an invitation's `text/calendar`. So the HTML half of a newsletter's `alternative` is never listed.
+  - The **signature** of a `multipart/signed` isn't listed, named or not. Of the PDF beside the signed text, 162.0
+    listed it and 153.7.0 didn't, but the signatures were made up; no real one was tried.
+  - **`ForwardedMail` still differs** in these: it lists the unnamed leaves that Gloda leaves out, but for those under
+    `related`, and the signatures, so a forwarded bounce has a `Part 1.2` before the returned mail. It doesn't list a forward
+    that is an `alternative`'s rendition. A mail that is one unnamed file is `Part 1` to it, and to Gloda
+    `""`, or `attachment.txt` for a text. It lists a mail without any `Content-Type` as `Part 1` too, where Gloda
+    has it as the body. Each of its numbers opens what it lists under it.
+  - **An empty part counts** in the part numbers if an empty line ends its headers. One without that line, with or
+    without headers, doesn't count, nor does what follows the closing boundary. The `mail` gem counts
+    otherwise, so {ThunderbirdDesktop::MimeParts} splits a multipart.
   - A forward's text body is appended to the outer message's `c0body`
     with no separator, at any depth, as is any further text part of a mail.
 - Ignore: `imConversations*`, `ext_mimeTypes`.

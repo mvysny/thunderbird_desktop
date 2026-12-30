@@ -134,8 +134,13 @@ describe ThunderbirdDesktop::Testing::FakeProfile do
       message = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Long', body: 'š' * (cap + 100)))
       assert_equal cap, message.body.length
       assert message.cut?
+      # An emoji counts as two.
+      message = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Emoji', body: 'š🙂' * cap))
+      assert_equal 'š🙂' * (cap / 3), message.body[0, cap / 3 * 2]
+      assert_operator message.body.length, :<, cap
+      assert message.cut?
       # Fewer characters, but more bytes.
-      whole = 'š' * (cap - 1)
+      whole = 'š' * (cap - 3)
       message = reader.mail.read(fake.mail(from: 'a@x.example', subject: 'Short', body: whole))
       assert_equal whole, message.body
       refute message.cut?

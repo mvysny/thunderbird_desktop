@@ -65,16 +65,20 @@ module ThunderbirdDesktop
   class Gloda
     # How much of one body part Gloda keeps: it indexes with +saneBodySize+,
     # Thunderbird's +MAX_SANE_BODY_PART_SIZE+ (+MimeMessageEmitter.sys.mjs+). A
-    # plain-text body this long was cut there; an HTML one is cut *before* its
-    # markup is stripped, so its shorter text slips under this test.
+    # plain-text body this long was cut there.
     #
     # @return [Integer] UTF-16 code units, as JavaScript counts a text's length;
     #   Thunderbird's comment says bytes.
     PART_CAP = 20 * 1024
 
-    # @param text [String] a mail's body, as Gloda keeps it.
-    # @return [Boolean] whether it looks cut at {PART_CAP}.
-    def self.cut?(text) = Utf8.of(text).encode(Encoding::UTF_16LE).bytesize / 2 >= PART_CAP
+    # Whether a mail's body looks cut at {PART_CAP}, or up to 2 below it: Gloda
+    # drops the newlines at the end after it counted them, and a cut often falls
+    # between two paragraphs. It misses a cut in a longer run of empty lines, and
+    # that of an HTML mail, whose markup counted too.
+    #
+    # @param text [String] the body, as Gloda keeps it.
+    # @return [Boolean]
+    def self.cut?(text) = Utf8.of(text).encode(Encoding::UTF_16LE).bytesize / 2 >= PART_CAP - 2
 
     # An address's end: its closing +>+, or a bare one from its +@+ on.
     #

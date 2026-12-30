@@ -136,6 +136,12 @@ describe ThunderbirdDesktop::Gloda do
     end
   end
 
+  it 'takes a body for cut at the cap in UTF-16 units, or just below it, as the newlines at its end are gone' do
+    cap = described_class::PART_CAP
+    ['x' * (cap - 2), 'š' * cap, '🙂' * (cap / 2)].each { assert described_class.cut?(_1), _1[0] }
+    ['x' * (cap - 3), '🙂' * (cap / 2 - 2), ''].each { refute described_class.cut?(_1), _1[0] }
+  end
+
   it 'deletes its copy on request, and takes a new one if asked again' do
     with_gloda do |gloda, fake|
       gloda.with_fresh_db { |db| db }

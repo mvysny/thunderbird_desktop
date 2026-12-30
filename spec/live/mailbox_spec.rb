@@ -81,12 +81,16 @@ describe 'a mailbox the installed Thunderbird wrote',
 
   # @return [Array<String>] mails as other programs build them, each also forwarded, and long ones.
   def shapes
-    claim, quote, statement = originals = mail('claim-outlook', 'quote-apple-mail', 'statement-odd-leaves')
-    fwd_claim = forward('fwd-claim', claim)
+    names = { claim: 'claim-outlook', quote: 'quote-apple-mail', statement: 'statement-odd-leaves',
+              offer: 'offer-related', minutes: 'minutes-empty-parts' }
+    originals = names.transform_values { mail(_1).first }
+    forwards = originals.to_h { |id, eml| [id, forward("fwd-#{id}", eml)] }
+    fwd_lunch = forward('fwd-lunch', mail('lunch').first, name: '')
     rules = (1..900).map { "#{_1}. Schodište ostáva voľné." } + ['The last one is about marmalade.']
-    [*originals, fwd_claim, forward('fwd-quote', quote), forward('fwd-statement', statement),
-     forward('fwd-fwd-claim', fwd_claim, name: 'correspondence.eml'),
-     long('long', rules), long('whole', rules.last(650)), long('html', rules.map { "<p>#{_1}</p>" }, type: 'text/html')]
+    [*originals.values, *forwards.values, forward('fwd-fwd-claim', forwards[:claim], name: 'correspondence.eml'),
+     fwd_lunch, forward('fwd-fwd-lunch', fwd_lunch),
+     long('long', rules), long('whole', rules.last(650)), long('html', rules.map { "<p>#{_1}</p>" }, type: 'text/html'),
+     long('emoji', ['🙂' * 10] * 1100), long('even', ['x' * 39] * 600)]
   end
 
   # Opens each attachment listed, by its number.
@@ -131,8 +135,8 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'has every message in its index, and its search on' do
     health = @reader.health
     puts "Thunderbird #{health.thunderbird_version}, Gloda schema #{health.schemas[:mail]}, #{health.messages} messages"
-    assert_equal [:on, :present, 17], [health.search_setting, health.index, health.messages]
-    assert_equal 17, @reader.mail.stats.downloaded
+    assert_equal [:on, :present, 25], [health.search_setting, health.index, health.messages]
+    assert_equal 25, @reader.mail.stats.downloaded
     assert health.profile.mail_account?
   end
 
@@ -185,10 +189,31 @@ describe 'a mailbox the installed Thunderbird wrote',
     refute_includes body, 'Account summary'
   end
 
+  it 'lists what is beside an HTML, a PDF or an image that it does not show, in a forward too' do
+    expected = [['terrace.png', 'image/png', "\x89PNG\r\n\x1A\nterrace".b],
+                ['offer.pdf', 'application/pdf', "%PDF-1.4\noffer\n"]]
+    assert_equal expected, attachments('offer@olsen.example')
+    assert_equal expected, attachments('fwd-offer@brandt.example', forward: '1')
+  end
+
+  it 'counts an empty part, unless no empty line ends its headers, so that a number opens the right one' do
+    expected = [['minutes.pdf', 'application/pdf', "%PDF-1.4\nminutes\n"],
+                ['Part 1.4', 'application/octet-stream', "\x00MINUTES\xFF".b],
+                ['plan.png', 'image/png', "\x89PNG\r\n\x1A\nplan".b]]
+    assert_equal expected, attachments('minutes@horak.example')
+    assert_equal expected, attachments('fwd-minutes@brandt.example', forward: '1')
+  end
+
+  it 'names a forward without a file name by its subject if its Content-Type has a charset, in a forward too' do
+    listed = attachments('fwd-lunch@brandt.example')
+    assert_equal([['Lunch on Friday.eml', 'message/rfc822']], listed.map { _1.first(2) })
+    assert_equal listed, attachments('fwd-fwd-lunch@brandt.example', forward: '1')
+  end
+
   it 'lists of a forwarded forward only the outer one, which has the inner, whose attachments open by number' do
     id = 'fwd-fwd-claim@brandt.example'
     assert_equal([%w[correspondence.eml message/rfc822]], attachments(id).map { _1.first(2) })
-    # A forward without a file name.
+    # A forward without a file name, nor a charset for the whole of it.
     inner = attachments('fwd-claim@brandt.example')
     assert_equal([%w[ForwardedMessage.eml message/rfc822]], inner.map { _1.first(2) })
     assert_equal inner, attachments(id, forward: '1')
@@ -214,6 +239,14 @@ describe 'a mailbox the installed Thunderbird wrote',
     assert message.cut?
     # Its last line, which only the shorter one has.
     assert_equal ['whole@brandt.example'], @reader.mail.search(query: 'marmalade', limit: 5).hits.map(&:id)
+    # An emoji counts as two.
+    message = @reader.mail.read('emoji@brandt.example')
+    assert_includes (cap / 2)..(cap / 2 + 600), message.body.length
+    assert message.cut?
+    # Cut after a newline, which Gloda drops.
+    message = @reader.mail.read('even@brandt.example')
+    assert_equal cap - 1, message.body.length
+    assert message.cut?
   end
 
   it 'has all of a body with fewer characters, however many bytes they are' do

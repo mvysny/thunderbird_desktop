@@ -249,6 +249,13 @@ describe ThunderbirdDesktop::Mailbox do
       end
     end
 
+    it 'opens the right one after an empty part, which Thunderbird counts' do
+      # The index has the 6th as part 1.6, which is the forward once an empty part is before it.
+      empty = "--B\r\n\r\n--B\r\nContent-Type: text/plain; charset=iso"
+      bytes = bytes_with("--B\r\nContent-Type: text/plain; charset=iso", empty, handle: '6')
+      assert_includes bytes, 'Subject: Hakemus'
+    end
+
     it 'gives a multipart whole where the index lists an attachment' do
       part = "Content-Type: multipart/mixed; boundary=\"D\"\r\n\r\n--D\r\nContent-Type: text/plain\r\n\r\nHi\r\n--D--"
       invite = "Content-Type: application/ics; name=\"invite.ics\"\r\n\r\nBEGIN:VCALENDAR"

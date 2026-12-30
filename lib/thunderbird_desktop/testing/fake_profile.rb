@@ -415,7 +415,10 @@ module ThunderbirdDesktop
 
       # @param body [String]
       # @return [String] as much of it as Gloda keeps.
-      def cut(body) = body[0, Gloda::PART_CAP]
+      def cut(body)
+        Utf8.of(body).encode(Encoding::UTF_16LE).byteslice(0, Gloda::PART_CAP * 2)
+            .encode(Encoding::UTF_8, invalid: :replace, replace: '')
+      end
 
       # @param address [String] this and the rest as in {#event}.
       # @param status [String, nil]

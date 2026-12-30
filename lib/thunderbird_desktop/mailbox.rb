@@ -351,7 +351,7 @@ module ThunderbirdDesktop
     # @return [::Mail::Part]
     def part_at(message, path)
       path.split('.').drop(1).reduce(::Mail.new(@store.message(message))) do |part, number|
-        part.parts[number.to_i - 1] or
+        MimeParts.of(part)[number.to_i - 1] or
           raise NotStored, "the stored copy of this message doesn't match Thunderbird's index."
       end
     end

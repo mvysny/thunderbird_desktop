@@ -17,8 +17,9 @@ module ThunderbirdDesktop
   # The attachment list is what Gloda lists for the same mail at top level, so
   # the two levels agree. Thunderbird's C++ MIME code decides that, so the rule
   # in {.kind} is measured, not ported (+design/thunderbird.md+ § "Mail: the
-  # Gloda index"): +spec/live/mailbox_spec.rb+ has Apple Mail's, Outlook's and
-  # odd trees, each in a folder and forwarded, and compares the two lists.
+  # Gloda index", which also says where they still differ):
+  # +spec/live/mailbox_spec.rb+ has Apple Mail's, Outlook's and odd trees, each
+  # in a folder and forwarded, and compares the two lists.
   #
   # @!attribute [r] mail
   #   @return [::Mail::Message] for its headers
@@ -41,10 +42,20 @@ module ThunderbirdDesktop
     # @!attribute [r] name
     #   @return [String] sender-authored; a nameless part is Gloda's
     #     +"Part 1.5"+, after its part path, and a nameless mail its
-    #     +"ForwardedMessage.eml"+
+    #     +"<subject>.eml"+ or +"ForwardedMessage.eml"+
     # @!attribute [r] content_type
     #   @return [String] lowercased, from the part's own header
     class Attachment < Data.define(:part, :name, :content_type); end
+
+    # @return [Array<String>] the images that Thunderbird shows inside an HTML
+    #   text; not TIFF or HEIC, which it lists as attachments.
+    SHOWN_TYPES = %w[image/png image/x-png image/apng image/jpeg image/jpg image/pjpeg image/gif image/webp image/avif
+                     image/bmp image/x-ms-bmp image/x-icon image/vnd.microsoft.icon image/svg+xml].freeze
+    private_constant :SHOWN_TYPES
+
+    # @return [Regexp] a tag's attribute that names a part.
+    CID = /=\s*(?:["']\s*)?cid:([^"'\s>]+)/ni
+    private_constant :CID
 
     # @param bytes [String] the +message/rfc822+ part's decoded body.
     # @return [ForwardedMail]
@@ -63,7 +74,9 @@ module ThunderbirdDesktop
     #   part path and its {.kind}.
     def self.leaves(mail)
       out = []
-      walk(mail, '1', related: false, alternative: false) { |part, path, kind| out << [part, path, kind] }
+      # Each multipart is split once, however deep in others whose images are looked up.
+      parts = Hash.new { |known, part| known[part] = MimeParts.of(part) }.compare_by_identity
+      walk(mail, '1', parts, related: false, alternative: false, shown: false) { |*leaf| out << leaf }
       out
     end
     private_class_method :leaves
@@ -73,56 +86,135 @@ module ThunderbirdDesktop
     # @return [ForwardedMail::Attachment]
     def self.attachment(part, path)
       content_type = (part.mime_type || 'text/plain').downcase
-      nameless = content_type == 'message/rfc822' ? 'ForwardedMessage.eml' : "Part #{path}"
-      Attachment.new(part:, name: part.filename || nameless, content_type:)
+      name = file_name(part) || (content_type == 'message/rfc822' ? mail_name(part) : "Part #{path}")
+      Attachment.new(part:, name:, content_type:)
     end
     private_class_method :attachment
+
+    # @param part [::Mail::Part]
+    # @return [String, nil] +nil+ also for an empty one, as +filename=""+.
+    def self.file_name(part)
+      name = part.filename
+      name = part.header[:content_type]&.filename if name == ''
+      name unless name == ''
+    end
+    private_class_method :file_name
+
+    # Gloda's name for a forwarded mail without one: its subject's first line, but
+    # only if the mail's own +Content-Type+ names a charset.
+    #
+    # @param part [::Mail::Part] a +message/rfc822+ one.
+    # @return [String] +"Lunch on Friday.eml"+ or +"ForwardedMessage.eml"+.
+    def self.mail_name(part)
+      header = ::Mail.new(part.body.decoded.b).header
+      subject = header.raw_source.b[/^Subject:(.*)$/i, 1] if header[:content_type]&.parameters&.[]('charset')
+      return 'ForwardedMessage.eml' unless subject
+
+      "#{Utf8.of(::Mail::Encodings.value_decode(Utf8.of(subject).strip)).delete("\r\n")}.eml"
+    rescue ::Mail::UnknownEncodingType
+      'ForwardedMessage.eml'
+    end
+    private_class_method :mail_name
 
     # Yields every leaf part with its Gloda-style part path (+"1.2.2"+:
     # the root is +1+) and its {.kind}.
     #
     # @param part [::Mail::Message, ::Mail::Part]
     # @param path [String]
+    # @param parts [Hash{::Mail::Message => Array<::Mail::Part>}] {MimeParts.of} each.
     # @param related [Boolean] inside a +multipart/related+ subtree.
     # @param alternative [Boolean] a direct child of +multipart/alternative+.
+    # @param shown [Boolean] whether it is one of {.shown_images}.
     # @yieldparam leaf [::Mail::Part]
     # @yieldparam path [String]
     # @yieldparam kind [Symbol]
     # @return [void]
-    def self.walk(part, path, related:, alternative:, &)
-      return yield(part, path, kind(part, related:, alternative:)) unless part.multipart?
+    def self.walk(part, path, parts, related:, alternative:, shown:, &)
+      return yield(part, path, kind(part, related:, alternative:, shown:)) unless part.multipart?
 
-      part.parts.each_with_index do |child, i|
-        walk(child, "#{path}.#{i + 1}", related: related || part.sub_type == 'related',
-                                        alternative: part.sub_type == 'alternative', &)
+      images = part.sub_type == 'related' ? shown_images(part, parts) : []
+      related ||= part.sub_type == 'related'
+      alternative = part.sub_type == 'alternative'
+      parts[part].each_with_index do |child, i|
+        walk(child, "#{path}.#{i + 1}", parts, related:, alternative:, shown: images.include?(i), &)
       end
     end
     private_class_method :walk
 
+    # The images that a +multipart/related+'s HTML shows, as +<img src="cid:logo@x">+
+    # does the one with +Content-ID: <logo@x>+. Of two with one id it is the last.
+    #
+    # @param related [::Mail::Message, ::Mail::Part]
+    # @param parts [Hash{::Mail::Message => Array<::Mail::Part>}] as in {.walk}.
+    # @return [Set<Integer>] their indexes among its parts.
+    def self.shown_images(related, parts)
+      children = parts[related]
+      images = children.each_with_index.select { |child, _| image?(child) }.to_h { |child, i| [content_id(child), i] }
+      return Set.new if images.empty?
+
+      start = related.content_type_parameters['start']
+      root = (children.find { content_id(_1) == bare_id(start) } if start) || children.first
+      shown = html_in(root, parts).flat_map { |html| html.scan(/<[^<>]*>/n).flat_map { _1.scan(CID).flatten } }.to_set
+      images.select { |id, _| shown.include?(id) }.values.to_set
+    end
+    private_class_method :shown_images
+
+    # @param part [::Mail::Part]
+    # @param parts [Hash{::Mail::Message => Array<::Mail::Part>}] as in {.walk}.
+    # @return [Array<String>] the source of each HTML leaf in it, without comments.
+    def self.html_in(part, parts)
+      return parts[part].flat_map { html_in(_1, parts) } if part.multipart?
+      return [] unless part.mime_type == 'text/html'
+
+      [part.body.decoded.b.gsub(/<!--.*?(?:-->|\z)/mn, '')]
+    rescue ::Mail::UnknownEncodingType
+      []
+    end
+    private_class_method :html_in
+
+    # @param part [::Mail::Part]
+    # @return [Boolean] whether Thunderbird can show it inside an HTML text.
+    def self.image?(part)
+      type = part.mime_type.to_s.downcase
+      type = MiniMime.lookup_by_filename(file_name(part).to_s)&.content_type if type == 'application/octet-stream'
+      SHOWN_TYPES.include?(type)
+    end
+    private_class_method :image?
+
+    # @param part [::Mail::Part]
+    # @return [String, nil]
+    def self.content_id(part) = bare_id(part.header[:content_id]&.value)
+    private_class_method :content_id
+
+    # @param id [String, nil]
+    # @return [String, nil] without the angle brackets.
+    def self.bare_id(id) = id&.b&.strip&.delete_prefix('<')&.delete_suffix('>')
+    private_class_method :bare_id
+
     # Classifies a leaf the way Gloda's +attachmentInfos+ does:
     #
-    #   related > [html, image by cid:]        # :body, :hidden
+    #   related > [html, image by cid:, pdf]   # :body, :hidden, :attachment
     #   mixed > [plain, pdf, csv by name only] # :body, :attachment, :attachment
     #   alternative > [plain, unnamed ics]     # :body, :hidden (an invitation)
     #   alternative > [plain, mixed > [html, named pdf, html]] # Apple Mail: the pdf is :attachment
     #
     # A file name, or +Content-Disposition: attachment+ alone, makes an
-    # attachment anywhere but under +related+. An unnamed leaf that is not
-    # text is one too (Gloda's "Part 1.5"), unless it is an +alternative+'s
-    # rendition.
+    # attachment of anything but an image that the HTML shows. An unnamed leaf that
+    # is not text is one too (Gloda's "Part 1.5"), unless it is an +alternative+'s
+    # rendition, or an image under +related+.
     #
     # @param part [::Mail::Part]
     # @param related [Boolean]
     # @param alternative [Boolean]
+    # @param shown [Boolean]
     # @return [Symbol] +:attachment+, +:body+ (text shown as the body) or
     #   +:hidden+.
-    def self.kind(part, related:, alternative:)
-      text = %w[text/plain text/html].include?(part.mime_type)
-      return text ? :body : :hidden if related
-      return :attachment if part.filename || part.content_disposition.to_s.downcase.start_with?('attachment')
-      return :body if text
+    def self.kind(part, related:, alternative:, shown:)
+      return :hidden if shown
+      return :attachment if file_name(part) || part.content_disposition.to_s.downcase.start_with?('attachment')
+      return :body if %w[text/plain text/html].include?(part.mime_type)
 
-      alternative ? :hidden : :attachment
+      alternative || (related && part.mime_type.to_s.match?(%r{\A(?:image|text)/}i)) ? :hidden : :attachment
     end
     private_class_method :kind
   end
