@@ -7,8 +7,7 @@ anything itself, and never changes Thunderbird's own data.
 
 **Not released yet**, and its API still changes. It grew in
 [pikuri](https://github.com/mvysny/pikuri), whose `pikuri-thunderbird` makes tools for an AI agent of
-it; this gem knows nothing of LLMs. Where it is heading:
-[the plan](https://github.com/mvysny/pikuri/blob/master/design/ideas/thunderbird-desktop.md).
+it; this gem knows nothing of LLMs. Where it is heading: [`design/ideas/`](design/ideas/).
 
 ## Try it
 
@@ -35,7 +34,8 @@ ThunderbirdDesktop::Launcher.new.launch(ThunderbirdDesktop::MailtoUri.build(to: 
 
 ## What you need
 
-- Linux, with Thunderbird from your distro or as a snap. Its Flatpak isn't supported yet.
+- Linux, with Thunderbird from your distro or as a snap. Its Flatpak isn't supported yet
+  ([idea](design/ideas/flatpak.md)).
 - For mail and contacts: Thunderbird's search, *Settings → General → Turn on search across all email
   accounts*. It is on by default, but not in Fedora's package.
 - For calendars: events kept on disk, so a local calendar, or a network one with *Offline Support* on.
@@ -59,8 +59,8 @@ More, each fact with the version it was seen on: [`design/thunderbird.md`](desig
 |---|---|---|---|
 | 162.0 | Fedora 45's | a first start: the launch, the profile, the search setting, an empty index | on every push |
 
-Older versions, the snap and a full mailbox were tested in pikuri by hand, 152 to 162. The matrix that is to
-replace that is in the plan.
+Older versions, the snap and a full mailbox were tested in pikuri by hand, 152 to 162;
+[`version-matrix.md`](design/ideas/version-matrix.md) is to replace that.
 
 ## What it returns is not safe
 

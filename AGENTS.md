@@ -20,11 +20,11 @@ anything itself, and never changes Thunderbird's own data.
 | `README.md` | the pitch, how to try it, why a mail isn't found, the versions tested | — |
 | `AGENTS.md` (this) | promises, invariants, the module map, conventions, commands | every turn |
 | `design/thunderbird.md` | what Thunderbird does on disk and takes on its command line, each fact with version and date | lazy |
+| `design/ideas/` | not yet decided — one file per idea, `ls` is the index, `waiting/` for what can't start yet, deleted on graduation | transient |
 | doc comments | what one symbol does and why it is shaped so | at the symbol |
 
-Every fact lives in exactly one of these; the others link to it. Where the gem is heading, and what is
-still open: pikuri's
-[`design/ideas/thunderbird-desktop.md`](https://github.com/mvysny/pikuri/blob/master/design/ideas/thunderbird-desktop.md).
+Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…` is an entry of
+[pikuri](https://github.com/mvysny/pikuri)'s `design/decisions.md`.
 
 ## Invariants
 
@@ -61,6 +61,7 @@ still open: pikuri's
 ## Skills this project follows
 
 - **Doc comments** say what a symbol does, by example first, and why it is so: the `writing-rdoc` skill.
+- **An idea file is temporary:** graduation is not done until the file is gone and its nuggets are in the homes the table above names. The `ideas-folder` skill has the procedure.
 - **This doc layer** — the loaded file, the lazy `design/` files, the tripwire — is the `design-docs` skill's shape.
 
 ## Maintenance of this file

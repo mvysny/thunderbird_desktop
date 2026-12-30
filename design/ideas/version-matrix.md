@@ -1,0 +1,41 @@
+# Say which versions work, and test them: the latest and the ESR
+
+The README's "Tested with" has one row. It should say what is supported and be filled by CI: what isn't
+tested isn't called supported.
+
+## Two kinds of version
+
+- **Thunderbird's**, which a user knows.
+- **Its stores'**, which decide whether we can read them. There is no single profile version: Gloda has
+  `PRAGMA user_version`, 30 in 162.0; the calendar has `cal_calendar_schema_version`, 23 when probed.
+  `compatibility.ini` tells which Thunderbird used the profile last.
+
+A row: Thunderbird, package, Gloda schema, calendar schema, what was tested, when. `rake live` prints the
+first three already.
+
+## Where each version comes from (2026-12-30)
+
+| Version | Source | Runs in |
+|---|---|---|
+| 162.0, the latest | Fedora 45's updates, and Rawhide | podman: in CI now |
+| 162.0 | Debian experimental | podman |
+| 153.9.0 ESR, the latest ESR | Debian unstable (testing has 153.7.0) | podman |
+| 140.12.0 ESR, the one before | Debian 13, stable | podman |
+| 163.0 beta | the snap's `beta` channel | a VM |
+
+So Debian brings the ESR from a distro's own repo, and Mozilla's tarballs aren't needed. It is also a
+second packager, with its own default preferences: what its search setting starts as is not known yet, and
+`first_start_spec` assumes "on" anywhere but Fedora.
+
+## First step
+
+A `debian:testing` job in CI running `rake live`, then `debian:stable`. The mailbox follows once
+`real-mailbox-on-fedora.md` has one.
+
+## Open
+
+- `Q_support_window`: the latest and the latest ESR only, or the ESR before it too? Mozilla ships two for a
+  while, but Debian stable is still on 140, so its users are.
+- `Q_nightly`: every push tests what Fedora has. A nightly run on Rawhide, or on the beta, would find the
+  next surprise before a user does. Who reads a red nightly?
+- `Q_images`: Debian unstable changes daily, so a red run may be Debian's fault. Pin images by date?
