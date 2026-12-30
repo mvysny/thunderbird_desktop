@@ -91,7 +91,8 @@ module ThunderbirdDesktop
     # @param date [Time, nil] when the original was sent.
     # @return [String] the attribution and the quote, no trailing newline.
     def self.quote(text:, author:, date:)
-      wrote = "#{date ? "On #{date.getlocal.strftime('%Y-%m-%d %H:%M')}, " : ''}#{author.gsub(/[[:cntrl:]]/, ' ')} wrote:"
+      on = date ? "On #{date.getlocal.strftime('%Y-%m-%d %H:%M')}, " : ''
+      wrote = "#{on}#{author.gsub(/[[:cntrl:]]/, ' ')} wrote:"
       lines = text.strip.split(/\r?\n/).map { _1.rstrip.empty? ? '>' : "> #{_1.rstrip}" }
       lines << '> […]' if text.bytesize >= Gloda::PART_CAP
       [wrote, *lines].join("\n")

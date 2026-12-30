@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'date'
-require 'set'
 require 'ice_cube'
 require 'tzinfo'
 
@@ -98,6 +97,8 @@ module ThunderbirdDesktop
 
     private
 
+    # @param after [Time, nil]
+    # @param before [Time, nil]
     # @return [Array(Time, Time)]
     def window(after, before)
       raise ArgumentError, 'a window needs after or before' unless after || before
@@ -126,7 +127,8 @@ module ThunderbirdDesktop
       raise Unexpandable, "FREQ=#{parts['FREQ']}" unless FREQUENCIES.include?(parts['FREQ'])
       raise Unexpandable, "COUNT=#{parts['COUNT']}" if parts['COUNT'].to_i > MAX_COUNT
 
-      @per_day += parts.values_at('BYHOUR', 'BYMINUTE', 'BYSECOND').compact.map { |list| list.split(',').size }.reduce(1, :*)
+      @per_day += parts.values_at('BYHOUR', 'BYMINUTE', 'BYSECOND').compact
+                       .map { |list| list.split(',').size }.reduce(1, :*)
       raise Unexpandable, "over #{MAX_PER_DAY} times a day" if @per_day > MAX_PER_DAY
 
       until_value = parts.delete('UNTIL')
@@ -142,7 +144,8 @@ module ThunderbirdDesktop
     # @param line [IcalLine::Parsed] an +EXDATE+ or +RDATE+ line.
     # @return [Array<Array(Symbol, Time)>] +[:date | :time, wall]+ per value.
     def dates(line)
-      line.value.split(',').map { |value| date(value.split('/').first.to_s, line.params) } # a PERIOD counts by its start
+      # A PERIOD counts by its start.
+      line.value.split(',').map { |value| date(value.split('/').first.to_s, line.params) }
     end
 
     # @param value [String] +20261118+, +20261118T090000+ or +20261118T070000Z+.
@@ -172,7 +175,7 @@ module ThunderbirdDesktop
       case name
       when '', 'floating', 'UTC', 'Z' then nil
       when /\AGMT([+-])(\d{2})(\d{2})\z/ then (Regexp.last_match(1) == '-' ? -1 : 1) *
-                                              ((Regexp.last_match(2).to_i * 3600) + (Regexp.last_match(3).to_i * 60))
+        ((Regexp.last_match(2).to_i * 3600) + (Regexp.last_match(3).to_i * 60))
       else TZInfo::Timezone.get(name)
       end
     rescue TZInfo::InvalidTimezoneIdentifier
@@ -204,9 +207,9 @@ module ThunderbirdDesktop
       when Integer then Time.at(wall.to_i - zone).utc
       else
         begin
-          zone.local_to_utc(wall) { |periods| periods.first }.utc
+          zone.local_to_utc(wall, &:first).utc
         rescue TZInfo::PeriodNotFound
-          zone.local_to_utc(wall + 3600) { |periods| periods.first }.utc
+          zone.local_to_utc(wall + 3600, &:first).utc
         end
       end
     end

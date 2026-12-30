@@ -28,7 +28,8 @@ class Testbed
   #   @return [String] the user's
   # @!attribute [r] folders
   #   @return [Hash{String => Array<String>}] each folder's messages, oldest first
-  Account = Data.define(:address, :name, :folders)
+  class Account < Data.define(:address, :name, :folders)
+  end
 
   # Returns once the mail is downloaded, indexed and committed.
   #

@@ -87,7 +87,9 @@ class Testbed
           @pid = nil
           raise "Thunderbird exited:\n#{File.read(log)}"
         end
-        raise "no Marionette after 60 s:\n#{File.read(log)}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+          raise "no Marionette after 60 s:\n#{File.read(log)}"
+        end
 
         sleep 0.05
       end

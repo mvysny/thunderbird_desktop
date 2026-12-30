@@ -32,9 +32,11 @@ module ThunderbirdDesktop
   class Accounts
     # One of the user's own sending addresses.
     #
-    # * +email+ — +String+, as +prefs.js+ spells it.
-    # * +name+ — +String+, the display name; empty when unset.
-    Identity = Data.define(:email, :name)
+    # @!attribute [r] email
+    #   @return [String] as +prefs.js+ spells it
+    # @!attribute [r] name
+    #   @return [String] the display name; empty when unset
+    class Identity < Data.define(:email, :name); end
 
     # @return [Regexp] one +mail.server+ / +account+ / +identity+ pref line.
     PREF = /\Auser_pref\("mail\.(server|account|identity)\.(\w+)\.([^"]+)",\s*(.*)\);\s*\z/
@@ -141,6 +143,7 @@ module ThunderbirdDesktop
 
     private
 
+    # @param folder_uri [String, nil]
     # @return [String, nil] the +serverN+ owning +folder_uri+.
     def server_key(folder_uri)
       m = folder_uri.to_s.match(%r{\A(\w+)://([^@/]+)@([^/]+)/}) or return nil

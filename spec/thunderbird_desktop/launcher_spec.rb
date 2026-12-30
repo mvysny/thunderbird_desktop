@@ -13,7 +13,7 @@ describe ThunderbirdDesktop::Launcher do
   it 'spawns the resolvable binary with the argument' do
     seen = []
     Launcher.new(thunderbird_bin: '/bin/sh', # any resolvable executable
-                 spawn: ->(arg) { seen << arg; Status.new(0) }).launch('mailto:a@x.com')
+                 spawn: ->(arg) { Status.new(0).tap { seen << arg } }).launch('mailto:a@x.com')
     assert_equal ['mailto:a@x.com'], seen
   end
 

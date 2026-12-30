@@ -22,9 +22,11 @@ bundle install
 | `ruby`, `ruby-devel`, `rubygem-bundler`, `gcc`, `make`, `redhat-rpm-config` | Ruby 3.3 or newer, and building the gems that have C code |
 
 ```sh
-bundle exec rake        # specs on fixtures and the check of the docs; needs neither Thunderbird nor dovecot
+bundle exec rake        # specs on fixtures, rubocop, the signatures and the check of the docs; needs neither Thunderbird nor dovecot
 bundle exec rake live   # against the installed Thunderbird
 ```
+
+`rake` also rewrites `sig/thunderbird_desktop.rbs` from the YARD tags: commit it with the change, or CI fails.
 
 `rake live` stops and fails if `thunderbird`, `dovecot` or `setsid` is missing, and says what to install.
 It also refuses to run as root, as dovecot does. Marionette, for driving Thunderbird from a test, is part

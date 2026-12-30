@@ -80,7 +80,7 @@ module ThunderbirdDesktop
     #   @return [Boolean]
     # @!attribute [r] location
     #   @return [String, nil]
-    Hit = Data.define(:id, :title, :start, :finish, :start_tz, :finish_tz, :all_day, :recurring, :location) do
+    class Hit < Data.define(:id, :title, :start, :finish, :start_tz, :finish_tz, :all_day, :recurring, :location)
       # @return [Boolean] whether it takes whole days, not hours.
       def all_day? = all_day
 
@@ -88,15 +88,33 @@ module ThunderbirdDesktop
       def recurring? = recurring
     end
 
-    # One event in full. +id+ to +location+ are {Hit}'s.
+    # One event in full.
     #
+    # @!attribute [r] id
+    #   @return [String] {Hit#id}
+    # @!attribute [r] title
+    #   @return [String, nil]
+    # @!attribute [r] start
+    #   @return [Time, nil] {Hit#start}
+    # @!attribute [r] finish
+    #   @return [Time, nil] {Hit#finish}
+    # @!attribute [r] start_tz
+    #   @return [String, nil] {Hit#start_tz}
+    # @!attribute [r] finish_tz
+    #   @return [String, nil]
+    # @!attribute [r] all_day
+    #   @return [Boolean]
+    # @!attribute [r] recurring
+    #   @return [Boolean]
+    # @!attribute [r] location
+    #   @return [String, nil]
     # @!attribute [r] description
     #   @return [String, nil]
     # @!attribute [r] status
     #   @return [String, nil] iCalendar's, e.g. +"CONFIRMED"+
     # @!attribute [r] attendees
     #   @return [Array<IcalLine::Attendee>] the organizer first
-    Event = Data.define(*Hit.members, :description, :status, :attendees) do
+    class Event < Data.define(*Hit.members, :description, :status, :attendees)
       # @return [Boolean] whether it takes whole days, not hours.
       def all_day? = all_day
 
@@ -133,7 +151,9 @@ module ThunderbirdDesktop
     # @raise [UnsupportedSchema]
     # @raise [UnreadableDatabase]
     def schema_version
-      with_fresh_dbs { |dbs| dbs.filter_map { |db| db.get_first_value('SELECT version FROM cal_calendar_schema_version') }.max }
+      with_fresh_dbs do |dbs|
+        dbs.filter_map { |db| db.get_first_value('SELECT version FROM cal_calendar_schema_version') }.max
+      end
     end
 
     # Search events by title / description / location.
@@ -203,7 +223,7 @@ module ThunderbirdDesktop
       # are internal ranking keys (see #search_db), dropped from the shape.
       # From an +after+ the cap must cut the far end, not the days nearest it.
       order = after ? 1 : -1
-      series.sort_by { |h| [-h[:score], order * (h[:start]&.to_i || 0)] }
+      series.sort_by { |h| [-h[:score], order * h[:start].to_i] }
             .first(limit).map { |h| Hit.new(**h.except(:score, :phrase)) }
     end
 
@@ -265,6 +285,7 @@ module ThunderbirdDesktop
     private
 
     # @yieldparam dbs [Array<SQLite3::Database>] a current copy of each store.
+    # @yieldreturn [Object]
     # @return [Object] the block's value.
     # @raise [UnsupportedSchema]
     # @raise [UnreadableDatabase]
@@ -321,7 +342,10 @@ module ThunderbirdDesktop
     # forgiving mail search, a bare AND's "fewer hits" would read as "no such
     # event exists".
     #
+    # @param db [SQLite3::Database]
     # @param words [Array<String>] pre-folded query terms (empty ⇒ list all).
+    # @param after [Time, nil]
+    # @param before [Time, nil]
     # @param today [Time] local midnight, for {#current_of}.
     # @return [Array<Hash>] hits carrying +:score+/+:phrase+ (for {#search})
     #   and +:occurrence+ (for {#fold_series}); all dropped from the shape.
@@ -377,6 +401,8 @@ module ThunderbirdDesktop
     # @param hit [Hash] the master's hit (see {#search_db}).
     # @param cal_id [String]
     # @param series [Array(Hash, Hash)] from {#series_data}.
+    # @param after [Time, nil]
+    # @param before [Time, nil]
     # @return [Array<Hash>]
     def occurrences(hit, cal_id, series, after:, before:)
       return [] unless hit[:start]
@@ -422,9 +448,12 @@ module ThunderbirdDesktop
     # @return [Hash] the earliest on or after +today+, else the latest.
     def pick_current(hits, today)
       upcoming = hits.select { |h| h[:start] && h[:start] >= frame(h, today) }
-      upcoming.empty? ? hits.max_by { |h| h[:start]&.to_i || 0 } : upcoming.min_by { |h| h[:start] }
+      upcoming.empty? ? hits.max_by { |h| h[:start].to_i } : upcoming.min_by { |h| h[:start] }
     end
 
+    # @param hit [Hash] a master's (see {#search_db}).
+    # @param cal_id [String]
+    # @param series [Array(Hash, Hash)] from {#series_data}.
     # @return [Recurrence] the series of a master's hit.
     # @raise [Recurrence::Unexpandable]
     def recurrence(hit, cal_id, series)
@@ -432,6 +461,8 @@ module ThunderbirdDesktop
       Recurrence.new(start: hit[:start], tz: hit[:start_tz], lines: lines || [], overridden: overridden || Set.new)
     end
 
+    # @param hit [Hash]
+    # @param start [Time]
     # @return [Hash] +hit+ moved to +start+, keeping its duration.
     def starting_at(hit, start)
       duration = hit[:finish] - hit[:start] if hit[:finish]
@@ -467,11 +498,11 @@ module ThunderbirdDesktop
     # occurrences' original starts, keyed by +[cal_id, uid]+ — a UID alone
     # can repeat across calendars.
     #
+    # @param db [SQLite3::Database]
     # @param only [Array(String, String), nil] one +[cal_id, uid]+ to read
     #   instead of all.
-    # @return [Array(Hash{Array(String, String) => Array<String>},
-    #   Hash{Array(String, String) => Set<Integer>})] the +icalString+ lines,
-    #   and the +recurrence_id+s in epoch seconds.
+    # @return [Array(Hash{Array(String, String) => Array<String>}, Hash{Array(String, String) => Set<Integer>})]
+    #   the +icalString+ lines, and the +recurrence_id+s in epoch seconds.
     def series_data(db, only = nil)
       binds = only || []
       lines = {}
@@ -480,8 +511,8 @@ module ThunderbirdDesktop
         (lines[[cal_id, uid]] ||= []) << ical
       end
       overridden = {}
-      db.execute("SELECT cal_id, id, recurrence_id FROM cal_events WHERE recurrence_id IS NOT NULL#{' AND cal_id = ? AND id = ?' if only}",
-                 binds) do |cal_id, uid, rid|
+      db.execute('SELECT cal_id, id, recurrence_id FROM cal_events ' \
+                 "WHERE recurrence_id IS NOT NULL#{' AND cal_id = ? AND id = ?' if only}", binds) do |cal_id, uid, rid|
         (overridden[[cal_id, uid]] ||= Set.new) << (rid / 1_000_000)
       end
       [lines, overridden]
@@ -540,6 +571,7 @@ module ThunderbirdDesktop
     # One flat scan of the LOCATION/DESCRIPTION properties (vs. a correlated
     # subquery per event), indexed by event row for the Ruby-side match.
     #
+    # @param db [SQLite3::Database]
     # @return [Hash{Array(String, String, Integer) => Array(String, String)}]
     #   +[cal_id, id, recurrence_id] => [location, description]+.
     def searchable_text(db)
@@ -570,24 +602,32 @@ module ThunderbirdDesktop
     # (recurrence_id NULL) — the canonical guest list, not per-occurrence RSVP
     # overrides. Organizer(s) sort first, attendees keep file order.
     #
+    # @param db [SQLite3::Database]
+    # @param cal_id [String]
+    # @param event_id [String]
     # @return [Array<IcalLine::Attendee>] +[]+ for an event with no guests.
     def attendees(db, cal_id, event_id)
-      rows = db.execute('SELECT icalString FROM cal_attendees WHERE cal_id = ? AND item_id = ? AND recurrence_id IS NULL',
-                        [cal_id, event_id])
+      rows = db.execute('SELECT icalString FROM cal_attendees ' \
+                        'WHERE cal_id = ? AND item_id = ? AND recurrence_id IS NULL', [cal_id, event_id])
       people = rows.filter_map { |(ical)| IcalLine.attendee(ical) unless ical.to_s.strip.empty? }
       orgs, guests = people.partition(&:organizer?)
       orgs + guests
     end
 
+    # @param db [SQLite3::Database]
+    # @param cal_id [String]
+    # @param event_id [String]
     # @param recurrence_id [Integer, nil] the row's own; +nil+ for a master or
     #   a single event.
     # @return [Hash] +{location:, description:}+ of one +cal_events+ row.
     def properties(db, cal_id, event_id, recurrence_id)
-      props = db.execute('SELECT key, value FROM cal_properties WHERE cal_id = ? AND item_id = ? AND recurrence_id IS ?',
+      props = db.execute('SELECT key, value FROM cal_properties ' \
+                         'WHERE cal_id = ? AND item_id = ? AND recurrence_id IS ?',
                          [cal_id, event_id, recurrence_id]).to_h
       { location: props['LOCATION'], description: props['DESCRIPTION'] }
     end
 
+    # @param prtime_us [Integer, nil] PRTime microseconds since epoch.
     # @return [Time, nil]
     def to_time(prtime_us)
       return nil if prtime_us.nil? || prtime_us.to_i.zero?
@@ -595,6 +635,7 @@ module ThunderbirdDesktop
       Time.at(prtime_us / 1_000_000).utc
     end
 
+    # @param time [Time]
     # @return [Integer]
     def to_prtime(time) = (time.to_i * 1_000_000)
   end

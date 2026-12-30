@@ -42,6 +42,8 @@ module ThunderbirdDesktop
       # outside the class, so +Jon <jon@x>+ and a bare +jon@x+ (name
       # trailing) extract to the same +jon@x+. Commas/semicolons/quotes bound
       # it too, so it never swallows the next recipient or a nickname quote.
+      #
+      # @return [Regexp]
       EMAIL_RE = /[^\s<>,;"']+@[^\s<>,;"']+/
 
       # One candidate of {#resolve}.
@@ -56,7 +58,7 @@ module ThunderbirdDesktop
       #   @return [Integer] how many of those the user sent
       # @!attribute [r] score
       #   @return [Integer] what they are ranked by
-      Contact = Data.define(:address, :name, :count, :sent, :score)
+      class Contact < Data.define(:address, :name, :count, :sent, :score); end
 
       # @param gloda [Gloda] the mail store whose snapshot this queries.
       # @return [Contacts]

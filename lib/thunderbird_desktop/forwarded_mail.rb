@@ -12,11 +12,6 @@ module ThunderbirdDesktop
   #   fwd.attachments.map(&:name)       # => ["Lea_Mäkinen_CV.docx"]
   #   fwd.attachments[0].part.decoded   # the CV's bytes
   #
-  # * +mail+ — +Mail::Message+, for its headers.
-  # * +attachments+ — +Array<Attachment>+, in the order Gloda would list them.
-  # * +body_parts+ — +Array<Mail::Part>+, the plain-text and HTML leaves shown
-  #   as its text, in order.
-  #
   # == Implementation details
   #
   # The attachment list is what Gloda lists for the same mail at top level, so
@@ -25,7 +20,26 @@ module ThunderbirdDesktop
   # and odd-leaf shapes each top-level and forwarded (+design/thunderbird.md+
   # § "Mail: the Gloda index"), and pikuri's
   # +dev/testbed/compare-forwards+ re-checks them.
-  ForwardedMail = Data.define(:mail, :attachments, :body_parts) do
+  #
+  # @!attribute [r] mail
+  #   @return [::Mail::Message] for its headers
+  # @!attribute [r] attachments
+  #   @return [Array<ForwardedMail::Attachment>] in the order Gloda would list them
+  # @!attribute [r] body_parts
+  #   @return [Array<::Mail::Part>] the plain-text and HTML leaves shown as its
+  #     text, in order
+  class ForwardedMail < Data.define(:mail, :attachments, :body_parts)
+    # One attachment of a forwarded email.
+    #
+    # @!attribute [r] part
+    #   @return [::Mail::Part] its bytes via +part.decoded+
+    # @!attribute [r] name
+    #   @return [String] sender-authored; a nameless part is Gloda's
+    #     +"Part 1.5"+, after its part path
+    # @!attribute [r] content_type
+    #   @return [String] lowercased, from the part's own header
+    class Attachment < Data.define(:part, :name, :content_type); end
+
     # @param bytes [String] the +message/rfc822+ part's decoded body.
     # @return [ForwardedMail]
     def self.parse(bytes)
@@ -35,8 +49,8 @@ module ThunderbirdDesktop
           body_parts: leaves.filter_map { |part, _, kind| part if kind == :body })
     end
 
-    # @param mail [Mail::Message]
-    # @return [Array<Array(Mail::Part, String, Symbol)>] every leaf, its
+    # @param mail [::Mail::Message]
+    # @return [Array<Array(::Mail::Part, String, Symbol)>] every leaf, its
     #   part path and its {.kind}.
     def self.leaves(mail)
       out = []
@@ -45,23 +59,23 @@ module ThunderbirdDesktop
     end
     private_class_method :leaves
 
-    # @param part [Mail::Part]
+    # @param part [::Mail::Part]
     # @param path [String]
-    # @return [Attachment]
+    # @return [ForwardedMail::Attachment]
     def self.attachment(part, path)
-      ForwardedMail::Attachment.new(part:, name: part.filename || "Part #{path}",
-                                    content_type: (part.mime_type || 'text/plain').downcase)
+      Attachment.new(part:, name: part.filename || "Part #{path}",
+                     content_type: (part.mime_type || 'text/plain').downcase)
     end
     private_class_method :attachment
 
     # Yields every leaf part with its Gloda-style part path (+"1.2.2"+:
     # the root is +1+) and its {.kind}.
     #
-    # @param part [Mail::Message, Mail::Part]
+    # @param part [::Mail::Message, ::Mail::Part]
     # @param path [String]
     # @param related [Boolean] inside a +multipart/related+ subtree.
     # @param alternative [Boolean] a direct child of +multipart/alternative+.
-    # @yieldparam leaf [Mail::Part]
+    # @yieldparam leaf [::Mail::Part]
     # @yieldparam path [String]
     # @yieldparam kind [Symbol]
     # @return [void]
@@ -87,7 +101,7 @@ module ThunderbirdDesktop
     # text is one too (Gloda's "Part 1.5"), unless it is an +alternative+'s
     # rendition.
     #
-    # @param part [Mail::Part]
+    # @param part [::Mail::Part]
     # @param related [Boolean]
     # @param alternative [Boolean]
     # @return [Symbol] +:attachment+, +:body+ (text shown as the body) or
@@ -102,12 +116,4 @@ module ThunderbirdDesktop
     end
     private_class_method :kind
   end
-
-  # One attachment of a forwarded email.
-  #
-  # * +part+ — +Mail::Part+, its bytes via +part.decoded+.
-  # * +name+ — +String+, sender-authored; a nameless part is Gloda's
-  #   +"Part 1.5"+, after its part path.
-  # * +content_type+ — +String+, lowercased, from the part's own header.
-  ForwardedMail::Attachment = Data.define(:part, :name, :content_type)
 end

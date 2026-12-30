@@ -44,7 +44,8 @@ describe 'a mailbox the installed Thunderbird wrote' do
   it 'reads a message and its attachment' do
     message = @reader.mail.read('invoice-4471@kettle.example')
     assert_includes message.body, 'Dobrý deň, the invoice for the kettle is attached.'
-    assert_equal [['invoice-4471.pdf', 'application/pdf']], message.attachments.map { [_1.name, _1.content_type] }
+    listed = message.attachments.map { [_1.name, _1.content_type] }
+    assert_equal [['invoice-4471.pdf', 'application/pdf']], listed
     # From the message's stored copy, as Gloda keeps no attachment.
     assert_equal "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".b, @reader.mail.attachment(message.id, '1').bytes
   end

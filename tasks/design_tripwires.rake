@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 # Hooks the doc-layer checks into rake (the layout is described in AGENTS.md, "Design docs").
 # The bash script is the single implementation; this task only runs it.
 #

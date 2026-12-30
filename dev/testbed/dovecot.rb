@@ -112,6 +112,7 @@ class Testbed
     # @return [String]
     def config
       user = Etc.getpwuid(Process.uid).name
+      # rubocop:disable Style/FormatStringToken -- %{user} is dovecot's
       <<~CONF
         dovecot_config_version = 2.4.0
         dovecot_storage_version = 2.4.0
@@ -154,6 +155,7 @@ class Testbed
           }
         }
       CONF
+      # rubocop:enable Style/FormatStringToken
     end
   end
 end
