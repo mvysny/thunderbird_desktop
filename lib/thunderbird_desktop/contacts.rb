@@ -18,8 +18,9 @@ module ThunderbirdDesktop
   #
   # An address counts only in a mail whose people, by Gloda's own rows, include it
   # ({Gloda::People}). An author or somebody in +To+ is found by the name in the mail, or on
-  # the card they had then and have still, both in the decoded +c3author+ / +c4recipients+ columns. Those
-  # lack the +Cc+ and +Bcc+ people, who are found by the one name Gloda has for all their mails.
+  # the card they had then, if it can be told whose it is, both in the decoded +c3author+ /
+  # +c4recipients+ columns. Those lack the +Cc+ and +Bcc+ people, who are found by the one name
+  # Gloda has for all their mails.
   # Don't find the others by it: that of a mailing list can be its first poster's,
   # +Jon Snow via Dev+. Never go by +identities+ alone: it holds every author, so a domain
   # that only ever wrote to the user would count as known.
@@ -120,7 +121,7 @@ module ThunderbirdDesktop
 
       needles = terms.map { |term| fold(term) }
       found = @gloda.with_fresh_db(fts: true) do |db|
-        tally(written(db, terms, needles) + copied(db, needles))
+        tally(copied(db, needles).merge(written(db, terms, needles)))
       end
       raise EmptyIndex if found.empty? && @gloda.empty?
 
@@ -169,16 +170,17 @@ module ThunderbirdDesktop
       SQL
     end
 
-    # The authors and +To+ recipients whose name or address matches, each once per mail:
+    # The authors and +To+ recipients whose name or address matches, and a mail's only
+    # recipient also in +Cc+ or +Bcc+, whose name on a card is known too:
     #
-    #   written(db, %w[Mira], %w[mira])  # => [["mira@lumo.example", "Mira", "Mira Koskinen", 60]]
+    #   written(db, %w[Mira], %w[mira])  # => { [7, "mira@lumo.example"] => ["Mira", "Mira Koskinen", 60] }
     #
     # @param db [SQLite3::Database]
     # @param terms [Array<String>]
     # @param needles [Array<String>] the {#fold}ed terms.
-    # @return [Array<Array(String, String, String, Integer)>] address, name in the mail or on
-    #   their card (+""+ if none), the one Gloda has (likewise), and the folder's priority, of
-    #   the {SCAN} best matching mails.
+    # @return [Hash{Array(Integer, String) => Array(String, String, Integer)}] by mail and address
+    #   the name in the mail or on their card (+""+ if none), the one Gloda has (likewise), and the
+    #   folder's priority, of the {SCAN} best matching mails.
     def written(db, terms, needles)
       rows = db.execute(<<~SQL, [match_expr(terms), SCAN])
         SELECT m.id, c.c3author, c.c4recipients, fl.indexingPriority
@@ -191,23 +193,27 @@ module ThunderbirdDesktop
         LIMIT ?
       SQL
       mails = Gloda::People.of(db, rows.map(&:first))
-      rows.flat_map do |id, author, recipients, priority|
+      rows.each_with_object({}) do |(id, author, recipients, priority), all|
         people = mails[id]
         found = {}
-        found.update(extract(people.to_header(recipients), people.to, needles)) if match?(recipients, needles)
+        if match?(recipients, needles)
+          header = people.to_header(recipients)
+          found = extract(header, people.to, needles)
+          found.update(extract(header.with(text: ''), people.added - people.to, needles)) if people.added.one?
+        end
         found.update(extract(people.from_header(author), [people.author].compact, needles)) if match?(author, needles)
-        found.map { |address, names| [address, *names, priority] }
+        found.each { |address, names| all[[id, address]] = [*names, priority] }
       end
     end
 
     # Who is in a mail's +Cc+ or +Bcc+ but not in its +To+, once per mail:
     #
-    #   copied(db, %w[ilse])  # => [["ilse@berg.example", "", "Ilse Berg", 60]]
+    #   copied(db, %w[ilse])  # => { [7, "ilse@berg.example"] => ["", "Ilse Berg", 60] }
     #
     # @param db [SQLite3::Database]
     # @param needles [Array<String>] {#fold}ed query terms, which match as in {#extract},
     #   one of them a whole word, as FTS5 has it for the columns.
-    # @return [Array<Array(String, String, String, Integer)>] as {#written}, of the {SCAN} newest.
+    # @return [Hash{Array(Integer, String) => Array(String, String, Integer)}] as {#written}, of the {SCAN} newest.
     def copied(db, needles)
       people = db.execute(<<~SQL).to_h { |id, address, name| [id, [address, name]] }
         SELECT i.id, i.value, p.name FROM identities i LEFT JOIN contacts p ON p.id = i.contactID WHERE i.kind = 'email'
@@ -218,7 +224,7 @@ module ThunderbirdDesktop
         folded = fold("#{name} #{address}")
         needles.all? { |n| folded.include?(n) } && folded.scan(/[[:alnum:]]+/).intersect?(needles)
       end
-      return [] if people.empty?
+      return {} if people.empty?
 
       # By mail and not by person, or a mail to thousands would be read thousands of times.
       ids = JSON.generate(people.keys)
@@ -234,9 +240,9 @@ module ThunderbirdDesktop
             SELECT 1 FROM headers t WHERE t.messageID = m.id AND t.header = 'to' AND t.identityID = h.identityID)
         ORDER BY m.date DESC LIMIT ?
       SQL
-      rows.map do |id, priority|
+      rows.to_h do |id, priority, mail|
         address, name = people[id]
-        [address, '', name, priority]
+        [[mail, address], ['', name, priority]]
       end
     end
 
@@ -265,11 +271,11 @@ module ThunderbirdDesktop
 
     # Tally each address's appearances + Sent-folder appearances, and rank.
     #
-    # @param found [Array<Array(String, String, String, Integer)>] {#written} and {#copied}.
+    # @param found [Hash{Array(Integer, String) => Array(String, String, Integer)}] {#written} and {#copied}.
     # @return [Array<Contact>] ranked.
     def tally(found)
       agg = Hash.new { |h, k| h[k] = { address: k, names: Hash.new(0), count: 0, sent: 0 } }
-      found.each do |address, name, gloda_name, priority|
+      found.each do |(_, address), (name, gloda_name, priority)|
         rec = agg[address]
         rec[:count] += 1
         rec[:sent] += 1 if priority == SENT_PRIORITY

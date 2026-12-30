@@ -98,8 +98,8 @@ describe 'the people of a mail the installed Thunderbird indexed',
     @home = Dir.mktmpdir('thunderbird-live-')
     # Indexed only once the cards have changed.
     after = { 'afterwards' => { From: 'late@later.example', To: 'lena@later.example, rolf@renamed.example' },
-              'once more' => { To: 'lena@later.example' },
-              'again' => { From: 'eve@evil.example', To: 'rolf@renamed.example' },
+              'to her alone' => { To: 'lena@later.example' }, 'to her and me' => { To: "lena@later.example, #{me}" },
+              'only a Cc' => { Cc: 'lena@later.example' }, 'again' => { To: 'rolf@renamed.example' },
               'after the edit' => { To: 'lea@later.example' } }
     account = Testbed::Account.new(
       address: 'alex@novak.example', name: 'Alex Novak',
@@ -210,16 +210,17 @@ describe 'the people of a mail the installed Thunderbird indexed',
       assert_equal 'rolf@renamed.example', to('renamed card')
     end
 
-    it 'finds a recipient by the new name of a card in the mails that follow' do
+    # The mail to him alone, which is from the user: Gloda then has his old name again.
+    it 'finds the only recipient of a mail by the name that their card had then' do
       assert_equal [['rolf@renamed.example', 'Rolf Second', 1, 0]], people('second')
-      assert_empty people('rolf first') # not even in the mail from then, as Gloda no longer has it
+      assert_equal [['rolf@renamed.example', 'Rolf First', 1, 1]], people('rolf first')
       assert_equal [['rolf@renamed.example', 'Rolf Second', 3, 1]], people('rolf')
     end
 
     # Gloda takes no note of a new card of somebody it knows already, only of a change to it.
-    it "doesn't find a recipient by the name on a card added after their first mail, until it is edited" do
-      assert_empty people('virta')
-      assert_equal [['lena@later.example', nil, 3, 1]], people('lena')
+    it 'finds a recipient by the name on a card added after their first mail, but not in a mail to two' do
+      assert_equal [['lena@later.example', 'Lena Virta', 3, 0]], people('virta')
+      assert_equal [['lena@later.example', 'Lena Virta', 5, 1]], people('lena')
       assert_equal [['lea@later.example', 'Lea Edited', 1, 0]], people('edited')
       assert_equal [['lea@later.example', 'Lea Edited', 2, 1]], people('lea')
     end

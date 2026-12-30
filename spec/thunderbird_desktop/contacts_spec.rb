@@ -175,6 +175,32 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  it 'finds the only recipient of a mail by the name on a card that Gloda lacks, be it in a Cc' do
+    with_fake do |fake, contacts|
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      add = lambda do |text, **people|
+        fake.mail(from: me, subject: 'subj', folder: 'Sent', **people)
+        write(fake, 'c4recipients', text)
+      end
+      add['tomas@garden.example Tomas Berg', to: ['tomas@garden.example']]
+      add["#{me}, tomas@garden.example Tomas Berg", to: [me, 'tomas@garden.example']]
+      add["tomas@garden.example, #{me} Tomas Berg", to: ['tomas@garden.example', me]]
+      add["#{me} Tomas Berg", to: [me], cc: ['tomas@garden.example']]
+      add['undisclosed-recipients: ; Tomas Berg', to: [], cc: ['tomas@garden.example']]
+      add[' Tomas Berg', to: [], cc: ['tomas@garden.example']]
+      %w[berg tomas].each do |query|
+        assert_equal([['tomas@garden.example', 'Tomas Berg', 6, 6]],
+                     contacts.search(query:, limit: 9).hits.map { [_1.address, _1.name, _1.count, _1.sent] })
+      end
+      # What follows can be more of the header, and the user's.
+      ["tomas@garden.example, 'me@example.com' <me@example.com>", 'tomas@garden.example, me@example.com (Me)']
+        .each { |to| add["#{to} Tomas Koskinen", to: ['tomas@garden.example', me]] }
+      add["#{me}, tomas@garden.example, #{me} Tomas Koskinen", to: [me, 'tomas@garden.example']]
+      assert_empty contacts.search(query: 'koskinen', limit: 9).hits
+      assert_equal(['me@example.com'], contacts.search(query: 'me', limit: 9).hits.map(&:address))
+    end
+  end
+
   it "takes no address in a recipient's own name for a person of the mail" do
     { 'Ulla <ulla@old.example> <ulla@odd.example>' => 'ulla@odd.example',
       '"ulla@old.example" <ulla@odd.example>' => 'ulla@odd.example' }.each do |header, address|

@@ -541,7 +541,7 @@ module ThunderbirdDesktop
     # Gloda appends a space and a name for each person of {#added}, in that order: the one on
     # the card they had when it indexed the mail, or +undefined+ without a card. {Person#name}
     # is that name too, unless the card came or changed later. Then nothing tells whose name is
-    # where, and nobody of {#to} gets one.
+    # where, and nobody of {#to} gets one, unless the mail has only one recipient.
     # 
     # @!attribute [r] author
     #   @return [Person, nil] one of them, if there are several
@@ -2459,8 +2459,9 @@ module ThunderbirdDesktop
   # 
   # An address counts only in a mail whose people, by Gloda's own rows, include it
   # ({Gloda::People}). An author or somebody in +To+ is found by the name in the mail, or on
-  # the card they had then and have still, both in the decoded +c3author+ / +c4recipients+ columns. Those
-  # lack the +Cc+ and +Bcc+ people, who are found by the one name Gloda has for all their mails.
+  # the card they had then, if it can be told whose it is, both in the decoded +c3author+ /
+  # +c4recipients+ columns. Those lack the +Cc+ and +Bcc+ people, who are found by the one name
+  # Gloda has for all their mails.
   # Don't find the others by it: that of a mailing list can be its first poster's,
   # +Jon Snow via Dev+. Never go by +identities+ alone: it holds every author, so a domain
   # that only ever wrote to the user would count as known.
@@ -2524,9 +2525,10 @@ module ThunderbirdDesktop
     # _@return_ — whether a Sent-folder message has a recipient at exactly +domain+.
     def sent_to?: (SQLite3::Database db, String domain) -> bool
 
-    # The authors and +To+ recipients whose name or address matches, each once per mail:
+    # The authors and +To+ recipients whose name or address matches, and a mail's only
+    # recipient also in +Cc+ or +Bcc+, whose name on a card is known too:
     # 
-    #   written(db, %w[Mira], %w[mira])  # => [["mira@lumo.example", "Mira", "Mira Koskinen", 60]]
+    #   written(db, %w[Mira], %w[mira])  # => { [7, "mira@lumo.example"] => ["Mira", "Mira Koskinen", 60] }
     # 
     # _@param_ `db`
     # 
@@ -2534,21 +2536,21 @@ module ThunderbirdDesktop
     # 
     # _@param_ `needles` — the {#fold}ed terms.
     # 
-    # _@return_ — address, name in the mail or on
-    # their card (+""+ if none), the one Gloda has (likewise), and the folder's priority, of
-    # the {SCAN} best matching mails.
-    def written: (SQLite3::Database db, ::Array[String] terms, ::Array[String] needles) -> ::Array[[String, String, String, Integer]]
+    # _@return_ — by mail and address
+    # the name in the mail or on their card (+""+ if none), the one Gloda has (likewise), and the
+    # folder's priority, of the {SCAN} best matching mails.
+    def written: (SQLite3::Database db, ::Array[String] terms, ::Array[String] needles) -> ::Hash[[Integer, String], [String, String, Integer]]
 
     # Who is in a mail's +Cc+ or +Bcc+ but not in its +To+, once per mail:
     # 
-    #   copied(db, %w[ilse])  # => [["ilse@berg.example", "", "Ilse Berg", 60]]
+    #   copied(db, %w[ilse])  # => { [7, "ilse@berg.example"] => ["", "Ilse Berg", 60] }
     # 
     # _@param_ `db`
     # 
     # _@param_ `needles` — {#fold}ed query terms, which match as in {#extract}, one of them a whole word, as FTS5 has it for the columns.
     # 
     # _@return_ — as {#written}, of the {SCAN} newest.
-    def copied: (SQLite3::Database db, ::Array[String] needles) -> ::Array[[String, String, String, Integer]]
+    def copied: (SQLite3::Database db, ::Array[String] needles) -> ::Hash[[Integer, String], [String, String, Integer]]
 
     # Whether a mail can be sent to what Gloda has for an address. Of a broken header it has the
     # +Recipients+ of +To: Recipients+, +info@acme.example acme+, or +"bob bob"@x.example+ of
@@ -2572,7 +2574,7 @@ module ThunderbirdDesktop
     # _@param_ `found` — {#written} and {#copied}.
     # 
     # _@return_ — ranked.
-    def tally: (::Array[[String, String, String, Integer]] found) -> ::Array[Contact]
+    def tally: (::Hash[[Integer, String], [String, String, Integer]] found) -> ::Array[Contact]
 
     # The people of a header who match *all* query terms, by their {#entries entry} in it, or
     # their address, and the name on their card.

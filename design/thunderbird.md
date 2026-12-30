@@ -197,8 +197,9 @@ So search only when the file exists *and* the setting isn't known to be off
   changes nothing until it is edited, but the columns of the mails that follow have its name. Without a card it is
   the name in the first mail with the address, a stranger's maybe, or else the address. A mailing list that rewrites
   `From` is called after its first poster, `Jon Snow via Dev`. So somebody in `To` is found only by the names in
-  `c4recipients`, where `undefined` tells who had no card then, and by those on cards only if all of them there are
-  what `contacts` has now: else nothing tells where a name ends and the next one's starts (same spec, both versions).
+  `c4recipients`, where `undefined` tells who had no card then. The one on a card counts if the mail has only one
+  recipient, or if all of them there are what `contacts` has now: else nothing tells where a name ends and the next
+  one's starts (same spec, both versions).
 - **Odd headers leave odd people.** `To: Recipients` gives the address `Recipients`, `Bob bob@x.example` gives
   `"bob bob"@x.example`, and an unencoded `jörg@bücher.example` has U+FFFD for its `ö` and `ü`. An empty group gives
   nobody, and `<mailto:bob@x.example>` gives `bob@x.example` (same spec, both versions).
