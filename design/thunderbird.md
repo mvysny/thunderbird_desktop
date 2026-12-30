@@ -201,9 +201,17 @@ So search only when the file exists *and* the setting isn't known to be off
   `c4recipients`, where `undefined` tells who had no card then. The one on a card counts if the mail has only one
   recipient, or if all of them there are what `contacts` has now: else nothing tells where a name ends and the next
   one's starts (same spec, both versions).
+- **A mail can have the old names of a deleted one.** For a mail with the `Message-ID` of one that was just deleted,
+  Gloda takes over that row: `jsonAttributes` and the body are the new mail's, `c3author` and `c4recipients` stay the
+  old one's (`GlodaDatastore.sys.mjs`; seen when a mail in Drafts was replaced by one in Sent with other recipients,
+  162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-31). Thunderbird's own drafts get a new `Message-ID` each time they are
+  saved or sent (162.0-1.fc45), so it takes another program that keeps it. A name after an `undefined` is then
+  nobody's, but nothing tells that a `Bcc` was changed from Tomas to Bea: she is found by the name on his card.
 - **Odd headers leave odd people.** `To: Recipients` gives the address `Recipients`, `Bob bob@x.example` gives
   `"bob bob"@x.example`, and an unencoded `jörg@bücher.example` has U+FFFD for its `ö` and `ü`. An empty group gives
-  nobody, and `<mailto:bob@x.example>` gives `bob@x.example` (same spec, both versions).
+  nobody, and `<mailto:bob@x.example>` gives `bob@x.example` (same spec, both versions). Letters beyond Latin-1 become
+  others: `jaša@odd.example` is `jaaa@odd.example` there, `łukasz@…` is `bukasz@…` (162.0-1.fc45 and Debian's 153.7.0
+  ESR, 2026-12-31). So the contact search may not find such a person, or give the wrong address.
 - **A comma inside a name isn't always quoted there.** `"Koskinen, Mira" <…>` keeps its quotes, but the same
   name sent as an encoded word (`=?UTF-8?Q?Koskinen=2C_Mira?=`) is stored as `Koskinen, Mira <…>`, so the
   columns can't be split at commas alone (162.0-1.fc45, over IMAP, 2026-12-30).

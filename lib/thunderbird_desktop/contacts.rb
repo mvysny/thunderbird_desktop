@@ -162,11 +162,11 @@ module ThunderbirdDesktop
     # @param domain [String] a lowercased bare domain.
     # @return [Boolean] whether a Sent-folder message has a recipient at exactly +domain+.
     def sent_to?(db, domain)
+      # The IN has SQLite pass over a received mail before it looks for the header, or one to thousands takes seconds.
       !db.get_first_value(<<~SQL, ["@#{domain}", "@#{domain}", SENT_PRIORITY]).nil?
-        SELECT 1 FROM recipients r
-        JOIN messages m ON m.id = r.messageID
-        JOIN folderLocations fl ON fl.id = m.folderID
-        WHERE substr(r.address, -length(?)) = ? AND fl.indexingPriority = ? AND m.deleted = 0 LIMIT 1
+        SELECT 1 FROM recipients WHERE substr(address, -length(?)) = ? AND messageID IN (
+          SELECT m.id FROM messages m JOIN folderLocations fl ON fl.id = m.folderID
+          WHERE fl.indexingPriority = ? AND m.deleted = 0) LIMIT 1
       SQL
     end
 

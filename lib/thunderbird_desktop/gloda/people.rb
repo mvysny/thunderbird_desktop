@@ -48,10 +48,11 @@ module ThunderbirdDesktop
       ATTRIBUTES = %w[from to recipients].freeze
       private_constant :ATTRIBUTES
 
-      # An address in a {.plain} header, and what closes it.
+      # An address in a {.plain} header, and what closes it. That of
+      # <tt>'bob@x.example' <bob@x.example></tt> is one.
       #
       # @return [Regexp]
-      ADDRESS = /(?<![^\s<>,;:()"'])([^\s<>,;:()"'][^\s<>,;:()"]*@[^\s<>,;:()"']+)[>"',;)]*/
+      ADDRESS = /(?<![^\s<>,;:()"'])([^\s<>,;:()"'][^\s<>,;:()"]*@[^\s<>,;:()"']+)(?:["']\s+<\1(?=>))?[>"',;)]*/
       private_constant :ADDRESS
 
       # @param db [SQLite3::Database] {Gloda#with_fresh_db}'s.
@@ -97,8 +98,11 @@ module ThunderbirdDesktop
         return header if header
 
         text = up_to_last(cell)
-        # What follows is the name of the only one, unless it looks like more of the header.
-        name = cell.delete_prefix(text)[/\A [[:alnum:]].*/m] if text && added.one? && !text.end_with?(',')
+        # What follows is the name of the only one, unless it looks like more of the header, or like the names
+        # of more people, which are another mail's (design/thunderbird.md).
+        if text && added.one? && !text.end_with?(',')
+          name = cell.delete_prefix(text)[/\A (?!undefined\b)[[:alnum:]].*/m]
+        end
         Header.new(text:, cards: name ? { added.first.address => name.strip } : {})
       end
 

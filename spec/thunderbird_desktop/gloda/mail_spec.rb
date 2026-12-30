@@ -157,6 +157,9 @@ describe ThunderbirdDesktop::Gloda::Mail do
       '<> undefined' => ['<>', 'null'],
       'ann@x.example, bob@x.example, Ann <ann@x.example> Ann Lee undefined' =>
         ['ann@x.example, bob@x.example,', 'ann@x.example', 'bob@x.example'],
+      "'ann@x.example' <ann@x.example> Ann Lee" => ["'ann@x.example' <ann@x.example>", 'ann@x.example'],
+      "'ann@x.example' <ann@x.example>, bob@x.example Ann Lee undefined" =>
+        ["'ann@x.example' <ann@x.example>, bob@x.example", 'ann@x.example', 'bob@x.example'],
       'ann@x.example (Ann (work) Lee) Lee, Ann' => ['ann@x.example', 'ann@x.example'] }
       .each do |text, (shown, *to)|
         with_mail do |mail, fake|
@@ -165,6 +168,17 @@ describe ThunderbirdDesktop::Gloda::Mail do
           assert_equal [shown] * 2, [mail.search(query: 'odd', limit: 1).first.to, mail.read('odd@x').to]
         end
       end
+  end
+
+  it 'looks for a recipient in a mail to thousands in no time' do
+    with_mail do |mail, fake|
+      to, cc = %w[a b].map { |name| Array.new(5000) { "#{name}#{_1}@evil.example" } }
+      fake.mail(id: 'many@x', from: 'eve@evil.example', to:, cc:, subject: 'Many')
+      mail.search(query: '', limit: 1) # copies the index
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_equal %w[many@x], mail.search(query: '', limit: 9, to: 'evil').map(&:id)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    end
   end
 
   it 'shows and finds a mail whose people the index lacks' do

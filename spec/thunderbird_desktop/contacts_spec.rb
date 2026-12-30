@@ -185,19 +185,57 @@ describe ThunderbirdDesktop::Contacts do
       add['tomas@garden.example Tomas Berg', to: ['tomas@garden.example']]
       add["#{me}, tomas@garden.example Tomas Berg", to: [me, 'tomas@garden.example']]
       add["tomas@garden.example, #{me} Tomas Berg", to: ['tomas@garden.example', me]]
+      add["tomas@garden.example, 'me@example.com' <me@example.com> Tomas Berg", to: ['tomas@garden.example', me]]
       add["#{me} Tomas Berg", to: [me], cc: ['tomas@garden.example']]
       add['undisclosed-recipients: ; Tomas Berg', to: [], cc: ['tomas@garden.example']]
       add[' Tomas Berg', to: [], cc: ['tomas@garden.example']]
       %w[berg tomas].each do |query|
-        assert_equal([['tomas@garden.example', 'Tomas Berg', 6, 6]],
+        assert_equal([['tomas@garden.example', 'Tomas Berg', 7, 7]],
                      contacts.search(query:, limit: 9).hits.map { [_1.address, _1.name, _1.count, _1.sent] })
       end
       # What follows can be more of the header, and the user's.
-      ["tomas@garden.example, 'me@example.com' <me@example.com>", 'tomas@garden.example, me@example.com (Me)']
-        .each { |to| add["#{to} Tomas Koskinen", to: ['tomas@garden.example', me]] }
+      add['tomas@garden.example, me@example.com (Me) Tomas Koskinen', to: ['tomas@garden.example', me]]
       add["#{me}, tomas@garden.example, #{me} Tomas Koskinen", to: [me, 'tomas@garden.example']]
       assert_empty contacts.search(query: 'koskinen', limit: 9).hits
       assert_equal(['me@example.com'], contacts.search(query: 'me', limit: 9).hits.map(&:address))
+    end
+  end
+
+  it 'finds the only recipient by their card after an address that is in quotes too' do
+    with_fake do |fake, contacts|
+      { "'ann@x.example' <ann@x.example> Ann Lee" => 'ann@x.example',
+        '"bob@x.example" <Bob@x.example> Bob Lee' => 'bob@x.example' }.each do |text, address|
+        fake.mail(from: 'eve@x.example', to: [address], subject: 'subj')
+        write(fake, 'c4recipients', text)
+      end
+      assert_equal %w[ann@x.example bob@x.example], contacts.search(query: 'lee', limit: 9).hits.map(&:address)
+    end
+  end
+
+  # As in the row of a deleted mail that Gloda reused for another with its Message-ID.
+  it 'gives the only recipient of a mail no names of more people' do
+    with_fake do |fake, contacts|
+      fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, to: ['xen@x.example'], subject: 'subj',
+                folder: 'Sent')
+      write(fake, 'c4recipients', 'xen@x.example undefined Tomas Berg')
+      %w[berg undefined].each { |query| assert_empty contacts.search(query:, limit: 9).hits }
+      assert_equal([['xen@x.example', nil]],
+                   contacts.search(query: 'xen', limit: 9).hits.map { [_1.address, _1.name] })
+    end
+  end
+
+  # What Gloda has of odd headers, by spec/live/people_spec.rb.
+  it 'finds nobody a mail can\'t be sent to, in To or Cc' do
+    with_fake do |fake, contacts|
+      { 'Recipients' => 'Recipients', 'Bill bill@odd.example' => '"bill bill"@odd.example',
+        'jörg@odd.example' => "j\uFFFDrg@odd.example" }.each do |header, person|
+        fake.mail(from: 'eve@x.example', cc: [person], subject: 'subj')
+        fake.mail(from: 'eve@x.example', to: [person], subject: 'subj')
+        write(fake, 'c4recipients', "#{header} undefined")
+      end
+      %w[recipients bill].each { |query| assert_empty contacts.search(query:, limit: 9).hits, query }
+      assert_equal([['jörg@odd.example', 1]], # from the To
+                   contacts.search(query: 'odd', limit: 9).hits.map { [_1.address, _1.count] })
     end
   end
 
@@ -428,6 +466,19 @@ describe ThunderbirdDesktop::Contacts do
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     assert_equal ['b@x.example'], found_in(cell, 'b')['b'].map(&:first)
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
+  it 'looks through a mail to thousands for a domain in no time' do
+    with_fake do |fake, contacts|
+      to, cc = %w[a b].map { |name| Array.new(5000) { "#{name}#{_1}@evil.example" } }
+      fake.mail(from: 'eve@evil.example', to:, cc:, subject: 'subj')
+      fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, to: ['ann@x.example'], subject: 'subj',
+                folder: 'Sent')
+      contacts.domains_sent_to(['y.example']) # copies the index
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_equal ['x.example'], contacts.domains_sent_to(['evil.example', 'x.example'])
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    end
   end
 
   it 'takes a query in any encoding' do

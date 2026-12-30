@@ -335,10 +335,18 @@ module ThunderbirdDesktop
       def add_recipient(clauses, binds, needle)
         return if needle.nil? || needle.to_s.empty?
 
-        # The column has a +To+ name as this mail wrote it, the view the one Gloda has, of +Cc+ and +Bcc+ too.
+        # The column has a +To+ name as this mail wrote it, the rows the one Gloda has, of +Cc+ and +Bcc+ too.
+        # By mail and not by person, or a mail to thousands would be read thousands of times.
         clauses << <<~SQL
-          (instr(casefold(c.c4recipients), ?) > 0 OR m.id IN
-            (SELECT messageID FROM recipients WHERE instr(casefold(coalesce(name, '') || ' <' || address || '>'), ?) > 0))
+          (instr(casefold(c.c4recipients), ?) > 0 OR m.id IN (
+            WITH people AS MATERIALIZED (
+              SELECT i.id FROM identities i LEFT JOIN contacts p ON p.id = i.contactID
+              WHERE i.kind = 'email' AND instr(casefold(coalesce(p.name, '') || ' <' || i.value || '>'), ?) > 0)
+            SELECT h.messageID
+            FROM (SELECT DISTINCT messageID FROM messageAttributes WHERE value IN people AND attributeID =
+              (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'involves')) r
+            CROSS JOIN headers h ON h.messageID = r.messageID
+            WHERE h.header IN ('to', 'cc', 'bcc') AND h.identityID IN people))
         SQL
         binds.push(*[Gloda.casefold(needle.to_s)] * 2)
       end
