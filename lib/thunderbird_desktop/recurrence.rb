@@ -168,6 +168,8 @@ module ThunderbirdDesktop
       return [:time, wall] if tzid.nil? || tzid == @tz
 
       [:time, wall_of(instant_of(wall, zone(tzid)), @zone)]
+    rescue ArgumentError # Time.utc's, for a month 13 or an hour 99
+      raise Unexpandable, 'unreadable date'
     end
 
     # @param name [String]

@@ -403,7 +403,8 @@ describe ThunderbirdDesktop::Calendar do
                  'count' => ['UTC', "RRULE:FREQ=DAILY;COUNT=5000 #{hostile}"],
                  'rule' => ['UTC', "RRULE:FREQ=DAILY;BYDAY=#{hostile}"],
                  'until' => ['UTC', "RRULE:FREQ=DAILY;UNTIL=#{hostile}"],
-                 'date' => ['UTC', "EXDATE:#{hostile}"], 'line' => ['UTC', "#{hostile}:x"] }
+                 'date' => ['UTC', "EXDATE:#{hostile}"], 'month 13' => ['UTC', 'EXDATE:20261399'],
+                 'line' => ['UTC', "#{hostile}:x"] }
       SQLite3::Database.new(File.join(dir, 'cache.sqlite')) do |db|
         series.each do |name, (tz, line)|
           uid = "#{name} #{hostile}"
@@ -416,7 +417,7 @@ describe ThunderbirdDesktop::Calendar do
       warnings = -> { log.string.scan(/not expanding a recurring event in calendar c1: (.*)/).flatten.sort }
       expected = ['COUNT over 1000', 'FREQ is none of DAILY, WEEKLY, MONTHLY, YEARLY',
                   'a line other than RRULE, EXDATE and RDATE', 'unknown time zone', 'unreadable RRULE',
-                  'unreadable date', 'unreadable date']
+                  'unreadable date', 'unreadable date', 'unreadable date']
       # With a range every occurrence is worked out, without one the current one: two places that log.
       assert_equal series.size, cal.search(query: 'trap', limit: 50, after: E4 - 1, before: E4 + 1).size
       assert_equal expected, warnings.call
