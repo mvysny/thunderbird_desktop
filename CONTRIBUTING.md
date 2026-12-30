@@ -52,7 +52,7 @@ CI=1 bundle exec rake live
 
 CI runs the live specs on Flathub's two Thunderbirds too, the latest and the latest ESR. Here they are safe
 beside your own Thunderbird, a Flatpak included: a Flatpak follows `HOME`, so it gets a throwaway one, as
-Fedora's package does. Once, about 1.3 GB on disk with the runtime they share:
+Fedora's package does. Once, about 2 GB on disk with the runtime they share:
 
 ```sh
 sudo dnf install flatpak dovecot        # Ubuntu: sudo apt install flatpak dovecot-imapd
@@ -65,8 +65,8 @@ bundle exec rake live:flatpak                                        # both, at 
 THUNDERBIRD_FLATPAK=org.mozilla.thunderbird_esr bundle exec rake live   # one
 ```
 
-`flatpak update --user` gets the newest, which is what CI tests. Tried on Ubuntu 26.04 (2026-12-30, with
-3 GB of memory).
+`flatpak update --user` gets the newest, which is what CI tests. Tried on Fedora 45, and on Ubuntu 26.04 with
+3 GB of memory (2026-12-30).
 
 ## Releasing
 
