@@ -3771,7 +3771,7 @@ module ThunderbirdDesktop
   # which decodes the RFC 2047 headers and charsets:
   # 
   #   fwd = ForwardedMail.parse(part.decoded)
-  #   fwd.mail.subject                  # => "Application: junior developer"
+  #   fwd.subject                       # => "Application: junior developer"
   #   fwd.attachments.map(&:name)       # => ["Lea_Mäkinen_CV.docx"]
   #   fwd.attachments[0].part.decoded   # the CV's bytes
   # 
@@ -3785,7 +3785,7 @@ module ThunderbirdDesktop
   # in a folder and forwarded, and compares the two lists.
   # 
   # @!attribute [r] mail
-  #   @return [::Mail::Message] for its headers
+  #   @return [::Mail::Message] for its headers, the {#subject} aside
   # @!attribute [r] attachments
   #   @return [Array<ForwardedMail::Attachment>] in the order Gloda would list them
   # @!attribute [r] body_parts
@@ -3802,6 +3802,15 @@ module ThunderbirdDesktop
 
     # _@param_ `bytes` — the +message/rfc822+ part's decoded body.
     def self.parse: (String bytes) -> ForwardedMail
+
+    # The subject as valid UTF-8, whatever the sender put there. +mail.subject+ raises an
+    # +Encoding::CompatibilityError+ for one that has an encoded word beside raw Latin-1:
+    # 
+    #   # Subject: =?UTF-8?Q?Fakt=C3=BAra?= za \xE8aj
+    #   fwd.subject  # => "Faktúra za \uFFFDaj"
+    # 
+    # _@return_ — +nil+ if the mail has none.
+    def subject: () -> String?
 
     # _@param_ `mail`
     # 
@@ -3835,6 +3844,19 @@ module ThunderbirdDesktop
     # 
     # _@return_ — +"Lunch on Friday.eml"+ or +"ForwardedMessage.eml"+.
     def self.mail_name: (::Mail::Part part) -> String
+
+    # A header's text with its encoded words decoded, each on its own: one that the +mail+ gem
+    # can't decode stays as sent, and spoils no other.
+    # 
+    # _@param_ `raw` — as sent.
+    # 
+    # _@return_ — valid UTF-8.
+    def self.decode: (String raw) -> String
+
+    # _@param_ `text` — with one encoded word at most, or several of one charset.
+    # 
+    # _@return_ — valid UTF-8.
+    def self.decode_word: (String text) -> String
 
     # Yields every leaf part with its Gloda-style part path (+"1.2.2"+:
     # the root is +1+) and its {.kind}.
@@ -3941,7 +3963,7 @@ module ThunderbirdDesktop
     # _@return_ — whether its +Content-Disposition+ says so.
     def self.attached?: (::Mail::Part part) -> bool
 
-    # _@return_ — for its headers
+    # _@return_ — for its headers, the {#subject} aside
     attr_reader mail: ::Mail::Message
 
     # _@return_ — in the order Gloda would list them
