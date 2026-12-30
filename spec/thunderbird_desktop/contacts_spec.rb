@@ -136,6 +136,11 @@ describe ThunderbirdDesktop::Contacts do
       write(fake, 'c4recipients', 'Koskinen <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined')
       assert_empty contacts.search(query: 'mira koskinen tomas', limit: 9).hits
       assert_equal(['mira@lumo.example'], contacts.search(query: 'mira', limit: 9).hits.map(&:address))
+      # Nor another one of that mail, whose card Gloda knows.
+      fake.mail(from: 'eve@x.example', to: ['Bob Lee <bob@x.example>', 'ann@x.example'], subject: 'subj')
+      write(fake, 'c4recipients', 'bob@x.example, ann@x.example Bob Lee Ann Berg')
+      %w[lee berg].each { |query| assert_empty contacts.search(query:, limit: 9).hits }
+      assert_equal([1, 1], %w[bob ann].map { |query| contacts.search(query:, limit: 9).hits.first.count })
     end
   end
 
@@ -167,24 +172,6 @@ describe ThunderbirdDesktop::Contacts do
       fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 'hi')
       assert_equal ['Jon Snow'], name['jon']
       assert_equal([3], contacts.search(query: 'boss', limit: 9).hits.map(&:count)) # those in the Cc
-    end
-  end
-
-  it 'finds a recipient by the name on a card added after their first mail' do
-    with_fake do |fake, contacts|
-      found = ->(query) { contacts.search(query:, limit: 9).hits.map { [_1.address, _1.name, _1.count] } }
-      2.times { fake.mail(from: 'eve@x.example', to: ['tomas@garden.example'], subject: 'x') }
-      write(fake, 'c4recipients', 'tomas@garden.example Tomas Berg')
-      assert_equal [['tomas@garden.example', 'Tomas Berg', 1]], found['berg']
-      fake.mail(from: 'eve@x.example', to: ['Ann <ann@x.example>', 'mira@lumo.example'], cc: ['bob@x.example'],
-                subject: 'x')
-      write(fake, 'c4recipients', 'Ann <ann@x.example>, mira@lumo.example undefined Mira Koskinen undefined')
-      assert_equal [['mira@lumo.example', 'Mira Koskinen', 1]], found['koskinen']
-      # Gloda knows Ann by a part of the name on her card, so nothing tells where it ends.
-      ['Ann Lee Mira Koskinen undefined', 'Lee Ann Mira Koskinen undefined'].each do |names|
-        write(fake, 'c4recipients', "Ann <ann@x.example>, mira@lumo.example #{names}")
-        assert_empty found['koskinen'] + found['lee']
-      end
     end
   end
 
@@ -255,7 +242,9 @@ describe ThunderbirdDesktop::Contacts do
   end
 
   it "finds an author without a name in the mail by their card's, whole" do
-    with_authors('salo@inbox.example Salo, Juha', 'Ann <ann@x.example>, Beth <beth@x.example> undefined') do |contacts|
+    with_fake do |fake, contacts|
+      insert_authors(fake, 'Ann <ann@x.example>, Beth <beth@x.example> undefined', 'salo@inbox.example Salo, Juha')
+      add_card(fake, 'salo@inbox.example', 'Salo, Juha')
       assert_equal([['salo@inbox.example', 'Salo, Juha']],
                    contacts.search(query: 'juha', limit: 5).hits.map { [_1.address, _1.name] })
       assert_empty contacts.search(query: 'beth', limit: 5).hits # nor Ann

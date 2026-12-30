@@ -19,7 +19,8 @@ module ThunderbirdDesktop
     #
     # Gloda appends a space and a name for each person of {#added}, in that order: the one on
     # the card they had when it indexed the mail, or +undefined+ without a card. {Person#name}
-    # is that name too, unless the card came or changed later.
+    # is that name too, unless the card came or changed later. Then nothing tells whose name is
+    # where, and nobody of {#to} gets one.
     #
     # @!attribute [r] author
     #   @return [Person, nil] one of them, if there are several
@@ -38,33 +39,20 @@ module ThunderbirdDesktop
       # What Gloda's text of a header says.
       #
       # @!attribute [r] text
-      #   @return [String] the header, for showing. Where its end can't be told, a part of a
-      #     name from the address book may follow.
-      # @!attribute [r] certain
-      #   @return [String] as much of it as has no such name, for finding people
+      #   @return [String, nil] the header; +nil+ if nothing tells where it ends
       # @!attribute [r] cards
       #   @return [Hash{String => String}] the names in the address book by {Person#address}
-      class Header < Data.define(:text, :certain, :cards); end
+      class Header < Data.define(:text, :cards); end
 
       # @return [Array<String>] the attributes that hold them, in +messages.jsonAttributes+.
       ATTRIBUTES = %w[from to recipients].freeze
       private_constant :ATTRIBUTES
 
-      # What may follow an address: +>+, a quote, a separator.
+      # An address in a {.plain} header, and what closes it.
       #
       # @return [Regexp]
-      CLOSING = /[>"',;)\]]*(?:\s+[>,;])?/
-      private_constant :CLOSING
-
-      # The +(Bob (work) Lee)+ after an address.
-      #
-      # @return [Regexp]
-      COMMENT = /(?:\s*+\((?>[^()]|\([^()]*\))*+\);?)?/
-      private_constant :COMMENT
-
-      # @return [Integer] how many people a header's end is looked for by, each of them in the whole text.
-      MANY = 1000
-      private_constant :MANY
+      ADDRESS = /(?<![^\s<>,;:()"'])([^\s<>,;:()"'][^\s<>,;:()"]*@[^\s<>,;:()"']+)[>"',;)]*/
+      private_constant :ADDRESS
 
       # @param db [SQLite3::Database] {Gloda#with_fresh_db}'s.
       # @param ids [Array<Integer>] of +messages+.
@@ -103,116 +91,57 @@ module ThunderbirdDesktop
       def self.plain(text) = text.downcase(:ascii).tr("^\0-\x7F", '?')
 
       # @param cell [String] the mail's +c4recipients+.
-      # @return [Header] of +To+; all +""+ if the mail has none.
-      def to_header(cell) = header(cell, to, added)
+      # @return [Header] of +To+; its text is +""+ if the mail has none.
+      def to_header(cell) = known(cell, to, added) || Header.new(text: up_to_last(cell), cards: {})
 
       # @param cell [String] the mail's +c3author+.
-      # @return [Header] of +From+.
-      def from_header(cell) = header(cell, [author].compact, [author].compact)
+      # @return [Header] of +From+; a card we don't know stays in the text, as it can only be the author's.
+      def from_header(cell) = known(cell, [author].compact, [author].compact) || Header.new(text: cell, cards: {})
 
       private
 
       # @param cell [String]
       # @param people [Array<Person>] those in the header.
-      # @param added [Array<Person>] those whose names may follow it.
-      # @return [Header]
-      def header(cell, people, added)
-        rest, names = take_off(cell, added)
-        # A part of a card's name is left if we know only another part of it.
-        if names.size == added.size && (names.none? || header?(rest, people))
-          return Header.new(text: rest, certain: rest, cards: added.map(&:address).zip(names).to_h.compact)
+      # @param added [Array<Person>] those whose names follow it; nobody for a mail whose people the index lacks.
+      # @return [Header, nil] +nil+ if one of the names isn't what we know.
+      def known(cell, people, added)
+        text = cell.dup
+        names = added.reverse.map do |person|
+          ['undefined', person.name, ''].find { |name| text.delete_suffix!(" #{name}") }
         end
+        return unless names.all?
 
-        first, last = ends(cell, people)
-        return Header.new(text: rest, certain: '', cards: {}) unless last
-
-        certain = cell[0, first]
-        # After a separator it is more of the header.
-        cards = first == last && !certain.match?(/[,;]\z/) ? some_cards(cell[last..], added) : {}
-        Header.new(text: cell[0, last], certain:, cards:)
-      end
-
-      # Takes the names off the end of a text, the last person's first, until one isn't what we know.
-      #
-      #   take_off('mira@x.example undefined Bob Lee', [mira, bob])  # => ["mira@x.example", [nil, "Bob Lee"]]
-      #
-      # @param text [String]
-      # @param added [Array<Person>] nobody for a mail whose people the index lacks.
-      # @return [Array(String, Array<String, nil>)] what is left, and the names of the last people, +nil+
-      #   for each without a card.
-      def take_off(text, added)
-        rest = text.dup
-        names = []
-        added.reverse_each do |person|
-          name = ['undefined', person.name, ''].find { rest.delete_suffix!(" #{_1}") } or break
-          names << (name unless name == 'undefined')
-        end
-        nil while added.empty? && rest.delete_suffix!(' undefined')
-        [rest, names.reverse]
-      end
-
-      # The names we know at the end, or that of the only one with a card. With two of them,
-      # nothing tells where a name ends that we don't know, or know only a part of.
-      #
-      #   some_cards(' undefined Tomas Berg', [mira, tomas])  # => { "tomas@garden.example" => "Tomas Berg" }
-      #
-      # @param names [String] what follows the header.
-      # @param added [Array<Person>]
-      # @return [Hash{String => String}]
-      def some_cards(names, added)
-        name = names.dup
-        after = 0
-        after += 1 while name.delete_suffix!(' undefined')
-        before = 0
-        before += 1 while name.delete_prefix!(' undefined')
-        return { added[before].address => name.strip } if before + after + 1 == added.size
-
-        known = take_off(names, added).last
-        added.last(known.size).map(&:address).zip(known).to_h.compact
+        nil while added.empty? && text.delete_suffix!(' undefined')
+        cards = added.map(&:address).zip(names.reverse).to_h.reject { |_, name| name == 'undefined' }
+        # A part of a name is left if we know only another part of it.
+        Header.new(text:, cards:) if cards.empty? || header?(text, people)
       end
 
       # @param text [String]
-      # @param people [Array<Person>] as in {#ends}.
-      # @return [Boolean] whether it ends as a header does, and a part of a name hardly ever.
+      # @param people [Array<Person>]
+      # @return [Boolean] whether it ends as a header of theirs does, and a part of a name hardly ever.
       def header?(text, people)
-        text = self.class.plain(text.rstrip)
-        text.empty? || text.end_with?('>', ')', ';', ',', '"', "'") ||
-          people.any? { |person| text.end_with?(person.address) } ||
-          people.any? { |person| text.end_with?(*spellings(person)) }
+        text = text.rstrip
+        return true if text.empty? || text.end_with?('>', ')', ';', ',', '"', "'")
+
+        # Gloda quotes the bob lee of a bob lee@x.example that isn't quoted.
+        plain = ->(address) { self.class.plain(address).delete('"\\') }
+        text = plain[text]
+        people.any? { |person| text.end_with?(plain[person.address]) }
       end
 
-      # @param text [String]
-      # @param people [Array<Person>] those in the header; none for an empty group, or no header at all.
-      # @return [Array(Integer, Integer), nil] where the header ends at the earliest and at the
-      #   latest, as the last address may stand in a name too; +nil+ if somebody's isn't found.
-      def ends(text, people)
-        return [text[/\A.*?:\s*;/m].to_s.size] * 2 if people.empty? # undisclosed-recipients: ;
-        return if people.size > MANY
-
-        text = self.class.plain(text)
-        found = people.map { |person| ends_of(text, person) }
-        found.transpose.map(&:max) if found.all?
-      end
-
-      # @param text [String] {#plain}.
-      # @param person [Person]
-      # @return [Array(Integer, Integer), nil] where their first and their last address ends. After a
-      #   name that is the address, +'eve@x.example' <eve@x.example>+, the first is the second one.
-      def ends_of(text, person)
-        address = Regexp.union(spellings(person))
-        start = /(?<![^\s<>,;:"'(])#{address}(?![\w-]|\.\w)/
-        first = text.match(/#{start}(?:[)\]"'\s]*<\s*(?:mailto:)?#{address})?#{CLOSING}/) or return
-        text.rindex(/#{start}#{CLOSING}#{COMMENT}/)
-        [first.end(0), Regexp.last_match.end(0)]
-      end
-
-      # Gloda quotes the +bob lee+ of a +bob lee@x.example+ that isn't quoted.
-      #
-      # @param person [Person]
-      # @return [Array<String>] how a {#plain} header may have the address.
-      def spellings(person)
-        address = self.class.plain(person.address)
-        [address, address.delete('"\\')].uniq
+      # @param cell [String]
+      # @return [String, nil] up to where each of {#to} has had their address; +nil+ if somebody's isn't found.
+      def up_to_last(cell)
+        text = self.class.plain(cell)
+        missing = to.to_set { |person| self.class.plain(person.address) }
+        last = text[/\A.*?:\s*;/m].to_s.size if missing.empty? # undisclosed-recipients: ;
+        at = 0
+        while missing.any? && (found = text.match(ADDRESS, at))
+          last = at = found.end(0)
+          missing.delete(found[1])
+        end
+        cell[0, last] if missing.empty?
       end
     end
   end

@@ -47,8 +47,12 @@ describe ThunderbirdDesktop::Gloda::People do
       to = "Mira <mira@lumo.example>, #{last}"
       people = mail_to({ **nameless(address), 'mira@lumo.example' => 'Mira Koskinen' }, nameless('b@y.example'))
       assert_equal to, people.to_header("#{to} undefined Mira Koskinen undefined").text
-      # With a card that came later, whose name Gloda's rows don't have.
-      assert_equal to, people.to_header("#{to} undefined Mira Koskinen Later <b@old.example>").text
+      # With a card that came later, a bit after the last address can be lost, but no address.
+      later = people.to_header("#{to} undefined Mira Koskinen Later <b@old.example>").text
+      next unless later # as for "bob lee"@x.example
+
+      assert_operator to, :start_with?, later
+      assert_includes(*[later, address].map { described_class.plain(_1) })
     end
   end
 
@@ -75,33 +79,26 @@ describe ThunderbirdDesktop::Gloda::People do
     end
   end
 
-  it "tells the author's name in the address book" do
-    { 'juha@x.example Juha Salo' => 'Juha Salo', 'Juha <juha@x.example> Salo, Juha' => 'Salo, Juha',
-      'juha@x.example juha@old.example' => 'juha@old.example', 'juha@x.example undefined' => nil,
-      'Juha <juha@x.example>, Ann <ann@x.example> undefined' => nil }.each do |cell, card|
-      ['juha@x.example', card].compact.each do |known|
-        assert_equal [card].compact, mail_from('juha@x.example', known).from_header(cell).cards.values, cell
+  it 'tells whose name in the address book it is, if Gloda has all of them' do
+    header = 'a@x.example, b@x.example, c@x.example'
+    people = mail_to({ 'a@x.example' => 'Ann', 'b@x.example' => 'b@x.example', 'c@x.example' => 'Lee, Cid' })
+    { 'Ann undefined Lee, Cid' => { 'a@x.example' => 'Ann', 'c@x.example' => 'Lee, Cid' },
+      'undefined undefined undefined' => {}, 'Ann Bob Lee, Cid' => {}, 'Ann Lee undefined Lee, Cid' => {} }
+      .each do |names, cards|
+        found = people.to_header("#{header} #{names}")
+        assert_equal [header, cards], [found.text, found.cards], names
       end
-    end
-    # Without knowing the name, it can be Ann's.
-    assert_empty mail_from('juha@x.example').from_header('juha@x.example, Ann <ann@x.example> Juha Salo').cards
-    assert_equal 'Juha <juha@x.example>',
-                 mail_from('juha@x.example').from_header('Juha <juha@x.example> Juha Salo').text
   end
 
-  it 'tells whose name in the address book it is' do
-    three = nameless('a@x.example', 'b@x.example', 'c@x.example')
-    cards = ->(people, names) { mail_to(people).to_header("a@x.example, b@x.example, c@x.example #{names}").cards }
-    known = { **three, 'a@x.example' => 'Ann', 'c@x.example' => 'Lee, Cid' }
-    assert_equal({ 'a@x.example' => 'Ann', 'c@x.example' => 'Lee, Cid' }, cards[known, 'Ann undefined Lee, Cid'])
-    three.each_key.with_index do |address, i|
-      names = %w[undefined undefined undefined].tap { _1[i] = 'Bob Lee' }
-      assert_equal({ address => 'Bob Lee' }, cards[three, names.join(' ')])
+  it "tells the author's name in the address book" do
+    { 'juha@x.example Juha Salo' => 'Juha Salo', 'Juha <juha@x.example> Salo, Juha' => 'Salo, Juha',
+      'juha@x.example juha@old.example' => 'juha@old.example' }.each do |cell, card|
+      found = mail_from('juha@x.example', card).from_header(cell)
+      assert_equal [cell.delete_suffix(" #{card}"), [card]], [found.text, found.cards.values]
+      # One that Gloda doesn't have can only be the author's too.
+      assert_equal cell, mail_from('juha@x.example').from_header(cell).text
     end
-    assert_empty cards[three, 'undefined undefined undefined']
-    assert_empty cards[known, 'Ann Bob Lee undefined'] # of Ann, it could be a part
-    assert_equal({ 'c@x.example' => 'Lee, Cid' }, cards[known, 'Ann Bob Lee Lee, Cid'])
-    assert_empty mail_to(three).to_header('a@x.example, b@x.example, c@x.example, T: ; undefined undefined Bob').cards
+    assert_equal 'juha@x.example', mail_from('juha@x.example').from_header('juha@x.example undefined').text
   end
 
   it 'reads a hostile header of any length at once' do
@@ -117,8 +114,7 @@ describe ThunderbirdDesktop::Gloda::People do
     people = mail_to(nameless(*all))
     to = all.join(', ')
     assert_equal to, people.to_header(to + (' undefined' * all.size)).text
-    # Too many to look for each, so the names stay.
-    assert_operator people.to_header("#{to}#{' undefined' * (all.size - 1)} Later").text, :start_with?, to
+    assert_equal to, people.to_header("#{to}#{' undefined' * (all.size - 1)} Later").text
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
   end
 

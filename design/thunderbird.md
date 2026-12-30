@@ -192,12 +192,13 @@ So search only when the file exists *and* the setting isn't known to be off
   2026-12-30). {ThunderbirdDesktop::Gloda::People} reads them, and {ThunderbirdDesktop::Gloda} has a view of whom
   a mail went to, `recipients`.
 - **`contacts.name` is the card's name, for a recipient too**, if the card was there before Gloda first saw the
-  address, and follows a later edit of the card, while `c4recipients` keeps the old name. A card added later
+  address, and follows a later edit of the card, while `c4recipients` keeps the old name. **A mail that the user then
+  sends them can bring the old name back** (seen each time in one session, both versions). A card added later
   changes nothing until it is edited, but the columns of the mails that follow have its name. Without a card it is
   the name in the first mail with the address, a stranger's maybe, or else the address. A mailing list that rewrites
   `From` is called after its first poster, `Jon Snow via Dev`. So somebody in `To` is found only by the names in
-  `c4recipients`, where `undefined` tells who had no card then. A name there that `contacts` doesn't have is
-  theirs if nobody else in the mail had a card; with two, nothing tells where one ends (same spec, both versions).
+  `c4recipients`, where `undefined` tells who had no card then, and by those on cards only if all of them there are
+  what `contacts` has now: else nothing tells where a name ends and the next one's starts (same spec, both versions).
 - **Odd headers leave odd people.** `To: Recipients` gives the address `Recipients`, `Bob bob@x.example` gives
   `"bob bob"@x.example`, and an unencoded `jörg@bücher.example` has U+FFFD for its `ö` and `ü`. An empty group gives
   nobody, and `<mailto:bob@x.example>` gives `bob@x.example` (same spec, both versions).

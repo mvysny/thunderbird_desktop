@@ -98,7 +98,9 @@ describe 'the people of a mail the installed Thunderbird indexed',
     @home = Dir.mktmpdir('thunderbird-live-')
     # Indexed only once the cards have changed.
     after = { 'afterwards' => { From: 'late@later.example', To: 'lena@later.example, rolf@renamed.example' },
-              'once more' => { To: 'lena@later.example' }, 'again' => { To: 'rolf@renamed.example' } }
+              'once more' => { To: 'lena@later.example' },
+              'again' => { From: 'eve@evil.example', To: 'rolf@renamed.example' },
+              'after the edit' => { To: 'lea@later.example' } }
     account = Testbed::Account.new(
       address: 'alex@novak.example', name: 'Alex Novak',
       folders: { 'INBOX' => received, 'Sent' => sent, 'Trash' => after }.transform_values { sources(_1) },
@@ -197,7 +199,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
   # Nested, as RSpec runs these after all of the above, whose mailbox they change.
   describe 'once their cards have changed' do
     before(:context) do
-      @testbed.add_cards('lena@later.example' => 'Lena Virta', 'late@later.example' => 'Later, Lars',
+      @testbed.add_cards('lena@later.example' => 'Lena Virta', 'late@later.example' => 'Lars Salo',
                          'lea@later.example' => 'Lea Later', 'rolf@renamed.example' => 'Rolf Second')
       @testbed.add_cards('lea@later.example' => 'Lea Edited')
       @testbed.include_in_search('Trash')
@@ -208,22 +210,22 @@ describe 'the people of a mail the installed Thunderbird indexed',
       assert_equal 'rolf@renamed.example', to('renamed card')
     end
 
-    it 'finds a recipient by the name that their card had when the mail was indexed' do
+    it 'finds a recipient by the new name of a card in the mails that follow' do
       assert_equal [['rolf@renamed.example', 'Rolf Second', 1, 0]], people('second')
-      assert_equal [['rolf@renamed.example', 'Rolf First', 1, 1]], people('rolf first')
+      assert_empty people('rolf first') # not even in the mail from then, as Gloda no longer has it
+      assert_equal [['rolf@renamed.example', 'Rolf Second', 3, 1]], people('rolf')
     end
 
-    it 'finds a recipient by a card added after their first mail, by the mails that follow' do
-      # Not by the one to Rolf too, as nothing tells where one name ends and the other starts.
-      assert_equal [['lena@later.example', 'Lena Virta', 1, 0]], people('virta')
-      assert_equal [['lena@later.example', 'Lena Virta', 3, 1]], people('lena')
-      # Gloda has the name of a card once it is edited, but nothing tells it from a stranger's.
-      assert_empty people('edited')
-      assert_equal [['lea@later.example', 'Lea Edited', 1, 1]], people('lea')
+    # Gloda takes no note of a new card of somebody it knows already, only of a change to it.
+    it "doesn't find a recipient by the name on a card added after their first mail, until it is edited" do
+      assert_empty people('virta')
+      assert_equal [['lena@later.example', nil, 3, 1]], people('lena')
+      assert_equal [['lea@later.example', 'Lea Edited', 1, 0]], people('edited')
+      assert_equal [['lea@later.example', 'Lea Edited', 2, 1]], people('lea')
     end
 
     it 'finds an author by a card however late it was added' do
-      assert_equal [['late@later.example', 'Later, Lars', 1, 0]], people('lars')
+      assert_equal [['late@later.example', 'Lars Salo', 1, 0]], people('lars')
     end
   end
 end

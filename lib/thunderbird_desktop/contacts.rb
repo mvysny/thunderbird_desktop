@@ -18,7 +18,7 @@ module ThunderbirdDesktop
   #
   # An address counts only in a mail whose people, by Gloda's own rows, include it
   # ({Gloda::People}). An author or somebody in +To+ is found by the name in the mail, or on
-  # the card they had then, both in the decoded +c3author+ / +c4recipients+ columns. Those
+  # the card they had then and have still, both in the decoded +c3author+ / +c4recipients+ columns. Those
   # lack the +Cc+ and +Bcc+ people, who are found by the one name Gloda has for all their mails.
   # Don't find the others by it: that of a mailing list can be its first poster's,
   # +Jon Snow via Dev+. Never go by +identities+ alone: it holds every author, so a domain
@@ -220,12 +220,18 @@ module ThunderbirdDesktop
       end
       return [] if people.empty?
 
-      rows = db.execute(<<~SQL, [JSON.generate(people.keys), SCAN])
-        SELECT r.identityID, fl.indexingPriority
-        FROM recipients r
-        JOIN messages m ON m.id = r.messageID
+      # By mail and not by person, or a mail to thousands would be read thousands of times.
+      ids = JSON.generate(people.keys)
+      rows = db.execute(<<~SQL, [ids, ids, SCAN])
+        SELECT DISTINCT h.identityID, fl.indexingPriority, m.id, m.date
+        FROM (SELECT DISTINCT messageID FROM messageAttributes WHERE value IN (SELECT value FROM json_each(?)) AND attributeID =
+          (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'involves')) r
+        CROSS JOIN messages m ON m.id = r.messageID
+        CROSS JOIN headers h ON h.messageID = m.id
         LEFT JOIN folderLocations fl ON fl.id = m.folderID
-        WHERE r.identityID IN (SELECT value FROM json_each(?)) AND m.deleted = 0 AND NOT r.addressed
+        WHERE h.header IN ('cc', 'bcc') AND h.identityID IN (SELECT value FROM json_each(?)) AND m.deleted = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM headers t WHERE t.messageID = m.id AND t.header = 'to' AND t.identityID = h.identityID)
         ORDER BY m.date DESC LIMIT ?
       SQL
       rows.map do |id, priority|
@@ -293,7 +299,7 @@ module ThunderbirdDesktop
       found = people.select { |person| matches[person.address, person] && address?(person.address, person.name) }
                     .to_h { |person| [person.address, ['', person]] }
       by_address = nil
-      entries(header.certain).each do |entry|
+      entries(header.text.to_s).each do |entry|
         written = match?(entry, needles)
         next unless written || cards.any?
 

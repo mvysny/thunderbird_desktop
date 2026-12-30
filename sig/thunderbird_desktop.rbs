@@ -123,7 +123,7 @@ module ThunderbirdDesktop
   class Gloda
     PART_CAP: Integer
     ADDRESS_END: Regexp
-    IN_HEADER: String
+    HEADERS: String
     RECIPIENTS: String
 
     # _@param_ `text` — a mail's body, as Gloda keeps it.
@@ -473,6 +473,13 @@ module ThunderbirdDesktop
       # _@param_ `people`
       def row_to_hit: (::Array[untyped] row, Gloda::People people) -> Mailbox::Hit
 
+      # _@param_ `recipients` — the mail's +c4recipients+.
+      # 
+      # _@param_ `people`
+      # 
+      # _@return_ — its +To+ header, and rather names after it than a recipient less.
+      def shown: (String? recipients, Gloda::People people) -> String?
+
       # _@param_ `header_msgid` — the +Message-ID+.
       # 
       # _@param_ `row_id` — +messages.id+.
@@ -533,7 +540,8 @@ module ThunderbirdDesktop
     # 
     # Gloda appends a space and a name for each person of {#added}, in that order: the one on
     # the card they had when it indexed the mail, or +undefined+ without a card. {Person#name}
-    # is that name too, unless the card came or changed later.
+    # is that name too, unless the card came or changed later. Then nothing tells whose name is
+    # where, and nobody of {#to} gets one.
     # 
     # @!attribute [r] author
     #   @return [Person, nil] one of them, if there are several
@@ -548,9 +556,7 @@ module ThunderbirdDesktop
       def self.members: () -> ::Array[Symbol]
 
       ATTRIBUTES: ::Array[String]
-      CLOSING: Regexp
-      COMMENT: Regexp
-      MANY: Integer
+      ADDRESS: Regexp
 
       # _@param_ `db` — {Gloda#with_fresh_db}'s.
       # 
@@ -571,72 +577,34 @@ module ThunderbirdDesktop
 
       # _@param_ `cell` — the mail's +c4recipients+.
       # 
-      # _@return_ — of +To+; all +""+ if the mail has none.
+      # _@return_ — of +To+; its text is +""+ if the mail has none.
       def to_header: (String cell) -> Header
 
       # _@param_ `cell` — the mail's +c3author+.
       # 
-      # _@return_ — of +From+.
+      # _@return_ — of +From+; a card we don't know stays in the text, as it can only be the author's.
       def from_header: (String cell) -> Header
 
       # _@param_ `cell`
       # 
       # _@param_ `people` — those in the header.
       # 
-      # _@param_ `added` — those whose names may follow it.
-      def header: (String cell, ::Array[Person] people, ::Array[Person] added) -> Header
-
-      # Takes the names off the end of a text, the last person's first, until one isn't what we know.
+      # _@param_ `added` — those whose names follow it; nobody for a mail whose people the index lacks.
       # 
-      #   take_off('mira@x.example undefined Bob Lee', [mira, bob])  # => ["mira@x.example", [nil, "Bob Lee"]]
-      # 
-      # _@param_ `text`
-      # 
-      # _@param_ `added` — nobody for a mail whose people the index lacks.
-      # 
-      # _@return_ — what is left, and the names of the last people, +nil+
-      # for each without a card.
-      def take_off: (String text, ::Array[Person] added) -> [String, ::Array[String?]]
-
-      # The names we know at the end, or that of the only one with a card. With two of them,
-      # nothing tells where a name ends that we don't know, or know only a part of.
-      # 
-      #   some_cards(' undefined Tomas Berg', [mira, tomas])  # => { "tomas@garden.example" => "Tomas Berg" }
-      # 
-      # _@param_ `names` — what follows the header.
-      # 
-      # _@param_ `added`
-      def some_cards: (String names, ::Array[Person] added) -> ::Hash[String, String]
+      # _@return_ — +nil+ if one of the names isn't what we know.
+      def known: (String cell, ::Array[Person] people, ::Array[Person] added) -> Header?
 
       # _@param_ `text`
       # 
-      # _@param_ `people` — as in {#ends}.
+      # _@param_ `people`
       # 
-      # _@return_ — whether it ends as a header does, and a part of a name hardly ever.
+      # _@return_ — whether it ends as a header of theirs does, and a part of a name hardly ever.
       def header?: (String text, ::Array[Person] people) -> bool
 
-      # _@param_ `text`
+      # _@param_ `cell`
       # 
-      # _@param_ `people` — those in the header; none for an empty group, or no header at all.
-      # 
-      # _@return_ — where the header ends at the earliest and at the
-      # latest, as the last address may stand in a name too; +nil+ if somebody's isn't found.
-      def ends: (String text, ::Array[Person] people) -> [Integer, Integer]?
-
-      # _@param_ `text` — {#plain}.
-      # 
-      # _@param_ `person`
-      # 
-      # _@return_ — where their first and their last address ends. After a
-      # name that is the address, +'eve@x.example' <eve@x.example>+, the first is the second one.
-      def ends_of: (String text, Person person) -> [Integer, Integer]?
-
-      # Gloda quotes the +bob lee+ of a +bob lee@x.example+ that isn't quoted.
-      # 
-      # _@param_ `person`
-      # 
-      # _@return_ — how a {#plain} header may have the address.
-      def spellings: (Person person) -> ::Array[String]
+      # _@return_ — up to where each of {#to} has had their address; +nil+ if somebody's isn't found.
+      def up_to_last: (String cell) -> String?
 
       # _@return_ — one of them, if there are several
       attr_reader author: Person?
@@ -669,24 +637,17 @@ module ThunderbirdDesktop
       # What Gloda's text of a header says.
       # 
       # @!attribute [r] text
-      #   @return [String] the header, for showing. Where its end can't be told, a part of a
-      #     name from the address book may follow.
-      # @!attribute [r] certain
-      #   @return [String] as much of it as has no such name, for finding people
+      #   @return [String, nil] the header; +nil+ if nothing tells where it ends
       # @!attribute [r] cards
       #   @return [Hash{String => String}] the names in the address book by {Person#address}
       class Header < ::Data
-        def self.new: (text: String, certain: String, cards: ::Hash[String, String]) -> instance
-                    | (String text, String certain, ::Hash[String, String] cards) -> instance
+        def self.new: (text: String?, cards: ::Hash[String, String]) -> instance
+                    | (String? text, ::Hash[String, String] cards) -> instance
         alias self.[] self.new
         def self.members: () -> ::Array[Symbol]
 
-        # _@return_ — the header, for showing. Where its end can't be told, a part of a
-        # name from the address book may follow.
-        attr_reader text: String
-
-        # _@return_ — as much of it as has no such name, for finding people
-        attr_reader certain: String
+        # _@return_ — the header; +nil+ if nothing tells where it ends
+        attr_reader text: String?
 
         # _@return_ — the names in the address book by {Person#address}
         attr_reader cards: ::Hash[String, String]
