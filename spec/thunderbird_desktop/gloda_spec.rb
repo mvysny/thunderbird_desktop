@@ -166,4 +166,22 @@ describe ThunderbirdDesktop::Gloda do
       assert_equal 2, gloda.with_fresh_db(fts: true) { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'") }
     end
   end
+
+  it 'answers a block of queries from one copy' do
+    with_gloda(rows: 1) do |gloda, dir|
+      count = -> { gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') } }
+      gloda.on_one_copy do
+        assert_equal 1, count.()
+        add_message(dir, 99)
+        assert_equal 1, count.()
+        assert_equal 1, gloda.on_one_copy(&count), 'nor does a block inside it renew the copy'
+        assert_equal 1, count.()
+      end
+      assert_equal 2, count.()
+
+      assert_raises(IOError) { gloda.on_one_copy { raise IOError } }
+      add_message(dir, 100)
+      assert_equal 3, count.(), 'a block that raised holds no copy either'
+    end
+  end
 end

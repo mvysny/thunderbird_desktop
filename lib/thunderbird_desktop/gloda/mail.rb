@@ -121,6 +121,11 @@ module ThunderbirdDesktop
         @gloda = gloda
       end
 
+      # {Gloda#on_one_copy}, for several of these queries.
+      #
+      # @return [Object] the block's value.
+      def on_one_copy(&) = @gloda.on_one_copy(&)
+
       # Ranked, deduped mail search. +query+ is matched as an OR of terms
       # over all decoded columns (recall-first); +bm25+ ranks, recency
       # breaks ties. Structured filters are exact predicates applied
@@ -158,8 +163,8 @@ module ThunderbirdDesktop
       #
       # @param id [String] a {Hit}'s.
       # @return [Message, nil] +nil+ if not found.
-      # @raise [NoMatchingPatternError] on an +attachmentInfos+ entry of a
-      #   shape Gloda never wrote.
+      # @raise [UnsupportedSchema] also on an +attachmentInfos+ entry of a shape
+      #   Gloda never wrote.
       def read(id)
         gloda_id = id.to_s[/\Agloda:(\d+)\z/, 1]
         where, bind = gloda_id ? ['m.id = ?', gloda_id.to_i] : ['m.headerMessageID = ?', id]
@@ -252,10 +257,14 @@ module ThunderbirdDesktop
       # @param attr_id [Integer, nil] the +attachmentInfos+ attribute id.
       # @return [Array<Attachment>] in Gloda's order — the order the listing
       #   numbers them, so the reader resolves the same index.
+      # @raise [UnsupportedSchema]
       def attachments(json, attr_id)
         return [] if json.nil? || attr_id.nil?
 
         (JSON.parse(json)[attr_id.to_s] || []).map { |entry| Attachment.from_gloda(entry) }
+      rescue NoMatchingPatternError, JSON::ParserError
+        # Without the error's message, which quotes the mail.
+        raise UnsupportedSchema, "can't read this version of Thunderbird's mail index (unknown attachment data)."
       end
 
       # @return [Array<Array>] raw result rows (see {#row_to_hit} for shape).

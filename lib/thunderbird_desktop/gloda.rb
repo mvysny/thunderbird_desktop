@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'monitor'
 require 'sqlite3'
 
 module ThunderbirdDesktop
@@ -47,14 +48,12 @@ module ThunderbirdDesktop
   #
   # Safe to share between threads, and better shared: the snapshot copy and
   # the ~1 s FTS5 rebuild are then paid once for the machine, not once each.
-  # Three contracts come with that:
+  # Two contracts come with that:
   #
   # * The lock is held **across the caller's block**. Releasing it at the
   #   +yield+ would hand out exactly the connection a rebuild then closes, so
   #   a rebuild parks a second caller for ~1 s — the cost it would have paid
   #   alone anyway; every other query is local SQLite.
-  # * A view may therefore never nest {#with_fresh_db} inside another (the
-  #   guard is a +Mutex+, not a +Monitor+).
   # * {#close} needs no refcount: it drops the fd, and the next
   #   {#with_fresh_db} reopens the same copy. A co-owner pays a rebuild,
   #   never a failure.
@@ -106,7 +105,8 @@ module ThunderbirdDesktop
       @snapshot = DatabaseSnapshot.new(source: gloda_path, dir: cache_dir)
       @db = nil
       @indexed = false
-      @lock = Mutex.new
+      @pinned = false
+      @lock = Monitor.new
     end
 
     # @return [Boolean] whether the Gloda index file exists.
@@ -120,7 +120,7 @@ module ThunderbirdDesktop
     #   gloda.with_fresh_db(fts: true) { |db| db.execute("SELECT rowid FROM fts WHERE fts MATCH 'invoice'") }
     #
     # The lock spans the block, so the yielded connection cannot be swapped
-    # mid-query and the block must not re-enter (see +== Sharing+).
+    # mid-query (see +== Sharing+).
     #
     # @param fts [Boolean] whether the block queries the +fts+ table, which is
     #   then built first if need be.
@@ -129,20 +129,48 @@ module ThunderbirdDesktop
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] when Thunderbird is busy and no copy exists yet.
     # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
     def with_fresh_db(fts: false)
-      @lock.synchronize do
-        ensure_fresh
-        build_index if fts && !@indexed
-        yield @db
+      on_one_copy do
+        translate_errors do
+          build_index if fts && !@indexed
+          yield @db
+        end
       end
-    rescue SQLite3::SQLException => e
-      raise UnsupportedSchema, "can't read this version of Thunderbird's mail index (#{e.message})."
+    end
+
+    # Answers every {#with_fresh_db} in the block from the same copy, renewed at
+    # most once:
+    #
+    #   gloda.on_one_copy { [mail.folders, mail.search(query: 'invoice', limit: 5)] }
+    #
+    # While Thunderbird writes, each renewal waits most of a second before it
+    # settles for the older copy ({DatabaseSnapshot#refresh}), so several queries
+    # that make one answer belong in one block. The lock spans it.
+    #
+    # @return [Object] the block's value.
+    # @raise [EmptyIndex] when there is no index file.
+    # @raise [Busy] when Thunderbird is busy and no copy exists yet.
+    # @raise [UnreadableDatabase]
+    def on_one_copy
+      @lock.synchronize do
+        next yield if @pinned
+
+        translate_errors { ensure_fresh }
+        begin
+          @pinned = true
+          yield
+        ensure
+          @pinned = false
+        end
+      end
     end
 
     # @return [Boolean] whether the index holds no message a search could
     #   return: Thunderbird is still to build it, or its search is off
     #   ({Profile#gloda_setting}).
     # @raise [Busy] as {#with_fresh_db}.
+    # @raise [UnreadableDatabase]
     def empty?
       return true unless available?
 
@@ -180,8 +208,18 @@ module ThunderbirdDesktop
 
     private
 
-    # {#close} without the lock — the form the already-holding callers use;
-    # +Mutex+ is not reentrant.
+    # @return [Object] the block's value.
+    # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
+    def translate_errors
+      yield
+    rescue SQLite3::SQLException => e
+      raise UnsupportedSchema, "can't read this version of Thunderbird's mail index (#{e.message})."
+    rescue SQLite3::Exception, SystemCallError => e
+      raise UnreadableDatabase.new('mail index', e)
+    end
+
+    # {#close} for a caller that already holds the lock.
     #
     # @return [void]
     def close!

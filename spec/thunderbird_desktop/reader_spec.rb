@@ -120,4 +120,45 @@ describe ThunderbirdDesktop::Reader do
       end
     end
   end
+
+  it "leaves the caller's own files in the cache folder" do
+    with_reader do |reader, dir|
+      theirs = %w[mail calendar/local].map { File.join(dir, 'cache', _1, 'theirs.txt') }
+      theirs.each { |path| FileUtils.mkdir_p(File.dirname(path)) && File.write(path, 'x') }
+      reader.health
+      reader.close
+      assert_equal theirs.sort, Dir.glob(File.join(dir, 'cache', '**', '*')).select { File.file?(_1) }.sort
+    end
+  end
+
+  it 'sees a calendar store that Thunderbird creates later' do
+    with_reader(calendar: false) do |reader, dir|
+      assert_equal 0, reader.health.events
+      make_calendar(dir)
+      assert_equal 1, reader.health.events
+      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).map(&:title)
+    end
+  end
+
+  it 'raises one kind of error for a damaged database' do
+    with_reader do |reader, dir|
+      Dir.glob(File.join(dir, '{,calendar-data/}*.sqlite')).each { File.binwrite(_1, 'garbage ' * 1000) }
+      { 'mail index' => [-> { reader.mail.search(query: 'x', limit: 1) }, -> { reader.mail.read('m0@x') }, -> { reader.health }],
+        'calendar' => [-> { reader.calendar.search(query: 'x', limit: 1) }, -> { reader.calendar.read('e1') }] }.each do |name, queries|
+        queries.each do |query|
+          assert_equal "can't read Thunderbird's #{name} (file is not a database).",
+                       assert_raises(ThunderbirdDesktop::UnreadableDatabase, &query).message
+        end
+      end
+    end
+  end
+
+  it "raises one kind of error when the cache folder can't be written" do
+    with_reader do |reader, dir|
+      File.write(File.join(dir, 'cache'), 'a file in its place')
+      [-> { reader.mail.search(query: 'x', limit: 1) }, -> { reader.calendar.event_count }].each do |query|
+        assert_raises(ThunderbirdDesktop::UnreadableDatabase, &query)
+      end
+    end
+  end
 end

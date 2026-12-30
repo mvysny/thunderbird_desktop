@@ -40,4 +40,15 @@ describe ThunderbirdDesktop::Drafts do
       assert_empty launched.select { File.exist?(_1) }
     end
   end
+
+  it "raises an error of its own when a draft can't be written, and opens nothing" do
+    with_drafts do |drafts, launched, dir|
+      File.write(File.join(dir, 'my-outbox'), 'a file in its place')
+      [-> { drafts.reply(from: nil, to: [], subject: 'Re: Hi', thread: [], body: 'Yes.') },
+       -> { drafts.event(title: 'Planning', start: Time.utc(2026, 11, 26, 10)) }].each do |draft|
+        assert_match(/couldn't write the draft/, assert_raises(ThunderbirdDesktop::Outbox::Error, &draft).message)
+      end
+      assert_empty launched
+    end
+  end
 end

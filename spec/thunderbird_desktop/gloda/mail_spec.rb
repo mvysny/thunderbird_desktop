@@ -243,4 +243,13 @@ describe ThunderbirdDesktop::Gloda::Mail do
       assert_equal ['imap://me@x/INBOX'], mail.read('gloda:5').folder_uris
     end
   end
+  it 'raises for attachment data of an unknown shape, without quoting it' do
+    with_mail do |mail, dir|
+      ['{"7":[["invoice.pdf"]]}', '{"7":'].each do |json|
+        SQLite3::Database.new(File.join(dir, 'global-messages-db.sqlite')) { |db| db.execute('UPDATE messages SET jsonAttributes = ?', [json]) }
+        error = assert_raises(ThunderbirdDesktop::UnsupportedSchema) { mail.read('<a@x>') }
+        refute_includes error.message, 'invoice'
+      end
+    end
+  end
 end
