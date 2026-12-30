@@ -12,12 +12,13 @@ module ThunderbirdDesktop
   #   profile&.gloda?          # is the Gloda index present?
   #   profile&.calendar_dir    # …/calendar-data
   #
-  # Three roots are probed, in this order: **snap**
-  # (+~/snap/thunderbird/common/.thunderbird+), **apt** (+~/.thunderbird+,
-  # any distro's package) and **xdg** (+$XDG_CONFIG_HOME/thunderbird+,
-  # +~/.config/thunderbird+ by default), where a recent Thunderbird puts its
-  # profile unless +~/.thunderbird+ exists. Thunderbird's own Flatpak is out
-  # of scope.
+  # Four roots are probed, in this order: **snap**
+  # (+~/snap/thunderbird/common/.thunderbird+), **snap_xdg**
+  # (+~/snap/thunderbird/current/.config/thunderbird+), **apt**
+  # (+~/.thunderbird+, any distro's package) and **xdg**
+  # (+$XDG_CONFIG_HOME/thunderbird+, +~/.config/thunderbird+ by default). The
+  # xdg ones are where a recent Thunderbird puts its profile unless the
+  # +.thunderbird+ before it exists. Thunderbird's own Flatpak is out of scope.
   #
   # A profile with no mail account (Thunderbird started once, its account
   # wizard closed) doesn't count. If *two* roots hold a profile with an account (a stale
@@ -33,6 +34,11 @@ module ThunderbirdDesktop
   # existed and its own root didn't, the snap launcher links
   # +~/snap/thunderbird/common/.thunderbird -> ~/.thunderbird+, so both
   # roots are one directory and one profile, found as +:snap+.
+  #
+  # The snap's xdg root is reached through +current+, snapd's link to the
+  # revision last started. Each update copies the profile into the new
+  # revision's folder and leaves the older copy behind, so a path naming a
+  # revision would go on reading a stale profile.
   #
   # Within a root, the active profile is the one an +[Install<hash>]+
   # section of +profiles.ini+ names, a section per Thunderbird installation:
@@ -59,6 +65,10 @@ module ThunderbirdDesktop
     # @return [String] the snap's root.
     SNAP_ROOT = File.expand_path('~/snap/thunderbird/common/.thunderbird')
 
+    # @return [String] the snap's root where {SNAP_ROOT} doesn't exist, since
+    #   Thunderbird prefers the XDG folder.
+    SNAP_XDG_ROOT = File.expand_path('~/snap/thunderbird/current/.config/thunderbird')
+
     # @return [String] the root of a distro's package (deb, rpm).
     APT_ROOT = File.expand_path('~/.thunderbird')
 
@@ -73,8 +83,8 @@ module ThunderbirdDesktop
     # @return [String] absolute path of the resolved profile directory.
     attr_reader :dir
 
-    # @return [Symbol] +:snap+, +:apt+, +:xdg+ or +:override+ — which root this
-    #   came from. Decides where {Outbox} puts a draft (snap confinement differs).
+    # @return [Symbol] +:snap+, +:snap_xdg+, +:apt+, +:xdg+ or +:override+ —
+    #   which root this came from.
     attr_reader :variant
 
     # Discover the active profile, or return +nil+ when Thunderbird is not
@@ -120,7 +130,7 @@ module ThunderbirdDesktop
       config = ENV['XDG_CONFIG_HOME'].to_s
       # Thunderbird ignores a relative one too, as the XDG spec asks.
       config = File.expand_path('~/.config') unless config.start_with?('/')
-      { snap: SNAP_ROOT, apt: APT_ROOT, xdg: File.join(config, 'thunderbird') }
+      { snap: SNAP_ROOT, snap_xdg: SNAP_XDG_ROOT, apt: APT_ROOT, xdg: File.join(config, 'thunderbird') }
     end
 
     # Every profile under every root, the unused ones too, for a log line that
@@ -153,12 +163,16 @@ module ThunderbirdDesktop
     private_class_method :survey_root
 
     # @param dir [String] resolved profile directory (absolute).
-    # @param variant [Symbol] originating root (+:snap+/+:apt+/+:xdg+/+:override+).
+    # @param variant [Symbol] originating root (see {#variant}).
     # @return [Profile]
     def initialize(dir:, variant:)
       @dir = dir
       @variant = variant
     end
+
+    # @return [Boolean] whether it was found as a snap's. Decides where
+    #   {Outbox} puts a draft, as a snap can't read everywhere.
+    def snap? = %i[snap snap_xdg].include?(@variant)
 
     # @return [String] path to the Gloda full-text index DB.
     def gloda_path = File.join(@dir, 'global-messages-db.sqlite')

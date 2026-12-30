@@ -46,3 +46,24 @@ jobs:
       - run: bundle config set --local path vendor/bundle && bundle install
       - run: bundle exec rake
       - run: bundle exec rake live
+
+  # Ubuntu's snap: confined, with its own profile root. It needs systemd, so no container; it uses the
+  # real home, which a runner throws away.
+  snap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [latest/stable, esr/stable, latest/beta]
+    # A beta shows what is coming; Mozilla's bugs in it shouldn't fail a push.
+    continue-on-error: ${{ matrix.channel == 'latest/beta' }}
+    steps:
+      - run: sudo snap install thunderbird --channel=${{ matrix.channel }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dovecot-imapd
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - run: bundle exec rake live

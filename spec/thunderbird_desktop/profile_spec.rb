@@ -32,7 +32,7 @@ describe ThunderbirdDesktop::Profile do
       end
     end
 
-    def roots = %i[snap apt xdg].to_h { |variant| [variant, File.join(@home, variant.to_s)] }
+    def roots = %i[snap snap_xdg apt xdg].to_h { |variant| [variant, File.join(@home, variant.to_s)] }
 
     # A root holding one Default=1 profile; +account_type:+ nil writes no prefs.js.
     def make_root(root, account_type: 'imap')
@@ -104,6 +104,19 @@ describe ThunderbirdDesktop::Profile do
       assert profile.mail_account?
     end
 
+    it "follows the snap's current link to the new revision's copy of the profile" do
+      %w[1359 1367].each { |revision| make_root(File.join(@home, revision, '.config')) }
+      current = File.join(@home, 'current')
+      snap_xdg = { snap_xdg: File.join(current, '.config') }
+      File.symlink('1359', current)
+      profile = Profile.discover(roots: snap_xdg)
+      assert_equal :snap_xdg, profile.variant
+
+      File.delete(current)
+      File.symlink('1367', current)
+      assert_equal File.join(@home, '1367/.config/p.default'), File.realpath(profile.dir)
+    end
+
     it 'skips a profile with no mail account' do
       make_root(roots[:snap], account_type: 'none')
       make_root(roots[:apt])
@@ -161,8 +174,8 @@ describe ThunderbirdDesktop::Profile do
       end
     end
 
-    it 'probes ~/.thunderbird before the xdg root, as Thunderbird does' do
-      assert_equal %i[snap apt xdg], Profile.default_roots.keys
+    it 'probes .thunderbird before the xdg root, as Thunderbird does' do
+      assert_equal %i[snap snap_xdg apt xdg], Profile.default_roots.keys
     end
   end
 
