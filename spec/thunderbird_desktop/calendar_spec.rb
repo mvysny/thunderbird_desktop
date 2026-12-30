@@ -309,7 +309,8 @@ describe ThunderbirdDesktop::Calendar do
       log.truncate(0)
       cal.search(query: 'trap', limit: 50).hits
       assert_equal expected, warnings.call
-      refute_match(/mira|555|\e/i, log.string)
+      # Not a bare 555, which a line's own time may hold.
+      refute_match(/mira|on 555|\e/i, log.string)
     end
   ensure
     ThunderbirdDesktop.logger = previous

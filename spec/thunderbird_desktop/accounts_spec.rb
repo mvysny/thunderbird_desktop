@@ -111,6 +111,15 @@ describe ThunderbirdDesktop::Accounts do
     end
   end
 
+  it "knows it too when prefs.js has the name in IMAP's encoding, as Thunderbird 153.7 writes it" do
+    %w[K&APQBYQ- [Gmail]/K&APQBYQ-].each do |raw|
+      accounts("#{prefs}user_pref(\"mail.server.server1.trash_folder_name\", \"#{raw}\");\n") do |a|
+        folder = 'imap://alex%40novak.example@imap.example.com'
+        assert_equal([true, false], ["#{folder}/#{raw}", "#{folder}/Trash"].map { a.trash?(_1) }, raw)
+      end
+    end
+  end
+
   it 'knows the folders of an Exchange account, and its Trash by the name the server gave it' do
     { 'ews' => 'Deleted Items', 'graph' => 'Čo & 50%/Bin' }.each do |type, trash|
       text = prefs.sub('server1.type", "imap"', "server1.type\", \"#{type}\"")

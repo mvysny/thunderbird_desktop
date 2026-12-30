@@ -84,8 +84,8 @@ module ThunderbirdDesktop
 
     # @param uri [String]
     # @return [String] the path, not yet decoded from IMAP's own encoding.
+    # @api private
     def self.raw_path(uri) = Accounts.decode_uri(uri[%r{\A\w+://[^/]*/(.+)\z}m, 1] || uri)
-    private_class_method :raw_path
 
     # IMAP's modified UTF-7 (RFC 3501, 5.1.3). A server that names its
     # folders in UTF-8 may have a bare "&" there, so what doesn't decode
