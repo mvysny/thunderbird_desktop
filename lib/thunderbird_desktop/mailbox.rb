@@ -327,10 +327,12 @@ module ThunderbirdDesktop
       text = transcoded(part)
       return text if text && !text.include?("\uFFFD")
 
-      utf8 = raw.dup.force_encoding(Encoding::UTF_8)
-      return utf8 if utf8.valid_encoding?
+      text = nil unless text&.match?(/[^\u0000-\u007F\uFFFD]/)
+      # ISO-2022-JP is ASCII bytes and escapes, which always pass for UTF-8.
+      return text if text && raw.ascii_only? && raw.include?("\e")
 
-      text&.match?(/[^\u0000-\u007F\uFFFD]/) ? text : raw
+      utf8 = raw.dup.force_encoding(Encoding::UTF_8)
+      utf8.valid_encoding? ? utf8 : text || raw
     end
 
     # @param part [::Mail::Part]

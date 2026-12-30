@@ -237,7 +237,8 @@ describe ThunderbirdDesktop::Mailbox do
 
     it 'loses only the bytes that do not fit the charset, not the rest of the text' do
       { 'windows-1252' => ["K\xF6ln \x81 M\xFCnchen", "Köln \uFFFD München"],
-        'shift_jis' => ["\x93\xFA\x96\x7B\x87\x40\x8C\xEA", "日本\uFFFD語"] }.each do |charset, (raw, text)|
+        'shift_jis' => ["\x93\xFA\x96\x7B\x87\x40\x8C\xEA", "日本\uFFFD語"],
+        'iso-2022-jp' => ["\e$BF|K\\-!8l\e(B", "日本\uFFFD語"] }.each do |charset, (raw, text)|
         part = "charset=#{charset}; name=\"notes.txt\"\r\n" \
                "Content-Transfer-Encoding: base64\r\n\r\n#{[raw.b].pack('m0')}"
         latin1 = Regexp.escape(["line one\ncaf\xE9 two".b].pack('m0'))
