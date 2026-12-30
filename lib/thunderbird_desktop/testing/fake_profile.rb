@@ -183,6 +183,9 @@ module ThunderbirdDesktop
       #
       #   fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY;COUNT=8',
       #              tz: 'Europe/Helsinki', attendees: ['Mira <mira@lumo.example>'])
+      #   fake.event(title: 'Review', start: Time.new(2026, 11, 27, 10), organizer: 'Ann <ann@acme.example>',
+      #              attendees: ['Mira <mira@lumo.example>',
+      #                          { address: 'jon@acme.example', status: 'TENTATIVE', role: 'OPT-PARTICIPANT' }])
       #   fake.event(title: 'Offsite', start: Time.new(2026, 12, 1), finish: Time.new(2026, 12, 2), all_day: true)
       #
       # @param title [String]
@@ -192,14 +195,19 @@ module ThunderbirdDesktop
       # @param all_day [Boolean]
       # @param location [String, nil]
       # @param description [String, nil]
-      # @param attendees [Array<String>] each an address or +"Name <address>"+; all have accepted.
+      # @param attendees [Array<String, Hash{Symbol => String, nil}>] each an address or
+      #   +"Name <address>"+, who has accepted and is required. Or a hash with that as its
+      #   +:address+, and any of +:status+, +:role+ and +:cutype+, as {IcalLine::Attendee}
+      #   gives them; a +status:+ of +nil+ is an attendee Thunderbird knows no reply of.
+      # @param organizer [String, nil] an address or +"Name <address>"+, who comes first in
+      #   {Calendar::Event#attendees}.
       # @param repeats [String, nil] an iCalendar +RRULE+.
       # @param tz [String] the zone the event is kept in, which decides when a
       #   repeated one is after a clock change.
       # @param id [String, nil] its UID.
       # @return [String] what {Calendar#read} takes, of which the UID is a part.
       def event(title:, start:, finish: nil, all_day: false, location: nil, description: nil, attendees: [],
-                repeats: nil, tz: 'UTC', id: nil)
+                organizer: nil, repeats: nil, tz: 'UTC', id: nil)
         @events += 1
         id ||= "event-#{@events}@fake.example"
         if all_day
@@ -214,9 +222,9 @@ module ThunderbirdDesktop
           { 'LOCATION' => location, 'DESCRIPTION' => description }.compact.each do |key, value|
             db.execute('INSERT INTO cal_properties VALUES (?,?,NULL,?,?)', [CALENDAR, id, key, value])
           end
-          attendees.each do |attendee|
-            db.execute('INSERT INTO cal_attendees VALUES (?,?,NULL,?)', [CALENDAR, id, attendee_line(attendee)])
-          end
+          people = attendees.map { _1.is_a?(Hash) ? attendee_line(**_1) : attendee_line(address: _1) }
+          people << person_line('ORGANIZER', organizer) if organizer
+          people.each { |line| db.execute('INSERT INTO cal_attendees VALUES (?,?,NULL,?)', [CALENDAR, id, line]) }
           db.execute('INSERT INTO cal_recurrence VALUES (?,?,?)', [CALENDAR, id, "RRULE:#{repeats}"]) if repeats
         end
         "#{CALENDAR}/#{id}"
@@ -382,12 +390,24 @@ module ThunderbirdDesktop
       # @return [String] as much of it as Gloda keeps, in whole characters.
       def cut(body) = body.bytesize > Gloda::PART_CAP ? body.byteslice(0, Gloda::PART_CAP + 4).scrub('') : body
 
-      # @param attendee [String]
+      # @param address [String] this and the rest as in {#event}.
+      # @param status [String, nil]
+      # @param role [String, nil]
+      # @param cutype [String, nil]
       # @return [String] an iCalendar line.
-      def attendee_line(attendee)
-        address = ::Mail::Address.new(attendee)
+      def attendee_line(address:, status: 'ACCEPTED', role: 'REQ-PARTICIPANT', cutype: nil)
+        person_line('ATTENDEE', address, 'PARTSTAT' => status, 'ROLE' => role, 'CUTYPE' => cutype)
+      end
+
+      # @param property [String] +ATTENDEE+ or +ORGANIZER+.
+      # @param person [String] an address or +"Name <address>"+.
+      # @param params [Hash{String => String, nil}] those that are +nil+ are left out.
+      # @return [String] an iCalendar line.
+      def person_line(property, person, params = {})
+        address = ::Mail::Address.new(person)
         name = address.display_name&.delete('"')
-        "ATTENDEE;#{%(CN="#{name}";) if name}PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:#{address.address}"
+        params = { 'CN' => name && %("#{name}"), **params }.compact.map { |key, value| ";#{key}=#{value}" }
+        "#{property}#{params.join}:mailto:#{address.address}"
       end
 
       # @param time [Time]

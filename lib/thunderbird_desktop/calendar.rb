@@ -13,8 +13,11 @@ module ThunderbirdDesktop
   #
   #   cal = Calendar.new(profile:, cache_dir: dir)
   #   page = cal.search(query: 'standup', limit: 10)
-  #   page.unsearched_calendars   # => ["Family"], for which the user can turn Offline Support on
+  #   page.unsearched_calendars   # => ["Family"], for the user to know
   #   cal.read(page.hits.first.id)
+  #
+  # Only what Thunderbird shows is found: no event of a calendar that is switched
+  # off or removed, whose rows can still be in the store.
   #
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
   # refreshed when the source generation moves.
@@ -69,8 +72,7 @@ module ThunderbirdDesktop
     #   @return [String] what {Calendar#read} takes. It names the calendar, as an
     #     event can be in several, and of a series the one occurrence
     # @!attribute [r] calendar
-    #   @return [String, nil] the calendar's name in Thunderbird, e.g. +"Work"+;
-    #     +nil+ for one the user has removed
+    #   @return [String] the calendar's name in Thunderbird, e.g. +"Work"+
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -104,8 +106,9 @@ module ThunderbirdDesktop
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
     # @!attribute [r] unsearched_calendars
-    #   @return [Array<String>] the calendars, by name, that no search sees: Thunderbird
-    #     keeps their events in memory until the user turns on their Offline Support.
+    #   @return [Array<String>] the calendars, by name, that no search sees. Thunderbird
+    #     keeps their events in memory until the user turns on their Offline Support, or
+    #     it switched them off by itself, after a failed login or without their add-on.
     #     On every page, so that a caller doesn't take "nothing found" for a free day
     class Page < Data.define(:hits, :more, :unsearched_calendars)
       # @return [Boolean] whether more matched than +limit+.
@@ -117,7 +120,7 @@ module ThunderbirdDesktop
     # @!attribute [r] id
     #   @return [String] {Hit#id}
     # @!attribute [r] calendar
-    #   @return [String, nil] {Hit#calendar}
+    #   @return [String] {Hit#calendar}
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -167,14 +170,19 @@ module ThunderbirdDesktop
       @lock = Mutex.new
     end
 
-    # @return [Integer] total events cached to disk across all stores. Zero
-    #   can mean that every calendar is memory-only; {Page#unsearched_calendars}
-    #   names those that are.
+    # @return [Integer] the events that a search can find, across all stores. Zero
+    #   can mean that no calendar could be searched; {Page#unsearched_calendars}
+    #   names those.
     # @raise [Busy] when Thunderbird is busy and a store has no copy yet.
+    # @raise [ProfileError] without a +prefs.js+, which tells the calendars shown.
     # @raise [UnsupportedSchema]
     # @raise [UnreadableDatabase]
     def event_count
-      with_fresh_dbs { |dbs| dbs.sum { |db| db.get_first_value('SELECT count(*) FROM cal_events').to_i } }
+      with_fresh_dbs do |dbs|
+        registry = CalendarRegistry.read(@profile)
+        dbs.flat_map { |db| db.execute('SELECT cal_id, count(*) FROM cal_events GROUP BY cal_id') }
+           .sum { |cal_id, events| registry.shown?(cal_id) ? events : 0 }
+      end
     end
 
     # @return [Integer, nil] the version of the stores' schema, 23 in
@@ -229,6 +237,7 @@ module ThunderbirdDesktop
     # @param now [Time] the clock {#current_of} reads.
     # @return [Page]
     # @raise [Busy] as {#event_count}.
+    # @raise [ProfileError] as {#event_count}.
     # @raise [UnsupportedSchema]
     def search(limit:, query: '', after: nil, before: nil, recurring: nil, now: Time.now)
       words = query.to_s.scan(/[[:alnum:]]+/).map { |w| fold(w) }
@@ -236,9 +245,12 @@ module ThunderbirdDesktop
       today = local_midnight(now)
       # Only the fetch is guarded — the folding and ranking below run on
       # materialized rows and touch no connection.
+      registry = nil
       rows, stored = with_fresh_dbs do |dbs|
+        # After the copies, so that a calendar added meanwhile isn't taken for a removed one.
+        registry = CalendarRegistry.read(@profile)
         # One more than asked for, or a long series would hide that there is more.
-        [dbs.flat_map { |db| search_db(db, words:, after:, before:, today:, limit: limit + 1) },
+        [dbs.flat_map { |db| search_db(db, registry, words:, after:, before:, today:, limit: limit + 1) },
          dbs.flat_map { |db| db.execute('SELECT DISTINCT cal_id FROM cal_events').flatten }]
       end
       series =
@@ -264,7 +276,6 @@ module ThunderbirdDesktop
       # From an +after+ the cap must cut the far end, not the days nearest it.
       order = after ? 1 : -1
       best = series.sort_by { |h| [-h[:score], order * h[:start].to_i] }.first(limit)
-      registry = CalendarRegistry.read(@profile)
       hits = best.map { |h| Hit.new(**h.except(:score, :phrase, :cal_id, :uid), calendar: registry.name(h[:cal_id])) }
       Page.new(hits:, more: series.size > limit, unsearched_calendars: registry.unsearched(stored))
     end
@@ -277,8 +288,10 @@ module ThunderbirdDesktop
     #   occurrence, as {Testing::FakeProfile#event} returns, gives the current one
     #   (see {#current_of}).
     # @param now [Time] the clock {#current_of} reads.
-    # @return [Event, nil] +nil+ if not found, also for an occurrence deleted since.
+    # @return [Event, nil] +nil+ if not found, also for an occurrence deleted since,
+    #   or a calendar switched off or removed since.
     # @raise [Busy] as {#event_count}.
+    # @raise [ProfileError] as {#event_count}.
     # @raise [UnsupportedSchema]
     def read(event_id, now: Time.now)
       cal_id, original, uid = ID.match(event_id)&.captures
@@ -295,6 +308,9 @@ module ThunderbirdDesktop
           SQL
           next if rows.empty?
 
+          registry = CalendarRegistry.read(@profile)
+          break unless registry.shown?(cal_id)
+
           event, *edited = rows.map { |r| build_event(r).merge(row: r) }
           if original
             event = occurrence_at(Time.at(original.to_i).utc, [event, *edited], series_data(db, [cal_id, uid]))
@@ -307,7 +323,7 @@ module ThunderbirdDesktop
           recurrence_id, _, status = event[:row].last(3)
           return Event.new(**event.except(:row, :gone, :cal_id, :uid), **properties(db, cal_id, uid, recurrence_id),
                            status:, attendees: attendees(db, cal_id, uid),
-                           calendar: CalendarRegistry.read(@profile).name(cal_id))
+                           calendar: registry.name(cal_id))
         end
       end
       nil
@@ -393,6 +409,7 @@ module ThunderbirdDesktop
     # event exists".
     #
     # @param db [SQLite3::Database]
+    # @param registry [CalendarRegistry]
     # @param words [Array<String>] pre-folded query terms (empty ⇒ list all).
     # @param after [Time, nil]
     # @param before [Time, nil]
@@ -400,7 +417,7 @@ module ThunderbirdDesktop
     # @param limit [Integer] see {#occurrences}.
     # @return [Array<Hash>] hits carrying +:score+/+:phrase+ (for {#search})
     #   and +:occurrence+ (for {#fold_series}); all dropped from the shape.
-    def search_db(db, words:, after:, before:, today:, limit:)
+    def search_db(db, registry, words:, after:, before:, today:, limit:)
       filters = []
       binds = []
       # An end is exclusive, so it has to be past +after+; a start may be on it.
@@ -418,7 +435,7 @@ module ThunderbirdDesktop
       # select it; #occurrences decides once it is expanded.
       where = "(#{where}) OR (recurrence_id IS NULL AND flags & #{RECURRENCE_FLAG} != 0)" if after || before
 
-      events = db.execute(<<~SQL, binds)
+      events = db.execute(<<~SQL, binds).select { |row| registry.shown?(row[8]) }
         SELECT id, title, event_start, event_end, event_start_tz, event_end_tz, flags, recurrence_id, cal_id
         FROM cal_events WHERE #{where}
       SQL

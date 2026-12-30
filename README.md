@@ -103,7 +103,7 @@ reader.contacts.search(query: 'mira', limit: 5).hits.each { |person| puts "#{per
 today = Time.now
 week = reader.calendar.search(after: today, before: today + (7 * 24 * 3600), limit: 20) # or query: 'standup'
 week.hits.each { |event| puts "#{event.start.getlocal}  #{event.title}  (#{event.calendar})" } # those under way too
-week.unsearched_calendars # the calendars whose events aren't on disk, for the user to know
+week.unsearched_calendars # the calendars that couldn't be searched, for the user to know
 reader.calendar.read(week.hits.first.id).attendees.map(&:email) # of a series, the occurrence found
 ```
 
@@ -156,7 +156,8 @@ change in any release; most of it is marked `@api private`.
 - For mail and contacts: Thunderbird's search, *Settings → General → Turn on search across all email
   accounts*. It is on by default, but not in Fedora's package.
 - For calendars: events kept on disk, so a local calendar, or a network one with *Offline Support* on. A search
-  names the others.
+  names the others, and those that Thunderbird itself switched off, after a failed login for example.
+  One that you switched off isn't searched, nor named.
 
 ## Why is my mail not found?
 

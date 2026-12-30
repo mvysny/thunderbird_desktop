@@ -378,10 +378,24 @@ real events on that version finds it, and CI meets 24 when Fedora ships 163.
 
 **Which calendars are on disk** (source of 162.0, `CalCalendarManager.sys.mjs`, 2026-12-30): a `storage` one, and
 one with `cache.enabled`. So is any whose provider sets `cache.always`, an add-on's say, which `prefs.js` doesn't
-tell; its events in the store do. Turning Offline Support on or off gives the calendar a new id, so no rows of
-before count for it. A `disabled` one shows no events in Thunderbird; the pref is `true`, or the string `"true"`
-when Thunderbird switched it off after a failure. Without a `type` and a `uri` a calendar is dropped at the next
+tell; its events in the store do. Without a `type` and a `uri` a calendar is dropped at the next
 start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search names what it didn't see.
+
+**Which rows count** (the same source, with `CalStorageModelBase.sys.mjs`): those of a calendar in `prefs.js` that
+isn't `disabled`, as a `disabled` one shows no events in Thunderbird but keeps its rows.
+
+**Who switched it off** (the same source, with `CalDavCalendar.sys.mjs` and `CalICSCalendar.sys.mjs`): the user's
+choice is `disabled` = `true`. Thunderbird writes the string `"true"` when the server answers CalDAV with a 4xx, a
+failed login included, or ICS with a 4xx or 5xx but 404, and when the user rejects a redirect. With the add-on
+missing it writes `true`. Where it means to try again it also sets `auto-enabled`, `"true"` or `true` alike, and
+drops both once it has made the calendar at a start; not after a 410 or a rejected redirect. So `"true"` or
+`auto-enabled` tells its doing from the user's, and a search names such a calendar.
+
+**Rows of a removed calendar** (the same source): turning Offline Support on or off removes the calendar and adds
+it under a new id. A removed one is out of `prefs.js` at once, while its rows are deleted in the background, where a
+failure is only logged. So the rows of an id that `prefs.js` doesn't have are leftovers, and counted they could show
+events twice. Seen on 162.0 from Fedora (testbed, 2026-12-30): right after the switch the old rows were gone;
+switching a calendar off reached `prefs.js` a moment later, not at once.
 
 `cal_events` is normalized columns, not opaque ICS:
 

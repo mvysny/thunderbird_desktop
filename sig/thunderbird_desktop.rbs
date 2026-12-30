@@ -1641,8 +1641,11 @@ module ThunderbirdDesktop
   # 
   #   cal = Calendar.new(profile:, cache_dir: dir)
   #   page = cal.search(query: 'standup', limit: 10)
-  #   page.unsearched_calendars   # => ["Family"], for which the user can turn Offline Support on
+  #   page.unsearched_calendars   # => ["Family"], for the user to know
   #   cal.read(page.hits.first.id)
+  # 
+  # Only what Thunderbird shows is found: no event of a calendar that is switched
+  # off or removed, whose rows can still be in the store.
   # 
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
   # refreshed when the source generation moves.
@@ -1688,9 +1691,9 @@ module ThunderbirdDesktop
     # _@param_ `cache_dir` — private 0700 dir for the snapshot copies.
     def initialize: (profile: Profile, cache_dir: String) -> void
 
-    # _@return_ — total events cached to disk across all stores. Zero
-    # can mean that every calendar is memory-only; {Page#unsearched_calendars}
-    # names those that are.
+    # _@return_ — the events that a search can find, across all stores. Zero
+    # can mean that no calendar could be searched; {Page#unsearched_calendars}
+    # names those.
     def event_count: () -> Integer
 
     # _@return_ — the version of the stores' schema, 23 in
@@ -1753,7 +1756,8 @@ module ThunderbirdDesktop
     # 
     # _@param_ `now` — the clock {#current_of} reads.
     # 
-    # _@return_ — +nil+ if not found, also for an occurrence deleted since.
+    # _@return_ — +nil+ if not found, also for an occurrence deleted since,
+    # or a calendar switched off or removed since.
     def read: (String event_id, ?now: Time) -> Event?
 
     # Idempotent, and safe while another thread shares this instance — the
@@ -1800,6 +1804,8 @@ module ThunderbirdDesktop
     # 
     # _@param_ `db`
     # 
+    # _@param_ `registry`
+    # 
     # _@param_ `words` — pre-folded query terms (empty ⇒ list all).
     # 
     # _@param_ `after`
@@ -1814,6 +1820,7 @@ module ThunderbirdDesktop
     # and +:occurrence+ (for {#fold_series}); all dropped from the shape.
     def search_db: (
                      SQLite3::Database db,
+                     CalendarRegistry registry,
                      words: ::Array[String],
                      after: Time?,
                      before: Time?,
@@ -2076,8 +2083,7 @@ module ThunderbirdDesktop
     #   @return [String] what {Calendar#read} takes. It names the calendar, as an
     #     event can be in several, and of a series the one occurrence
     # @!attribute [r] calendar
-    #   @return [String, nil] the calendar's name in Thunderbird, e.g. +"Work"+;
-    #     +nil+ for one the user has removed
+    #   @return [String] the calendar's name in Thunderbird, e.g. +"Work"+
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -2096,8 +2102,8 @@ module ThunderbirdDesktop
     # @!attribute [r] location
     #   @return [String, nil]
     class Hit < ::Data
-      def self.new: (id: String, calendar: String?, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?) -> instance
-                  | (String id, String? calendar, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location) -> instance
+      def self.new: (id: String, calendar: String, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?) -> instance
+                  | (String id, String calendar, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location) -> instance
       alias self.[] self.new
       def self.members: () -> ::Array[Symbol]
 
@@ -2111,9 +2117,8 @@ module ThunderbirdDesktop
       # event can be in several, and of a series the one occurrence
       attr_reader id: String
 
-      # _@return_ — the calendar's name in Thunderbird, e.g. +"Work"+;
-      # +nil+ for one the user has removed
-      attr_reader calendar: String?
+      # _@return_ — the calendar's name in Thunderbird, e.g. +"Work"+
+      attr_reader calendar: String
 
       attr_reader title: String?
 
@@ -2143,8 +2148,9 @@ module ThunderbirdDesktop
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
     # @!attribute [r] unsearched_calendars
-    #   @return [Array<String>] the calendars, by name, that no search sees: Thunderbird
-    #     keeps their events in memory until the user turns on their Offline Support.
+    #   @return [Array<String>] the calendars, by name, that no search sees. Thunderbird
+    #     keeps their events in memory until the user turns on their Offline Support, or
+    #     it switched them off by itself, after a failed login or without their add-on.
     #     On every page, so that a caller doesn't take "nothing found" for a free day
     class Page < ::Data
       def self.new: (hits: ::Array[Hit], more: bool, unsearched_calendars: ::Array[String]) -> instance
@@ -2161,8 +2167,9 @@ module ThunderbirdDesktop
       # _@return_ — see {#more?}
       attr_reader more: bool
 
-      # _@return_ — the calendars, by name, that no search sees: Thunderbird
-      # keeps their events in memory until the user turns on their Offline Support.
+      # _@return_ — the calendars, by name, that no search sees. Thunderbird
+      # keeps their events in memory until the user turns on their Offline Support, or
+      # it switched them off by itself, after a failed login or without their add-on.
       # On every page, so that a caller doesn't take "nothing found" for a free day
       attr_reader unsearched_calendars: ::Array[String]
     end
@@ -2172,7 +2179,7 @@ module ThunderbirdDesktop
     # @!attribute [r] id
     #   @return [String] {Hit#id}
     # @!attribute [r] calendar
-    #   @return [String, nil] {Hit#calendar}
+    #   @return [String] {Hit#calendar}
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -2196,8 +2203,8 @@ module ThunderbirdDesktop
     # @!attribute [r] attendees
     #   @return [Array<IcalLine::Attendee>] the organizer first
     class Event < ::Data
-      def self.new: (id: String, calendar: String?, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?, description: String?, status: String?, attendees: ::Array[IcalLine::Attendee]) -> instance
-                  | (String id, String? calendar, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location, String? description, String? status, ::Array[IcalLine::Attendee] attendees) -> instance
+      def self.new: (id: String, calendar: String, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?, description: String?, status: String?, attendees: ::Array[IcalLine::Attendee]) -> instance
+                  | (String id, String calendar, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location, String? description, String? status, ::Array[IcalLine::Attendee] attendees) -> instance
       alias self.[] self.new
       def self.members: () -> ::Array[Symbol]
 
@@ -2211,7 +2218,7 @@ module ThunderbirdDesktop
       attr_reader id: String
 
       # _@return_ — {Hit#calendar}
-      attr_reader calendar: String?
+      attr_reader calendar: String
 
       attr_reader title: String?
 
@@ -3671,9 +3678,10 @@ module ThunderbirdDesktop
   end
 
   # The calendars the user has in Thunderbird, by +prefs.js+: what each is called,
-  # and whether its events are on disk.
+  # and whether Thunderbird shows its events and has them on disk.
   # 
   #   registry = CalendarRegistry.read(profile)
+  #   registry.shown?('5e0c1bd0-…')        # => true, unless switched off or removed
   #   registry.name('5e0c1bd0-…')          # => "Work"
   #   registry.unsearched(['5e0c1bd0-…'])  # => ["Family"], a CalDAV one without Offline Support
   # 
@@ -3694,15 +3702,22 @@ module ThunderbirdDesktop
 
     # _@param_ `id` — a store's +cal_id+.
     # 
-    # _@return_ — +nil+ for a calendar that was removed.
-    def name: (String id) -> String?
+    # _@return_ — whether Thunderbird shows its events: not of a calendar that
+    # was switched off or removed, whose rows can still be in the store.
+    def shown?: (String id) -> bool
 
-    # The calendars whose events Thunderbird keeps in memory only, so that no search
-    # sees them. One the user switched off is left out, as Thunderbird doesn't show
-    # its events either; so is one without a type or an address, left of a calendar
-    # that is gone, which Thunderbird deletes at its next start.
+    # _@param_ `id` — a store's +cal_id+.
     # 
-    # _@param_ `stored` — the ids of those with events in a store. They are searched whatever +prefs.js+ says: an add-on's calendar can be one that is always cached, which only the add-on's code tells.
+    # _@return_ — the id itself for a calendar without a name.
+    def name: (String id) -> String
+
+    # The calendars that the user has but no search sees: Thunderbird keeps their
+    # events in memory only, or switched them off by itself. One the user switched off
+    # is left out, as they know that Thunderbird doesn't show its events; so is one
+    # without a type or an address, left of a calendar that is gone, which Thunderbird
+    # deletes at its next start.
+    # 
+    # _@param_ `stored` — the ids of those with events in a store. These are on disk whatever +prefs.js+ says: an add-on's calendar can be one that is always cached, which only the add-on's code tells.
     # 
     # _@return_ — their names.
     def unsearched: (::Array[String] stored) -> ::Array[String]
@@ -3714,7 +3729,18 @@ module ThunderbirdDesktop
     def on_disk?: (::Hash[String, Object] prefs) -> bool
 
     # _@param_ `prefs`
+    # 
+    # _@return_ — by the user or by Thunderbird, see {#failed?}.
     def switched_off?: (::Hash[String, Object] prefs) -> bool
+
+    # _@param_ `prefs` — of a calendar that is switched off.
+    # 
+    # _@return_ — whether Thunderbird did that, not the user: a login failed, say,
+    # or the calendar's add-on is missing.
+    def failed?: (::Hash[String, Object] prefs) -> bool
+
+    # _@param_ `value` — a pref's.
+    def on?: (Object value) -> bool
   end
 
   # A consistent, lock-free, on-disk copy of a live Thunderbird SQLite DB
@@ -4219,6 +4245,9 @@ module ThunderbirdDesktop
       # 
       #   fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY;COUNT=8',
       #              tz: 'Europe/Helsinki', attendees: ['Mira <mira@lumo.example>'])
+      #   fake.event(title: 'Review', start: Time.new(2026, 11, 27, 10), organizer: 'Ann <ann@acme.example>',
+      #              attendees: ['Mira <mira@lumo.example>',
+      #                          { address: 'jon@acme.example', status: 'TENTATIVE', role: 'OPT-PARTICIPANT' }])
       #   fake.event(title: 'Offsite', start: Time.new(2026, 12, 1), finish: Time.new(2026, 12, 2), all_day: true)
       # 
       # _@param_ `title`
@@ -4233,7 +4262,9 @@ module ThunderbirdDesktop
       # 
       # _@param_ `description`
       # 
-      # _@param_ `attendees` — each an address or +"Name <address>"+; all have accepted.
+      # _@param_ `attendees` — each an address or +"Name <address>"+, who has accepted and is required. Or a hash with that as its +:address+, and any of +:status+, +:role+ and +:cutype+, as {IcalLine::Attendee} gives them; a +status:+ of +nil+ is an attendee Thunderbird knows no reply of.
+      # 
+      # _@param_ `organizer` — an address or +"Name <address>"+, who comes first in {Calendar::Event#attendees}.
       # 
       # _@param_ `repeats` — an iCalendar +RRULE+.
       # 
@@ -4249,7 +4280,8 @@ module ThunderbirdDesktop
                    ?all_day: bool,
                    ?location: String?,
                    ?description: String?,
-                   ?attendees: ::Array[String],
+                   ?attendees: ::Array[(String | ::Hash[Symbol, String?])],
+                   ?organizer: String?,
                    ?repeats: String?,
                    ?tz: String,
                    ?id: String?
@@ -4370,10 +4402,30 @@ module ThunderbirdDesktop
       # _@return_ — as much of it as Gloda keeps, in whole characters.
       def cut: (String body) -> String
 
-      # _@param_ `attendee`
+      # _@param_ `address` — this and the rest as in {#event}.
+      # 
+      # _@param_ `status`
+      # 
+      # _@param_ `role`
+      # 
+      # _@param_ `cutype`
       # 
       # _@return_ — an iCalendar line.
-      def attendee_line: (String attendee) -> String
+      def attendee_line: (
+                           address: String,
+                           ?status: String?,
+                           ?role: String?,
+                           ?cutype: String?
+                         ) -> String
+
+      # _@param_ `property` — +ATTENDEE+ or +ORGANIZER+.
+      # 
+      # _@param_ `person` — an address or +"Name <address>"+.
+      # 
+      # _@param_ `params` — those that are +nil+ are left out.
+      # 
+      # _@return_ — an iCalendar line.
+      def person_line: (String property, String person, ?::Hash[String, String?] params) -> String
 
       # _@param_ `time`
       # 
