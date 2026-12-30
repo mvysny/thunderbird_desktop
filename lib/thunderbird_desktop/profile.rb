@@ -12,13 +12,14 @@ module ThunderbirdDesktop
   #   profile&.gloda?          # is the Gloda index present?
   #   profile&.calendar_dir    # …/calendar-data
   #
-  # Four roots are probed, in this order: **snap**
+  # These roots are probed, in this order: **snap**
   # (+~/snap/thunderbird/common/.thunderbird+), **snap_xdg**
   # (+~/snap/thunderbird/current/.config/thunderbird+), **apt**
   # (+~/.thunderbird+, any distro's package) and **xdg**
   # (+$XDG_CONFIG_HOME/thunderbird+, +~/.config/thunderbird+ by default). The
   # xdg ones are where a recent Thunderbird puts its profile unless the
-  # +.thunderbird+ before it exists. Thunderbird's own Flatpak is out of scope.
+  # +.thunderbird+ before it exists. Then those of the {FLATPAK_IDS}
+  # (+~/.var/app/org.mozilla.thunderbird/.thunderbird+).
   #
   # A profile with no mail account (Thunderbird started once, its account
   # wizard closed) doesn't count. If *two* roots hold a profile with an account (a stale
@@ -33,7 +34,9 @@ module ThunderbirdDesktop
   # Roots are compared by +File.realpath+: started while +~/.thunderbird+
   # existed and its own root didn't, the snap launcher links
   # +~/snap/thunderbird/common/.thunderbird -> ~/.thunderbird+, so both
-  # roots are one directory and one profile, found as +:snap+.
+  # roots are one directory and one profile, found as +:snap+. So does Flatpak
+  # when Flathub gives an app a new id: it moves the data folder, and links the
+  # old one to it.
   #
   # The snap's xdg root is reached through +current+, snapd's link to the
   # revision last started. Each update copies the profile into the new
@@ -72,6 +75,12 @@ module ThunderbirdDesktop
     # @return [String] the root of a distro's package (deb, rpm).
     APT_ROOT = File.expand_path('~/.thunderbird')
 
+    # @return [Hash{Symbol => String}] Flathub's Thunderbirds, variant => app id:
+    #   the monthly release, the ESR, and the ESR's id until 2026. That one is
+    #   last, so that a profile moved from it is found under the new id.
+    FLATPAK_IDS = { flatpak: 'org.mozilla.thunderbird', flatpak_esr: 'org.mozilla.thunderbird_esr',
+                    flatpak_old: 'org.mozilla.Thunderbird' }.freeze
+
     # @return [String] where a user finds the setting {#gloda_setting} reads,
     #   as Thunderbird 162 words it.
     INDEXING_SETTING = 'Settings → General → "Turn on search across all email accounts"'
@@ -83,8 +92,8 @@ module ThunderbirdDesktop
     # @return [String] absolute path of the resolved profile directory.
     attr_reader :dir
 
-    # @return [Symbol] +:snap+, +:snap_xdg+, +:apt+, +:xdg+ or +:override+ —
-    #   which root this came from.
+    # @return [Symbol] +:snap+, +:snap_xdg+, +:apt+, +:xdg+, a key of
+    #   {FLATPAK_IDS} or +:override+ — which root this came from.
     attr_reader :variant
 
     # Discover the active profile, or return +nil+ when Thunderbird is not
@@ -130,7 +139,8 @@ module ThunderbirdDesktop
       config = ENV['XDG_CONFIG_HOME'].to_s
       # Thunderbird ignores a relative one too, as the XDG spec asks.
       config = File.expand_path('~/.config') unless config.start_with?('/')
-      { snap: SNAP_ROOT, snap_xdg: SNAP_XDG_ROOT, apt: APT_ROOT, xdg: File.join(config, 'thunderbird') }
+      { snap: SNAP_ROOT, snap_xdg: SNAP_XDG_ROOT, apt: APT_ROOT, xdg: File.join(config, 'thunderbird'),
+        **FLATPAK_IDS.transform_values { |id| File.expand_path("~/.var/app/#{id}/.thunderbird") } }
     end
 
     # Every profile under every root, the unused ones too, for a log line that
@@ -174,6 +184,12 @@ module ThunderbirdDesktop
     #   {Outbox} puts a draft, as a snap can't read everywhere.
     def snap? = %i[snap snap_xdg].include?(@variant)
 
+    # Whose profile it is, when it's a Flatpak's; {Launcher} starts that one. Told
+    # by the folder, so that it also holds for a +profile_dir:+ in there.
+    #
+    # @return [String, nil] one of the {FLATPAK_IDS}.
+    def flatpak_id = FLATPAK_IDS.values.find { |id| @dir.include?("/.var/app/#{id}/") }
+
     # @return [String] path to the Gloda full-text index DB.
     def gloda_path = File.join(@dir, 'global-messages-db.sqlite')
 
@@ -200,7 +216,9 @@ module ThunderbirdDesktop
     #   # /usr/lib64/thunderbird/defaults/pref/all-redhat.js:
     #   pref("mailnews.database.global.indexer.enabled", false);
     #
-    # An admin's {SYSTEM_PREF_DIRS} override that folder.
+    # An admin's {SYSTEM_PREF_DIRS} override that folder, but not in a Flatpak,
+    # which doesn't see them. Its +LastPlatformDir=/app/lib/thunderbird+ is a
+    # path in the sandbox, and is looked up where Flatpak installed the app.
     #
     # @param system_pref_dirs [Array<String>] the spec points it at temp dirs.
     # @return [Symbol] +:on+, +:off+, or +:unknown+ when +prefs.js+ is silent
@@ -380,6 +398,10 @@ module ThunderbirdDesktop
 
       # Bytes, as a path needn't be valid UTF-8.
       program_dir = File.binread(ini_path)[/^LastPlatformDir=(.+)$/, 1] or return
+      if flatpak_id
+        program_dir = program_dir.sub(%r{\A/app(?=/)}) { flatpak_files or return }
+        system_pref_dirs = []
+      end
       defaults = File.join(program_dir, 'defaults', 'pref')
       return unless File.directory?(defaults)
 
@@ -387,6 +409,15 @@ module ThunderbirdDesktop
     rescue SystemCallError => e
       ThunderbirdDesktop.logger.warn("can't read Thunderbird's default preferences: #{e.message}")
       nil
+    end
+
+    # @return [String, nil] what the Flatpak sees as +/app+; +nil+ when it isn't
+    #   in Flatpak's usual places, the user's and the system's.
+    def flatpak_files
+      data = ENV['XDG_DATA_HOME'].to_s
+      data = File.expand_path('~/.local/share') unless data.start_with?('/')
+      [ENV.fetch('FLATPAK_USER_DIR', File.join(data, 'flatpak')), '/var/lib/flatpak']
+        .map { |dir| File.join(dir, 'app', flatpak_id, 'current/active/files') }.find { |dir| File.directory?(dir) }
     end
 
     # @param dir [String]

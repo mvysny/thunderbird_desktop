@@ -19,8 +19,8 @@ require_relative 'marionette'
 #   include LiveThunderbird
 #
 #   it 'opens a mail' do
-#     profile = start_with_account
-#     launcher.launch('mailto:a@x.example')
+#     profile = profile_with_account
+#     ThunderbirdDesktop::Launcher.new(profile:).launch('mailto:a@x.example')
 #     wait_for('compose window') { windows(profile).find { _1['type'] == 'msgcompose' } }
 #   end
 #
@@ -33,8 +33,7 @@ require_relative 'marionette'
 # == A Flatpak
 #
 # +THUNDERBIRD_FLATPAK=org.mozilla.thunderbird_esr+ runs that {Flatpak} instead,
-# even beside another Thunderbird. The gem neither finds nor starts a Flatpak
-# yet (+design/ideas/flatpak.md+), so {#roots} and {#launcher} say how.
+# even beside another Thunderbird.
 module LiveThunderbird
   # @param program [String]
   # @return [String, nil] its path, when it's on the PATH.
@@ -145,20 +144,19 @@ module LiveThunderbird
   attr_reader :cache_dir
 
   # @return [Hash{Symbol => String}] {ThunderbirdDesktop::Profile.default_roots}
-  #   in {#home}.
+  #   in {#home}, which differs from the one this program was started in.
   def roots
     { snap: "#{home}/snap/thunderbird/common/.thunderbird",
       snap_xdg: "#{home}/snap/thunderbird/current/.config/thunderbird",
       apt: "#{home}/.thunderbird", xdg: "#{home}/.config/thunderbird",
-      **(FLATPAK ? { flatpak: FLATPAK.root(home) } : {}) }
+      **ThunderbirdDesktop::Profile::FLATPAK_IDS.transform_values { |id| Flatpak.new(id).root(home) } }
   end
 
-  # @param profile [ThunderbirdDesktop::Profile, nil]
-  # @return [ThunderbirdDesktop::Launcher] of the Thunderbird under test.
-  def launcher(profile = nil)
-    return ThunderbirdDesktop::Launcher.new(profile:) unless FLATPAK
-
-    ThunderbirdDesktop::Launcher.new(profile:, thunderbird_bin: FLATPAK.write_launcher(home))
+  # @return [ThunderbirdDesktop::Launcher] of the Thunderbird under test, before
+  #   it has a profile.
+  def launcher
+    unborn = ThunderbirdDesktop::Profile.new(dir: "#{FLATPAK.root(home)}/none", variant: :flatpak) if FLATPAK
+    ThunderbirdDesktop::Launcher.new(profile: unborn)
   end
 
   # @param seconds [Integer]

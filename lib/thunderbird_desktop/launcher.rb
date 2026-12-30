@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'open3'
+
 module ThunderbirdDesktop
   # Opens a draft in the user's Thunderbird: in the running one, or by starting
   # it. The argument is one Thunderbird understands on its command line:
@@ -16,6 +18,9 @@ module ThunderbirdDesktop
   # (+-profile+), which also reaches a Thunderbird already running on it, and starts
   # one beside any that runs on another.
   #
+  # A Flatpak isn't on the +PATH+: a profile of one is opened with
+  # +flatpak run org.mozilla.thunderbird+, or whichever {Profile#flatpak_id} says.
+  #
   # == Why detached (+setsid --fork+)
   #
   # A Thunderbird that wasn't running starts here as the user's own. It must
@@ -31,31 +36,37 @@ module ThunderbirdDesktop
     # @return [Regexp] the variables Bundler changes for its own program.
     BUNDLER_VARIABLES = /\A(?:BUNDLE|GEM_|RUBYOPT\z|RUBYLIB\z|RB_USER_INSTALL\z|MANPATH\z|PATH\z)/
 
-    # @param profile [Profile, nil] the one to open the draft in, if it was picked
-    #   with +profile_dir:+; any other is the one Thunderbird opens by itself.
-    # @param thunderbird_bin [String] test seam — the executable, a PATH name
-    #   (default +"thunderbird"+) or an absolute path.
+    # @param profile [Profile, nil] of the Thunderbird to start. The draft opens in
+    #   it if it was picked with +profile_dir:+; any other is the one Thunderbird
+    #   opens by itself.
+    # @param thunderbird_bin [String, nil] test seam — the executable, a PATH name
+    #   or an absolute path; +nil+ takes the profile's.
     # @param spawn [#call, nil] test seam — a callable given the argument that
     #   returns a +Process::Status+; +nil+ starts it for real.
     # @return [Launcher]
-    def initialize(profile: nil, thunderbird_bin: 'thunderbird', spawn: nil)
-      @options = profile&.variant == :override ? ['-profile', profile.dir] : []
-      @thunderbird_bin = thunderbird_bin
-      @spawn = spawn || method(:detached_spawn)
+    def initialize(profile: nil, thunderbird_bin: nil, spawn: nil)
+      @flatpak_id = profile&.flatpak_id unless thunderbird_bin
+      @bin = thunderbird_bin || (@flatpak_id ? 'flatpak' : 'thunderbird')
+      @options = profile&.variant == :override ? ['-profile', seen_dir(profile)] : []
+      @spawn = spawn
     end
 
     # Returns once Thunderbird is started, not when its window is open.
     #
     # @param arg [String] a +mailto:+ URI or a filesystem path.
     # @return [void]
-    # @raise [Error] if the binary is missing or can't be started.
+    # @raise [Error] if the binary or the Flatpak is missing or can't be started.
     def launch(arg)
-      unless resolvable?(@thunderbird_bin)
-        raise Error, "Thunderbird executable #{@thunderbird_bin.inspect} not found on PATH — " \
+      bin = resolve(@bin) or
+        raise Error, "Thunderbird executable #{@bin.inspect} not found on PATH — " \
                      'is Thunderbird installed?'
+      # Asked first, as +setsid+ succeeds whatever becomes of +flatpak run+.
+      if @flatpak_id && !flatpak_installed?(bin)
+        raise Error, "Thunderbird's Flatpak #{@flatpak_id} isn't installed. If another Thunderbird has replaced " \
+                     'it, start that one once, so that it takes over the profile, and try again.'
       end
 
-      status = @spawn.call(arg)
+      status = @spawn ? @spawn.call(arg) : detached_spawn(bin, arg)
       raise Error, "couldn't start Thunderbird (exit status #{status.exitstatus.inspect})." unless status.success?
     rescue SystemCallError => e
       raise Error, "couldn't start Thunderbird (#{e.message})."
@@ -63,13 +74,31 @@ module ThunderbirdDesktop
 
     private
 
+    # The sandbox shows the Flatpak's +.thunderbird+ in the home as well, and a
+    # Thunderbird running on it is only reached by that path: by the real one
+    # nothing opens, and nothing says so.
+    #
+    # @param profile [Profile]
+    # @return [String] its folder, as its Thunderbird names it.
+    def seen_dir(profile)
+      @flatpak_id ? profile.dir.sub("/.var/app/#{@flatpak_id}/.thunderbird/", '/.thunderbird/') : profile.dir
+    end
+
+    # @param bin [String] the executable's path.
     # @param arg [String] the argument to open.
     # @return [Process::Status] of +setsid+, which exits at once.
-    def detached_spawn(arg)
-      command = ['setsid', '--fork', @thunderbird_bin, *@options, arg]
+    def detached_spawn(bin, arg)
+      run = @flatpak_id ? ['run', @flatpak_id] : []
+      command = ['setsid', '--fork', bin, *run, *@options, arg]
       pid = Process.spawn(environment, *command, unsetenv_others: true, in: File::NULL, out: File::NULL,
                                                  err: File::NULL, chdir: Dir.home)
       Process.wait2(pid).last
+    end
+
+    # @param flatpak [String] its path.
+    # @return [Boolean]
+    def flatpak_installed?(flatpak)
+      Open3.capture2e(environment, flatpak, 'info', @flatpak_id, unsetenv_others: true).last.success?
     end
 
     # Ours, with what Bundler did to it undone. Not +Bundler.unbundled_env+ as it
@@ -85,13 +114,12 @@ module ThunderbirdDesktop
     end
 
     # @param bin [String] a PATH name or absolute path.
-    # @return [Boolean] whether it resolves to an executable.
-    def resolvable?(bin)
-      return File.executable?(bin) if bin.include?(File::SEPARATOR)
+    # @return [String, nil] the path of the executable; +nil+ when there is none.
+    def resolve(bin)
+      return (bin if File.executable?(bin)) if bin.include?(File::SEPARATOR)
 
-      ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).any? do |dir|
-        File.executable?(File.join(dir, bin))
-      end
+      ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).map { |dir| File.expand_path(bin, dir) }
+         .find { |path| File.executable?(path) }
     end
   end
 end

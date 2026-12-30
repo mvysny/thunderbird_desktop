@@ -11,6 +11,8 @@ describe ThunderbirdDesktop::Outbox do
   it "is in the profile of an unconfined Thunderbird, and in a snap's own folder" do
     assert_equal '/home/x/p/my-outbox', dir('/home/x/p', :override)
     assert_equal '/home/x/.config/thunderbird/p/my-outbox', dir('/home/x/.config/thunderbird/p', :xdg)
+    flatpak = '/home/x/.var/app/org.mozilla.thunderbird/.thunderbird/p'
+    assert_equal "#{flatpak}/my-outbox", dir(flatpak, :flatpak)
     # The snap can't read a hidden folder of the home, but always its own.
     common = File.join(File.dirname(ThunderbirdDesktop::Profile::SNAP_ROOT), 'my-outbox')
     assert_equal common, dir('/home/x/snap/thunderbird/common/.thunderbird/p', :snap)

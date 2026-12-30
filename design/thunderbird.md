@@ -34,7 +34,7 @@ attachments are still checked only on that one install.
 - Roots: **snap** `~/snap/thunderbird/common/.thunderbird/`, **snap_xdg**
   `~/snap/thunderbird/current/.config/thunderbird/`, **apt** (any
   distro's package) `~/.thunderbird/`, **xdg** `$XDG_CONFIG_HOME/thunderbird/`.
-  Flatpak: the next entry.
+  **flatpak**, **flatpak_esr** and **flatpak_old**: the next entries.
 - **Flathub's Flatpak keeps its profile in `~/.var/app/<id>/.thunderbird/`**, both the 162.0
   (`org.mozilla.thunderbird`) and the 153.9.0 ESR (`org.mozilla.thunderbird_esr`): the app asks Flatpak to
   keep its `~/.thunderbird` there (`persistent=.thunderbird`), and that folder, existing from the start, wins
@@ -42,6 +42,11 @@ attachments are still checked only on that one install.
   `default-release`, in the ESR `default-esr`. Unlike the snap, Flatpak follows the caller's `HOME`; an app
   installed with `--user` is then found only with `FLATPAK_USER_DIR` set (first starts, headless, Flatpak
   1.16.6 on Ubuntu 26.04, 2026-12-30).
+- **Flathub renamed the ESR:** `org.mozilla.Thunderbird` (140.10.2 ESR, end of life) is replaced by
+  `org.mozilla.thunderbird_esr` (Flathub's API, 2026-12-30). On the new app's first run Flatpak renames
+  `~/.var/app/<old id>` to the new id and links the old name to it, unless the new folder exists already
+  (`previous_ids` in Flatpak's `common/flatpak-run.c`, read, not tried). So both roots are one directory, and
+  between the update and that run only the old one exists, whose app is gone.
 - **`~/.thunderbird` wins whenever it exists**, even empty, even beside a
   profile already in the xdg root; only without it does 162.0 use the xdg root.
   It follows an absolute `XDG_CONFIG_HOME` and takes `~/.config` for a relative
@@ -72,6 +77,10 @@ attachments are still checked only on that one install.
   goes through a symlink; beside one on another profile, a second starts. Without `-profile` it goes to the
   default profile, even while only another one runs (162.0-1.fc45, two profiles, Xvfb and a D-Bus session,
   2026-12-30). So {ThunderbirdDesktop::Launcher} names a profile the caller picked.
+- **To a Flatpak, `-profile` must name the folder as the sandbox sees it**, `~/.thunderbird/<name>`. Given
+  `~/.var/app/<id>/.thunderbird/<name>`, the same folder, a Thunderbird already running on it isn't reached and
+  no draft opens: its D-Bus name is made from the path. Without `-profile` the running one gets the draft
+  (162.0 and 153.9.0, Xvfb and a D-Bus session, 2026-12-30).
 - **The snap launcher links its root to an existing `~/.thunderbird`.** Started
   while `~/.thunderbird` existed and the snap root didn't, snap 159 created
   `~/snap/thunderbird/common/.thunderbird -> ~/.thunderbird`. For a user
@@ -94,9 +103,10 @@ changed. Fedora's build then loads `/etc/thunderbird/pref/*.js` and, last,
 `/etc/thunderbird/defaults/pref/*.js` (marker files read back over Marionette, 162.0-1.fc45,
 2026-12-30), each folder in reverse alphabetical order (`pref_LoadPrefsInDir` in Mozilla's
 `Preferences.cpp`). A sandboxed host can't read the program's
-folder, and there a silent `prefs.js` leaves the setting unknown. So does Thunderbird's own Flatpak: its
-`LastPlatformDir` is `/app/lib/thunderbird`, a path inside the sandbox; that folder changes no default, so its
-search is on (162.0 and 153.9.0, 2026-12-30). In Mozilla's build, switching it off writes
+folder, and there a silent `prefs.js` leaves the setting unknown. In Thunderbird's own Flatpak
+`LastPlatformDir` is `/app/lib/thunderbird`, a path inside the sandbox; the host has `/app` at
+`app/<id>/current/active/files` in `~/.local/share/flatpak` or `/var/lib/flatpak`. That folder changes no
+default, so its search is on (162.0 and 153.9.0, 2026-12-30). In Mozilla's build, switching it off writes
 `user_pref("mailnews.database.global.indexer.enabled", false);` to `prefs.js`
 and stops the indexer, and **the file stays, frozen**: Gloda deletes it only
 when it's corrupt or its schema changes (testbed, Thunderbird 160, 2026-11-21).

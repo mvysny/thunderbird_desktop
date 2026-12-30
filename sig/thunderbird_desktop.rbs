@@ -1251,13 +1251,14 @@ module ThunderbirdDesktop
   #   profile&.gloda?          # is the Gloda index present?
   #   profile&.calendar_dir    # …/calendar-data
   # 
-  # Four roots are probed, in this order: **snap**
+  # These roots are probed, in this order: **snap**
   # (+~/snap/thunderbird/common/.thunderbird+), **snap_xdg**
   # (+~/snap/thunderbird/current/.config/thunderbird+), **apt**
   # (+~/.thunderbird+, any distro's package) and **xdg**
   # (+$XDG_CONFIG_HOME/thunderbird+, +~/.config/thunderbird+ by default). The
   # xdg ones are where a recent Thunderbird puts its profile unless the
-  # +.thunderbird+ before it exists. Thunderbird's own Flatpak is out of scope.
+  # +.thunderbird+ before it exists. Then those of the {FLATPAK_IDS}
+  # (+~/.var/app/org.mozilla.thunderbird/.thunderbird+).
   # 
   # A profile with no mail account (Thunderbird started once, its account
   # wizard closed) doesn't count. If *two* roots hold a profile with an account (a stale
@@ -1272,7 +1273,9 @@ module ThunderbirdDesktop
   # Roots are compared by +File.realpath+: started while +~/.thunderbird+
   # existed and its own root didn't, the snap launcher links
   # +~/snap/thunderbird/common/.thunderbird -> ~/.thunderbird+, so both
-  # roots are one directory and one profile, found as +:snap+.
+  # roots are one directory and one profile, found as +:snap+. So does Flatpak
+  # when Flathub gives an app a new id: it moves the data folder, and links the
+  # old one to it.
   # 
   # The snap's xdg root is reached through +current+, snapd's link to the
   # revision last started. Each update copies the profile into the new
@@ -1304,6 +1307,7 @@ module ThunderbirdDesktop
     SNAP_ROOT: String
     SNAP_XDG_ROOT: String
     APT_ROOT: String
+    FLATPAK_IDS: ::Hash[Symbol, String]
     INDEXING_SETTING: String
     SYSTEM_PREF_DIRS: ::Array[String]
 
@@ -1347,6 +1351,12 @@ module ThunderbirdDesktop
     # {Outbox} puts a draft, as a snap can't read everywhere.
     def snap?: () -> bool
 
+    # Whose profile it is, when it's a Flatpak's; {Launcher} starts that one. Told
+    # by the folder, so that it also holds for a +profile_dir:+ in there.
+    # 
+    # _@return_ — one of the {FLATPAK_IDS}.
+    def flatpak_id: () -> String?
+
     # _@return_ — path to the Gloda full-text index DB.
     def gloda_path: () -> String
 
@@ -1371,7 +1381,9 @@ module ThunderbirdDesktop
     #   # /usr/lib64/thunderbird/defaults/pref/all-redhat.js:
     #   pref("mailnews.database.global.indexer.enabled", false);
     # 
-    # An admin's {SYSTEM_PREF_DIRS} override that folder.
+    # An admin's {SYSTEM_PREF_DIRS} override that folder, but not in a Flatpak,
+    # which doesn't see them. Its +LastPlatformDir=/app/lib/thunderbird+ is a
+    # path in the sandbox, and is looked up where Flatpak installed the app.
     # 
     # _@param_ `system_pref_dirs` — the spec points it at temp dirs.
     # 
@@ -1461,6 +1473,10 @@ module ThunderbirdDesktop
     # read. A build that doesn't name it there has Mozilla's own, on.
     def default_indexer_pref: (::Array[String] system_pref_dirs) -> String?
 
+    # _@return_ — what the Flatpak sees as +/app+; +nil+ when it isn't
+    # in Flatpak's usual places, the user's and the system's.
+    def flatpak_files: () -> String?
+
     # _@param_ `dir`
     # 
     # _@return_ — its preference files in the order Thunderbird
@@ -1476,8 +1492,8 @@ module ThunderbirdDesktop
     # _@return_ — absolute path of the resolved profile directory.
     attr_reader dir: String
 
-    # _@return_ — +:snap+, +:snap_xdg+, +:apt+, +:xdg+ or +:override+ —
-    # which root this came from.
+    # _@return_ — +:snap+, +:snap_xdg+, +:apt+, +:xdg+, a key of
+    # {FLATPAK_IDS} or +:override+ — which root this came from.
     attr_reader variant: Symbol
   end
 
@@ -2389,6 +2405,9 @@ module ThunderbirdDesktop
   # (+-profile+), which also reaches a Thunderbird already running on it, and starts
   # one beside any that runs on another.
   # 
+  # A Flatpak isn't on the +PATH+: a profile of one is opened with
+  # +flatpak run org.mozilla.thunderbird+, or whichever {Profile#flatpak_id} says.
+  # 
   # == Why detached (+setsid --fork+)
   # 
   # A Thunderbird that wasn't running starts here as the user's own. It must
@@ -2400,22 +2419,36 @@ module ThunderbirdDesktop
   class Launcher
     BUNDLER_VARIABLES: Regexp
 
-    # _@param_ `profile` — the one to open the draft in, if it was picked with +profile_dir:+; any other is the one Thunderbird opens by itself.
+    # _@param_ `profile` — of the Thunderbird to start. The draft opens in it if it was picked with +profile_dir:+; any other is the one Thunderbird opens by itself.
     # 
-    # _@param_ `thunderbird_bin` — test seam — the executable, a PATH name (default +"thunderbird"+) or an absolute path.
+    # _@param_ `thunderbird_bin` — test seam — the executable, a PATH name or an absolute path; +nil+ takes the profile's.
     # 
     # _@param_ `spawn` — test seam — a callable given the argument that returns a +Process::Status+; +nil+ starts it for real.
-    def initialize: (?profile: Profile?, ?thunderbird_bin: String, ?spawn: untyped?) -> void
+    def initialize: (?profile: Profile?, ?thunderbird_bin: String?, ?spawn: untyped?) -> void
 
     # Returns once Thunderbird is started, not when its window is open.
     # 
     # _@param_ `arg` — a +mailto:+ URI or a filesystem path.
     def launch: (String arg) -> void
 
+    # The sandbox shows the Flatpak's +.thunderbird+ in the home as well, and a
+    # Thunderbird running on it is only reached by that path: by the real one
+    # nothing opens, and nothing says so.
+    # 
+    # _@param_ `profile`
+    # 
+    # _@return_ — its folder, as its Thunderbird names it.
+    def seen_dir: (Profile profile) -> String
+
+    # _@param_ `bin` — the executable's path.
+    # 
     # _@param_ `arg` — the argument to open.
     # 
     # _@return_ — of +setsid+, which exits at once.
-    def detached_spawn: (String arg) -> Process::Status
+    def detached_spawn: (String bin, String arg) -> Process::Status
+
+    # _@param_ `flatpak` — its path.
+    def flatpak_installed?: (String flatpak) -> bool
 
     # Ours, with what Bundler did to it undone. Not +Bundler.unbundled_env+ as it
     # is: that is the environment this program was started with, so a +HOME+ set
@@ -2424,8 +2457,8 @@ module ThunderbirdDesktop
 
     # _@param_ `bin` — a PATH name or absolute path.
     # 
-    # _@return_ — whether it resolves to an executable.
-    def resolvable?: (String bin) -> bool
+    # _@return_ — the path of the executable; +nil+ when there is none.
+    def resolve: (String bin) -> String?
 
     # Thunderbird isn't there or can't be started.
     class Error < ThunderbirdDesktop::Error

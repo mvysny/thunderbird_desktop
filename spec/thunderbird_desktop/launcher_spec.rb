@@ -78,4 +78,43 @@ describe ThunderbirdDesktop::Launcher do
       end
     end
   end
+
+  describe "with a Flatpak's profile" do
+    # A stand-in for +flatpak+ on the PATH, which has only the ESR installed and
+    # writes down what it is asked to run.
+    around do |example|
+      kept = ENV.fetch('PATH')
+      Dir.mktmpdir do |dir|
+        @seen = File.join(dir, 'seen')
+        File.write(File.join(dir, 'flatpak'), <<~SH, perm: 0o755)
+          #!/bin/sh
+          [ "$1" = info ] && { [ "$2" = org.mozilla.thunderbird_esr ]; exit; }
+          printf '%s|' "$@" > '#{@seen}.tmp'
+          mv '#{@seen}.tmp' '#{@seen}'
+        SH
+        ENV['PATH'] = "#{dir}:#{kept}"
+        example.run
+      end
+    ensure
+      ENV['PATH'] = kept
+    end
+
+    def profile(id, variant) = ThunderbirdDesktop::Profile.new(dir: "/x/.var/app/#{id}/.thunderbird/p", variant:)
+
+    it 'starts that Flatpak, naming the profile, by its path in the sandbox, only when the caller picked it' do
+      { flatpak_esr: '/x.eml|', override: '-profile|/x/.thunderbird/p|/x.eml|' }.each do |variant, args|
+        Launcher.new(profile: profile('org.mozilla.thunderbird_esr', variant)).launch('/x.eml')
+        100.times { File.exist?(@seen) ? break : sleep(0.02) }
+        assert_equal "run|org.mozilla.thunderbird_esr|#{args}", File.read(@seen)
+        File.delete(@seen)
+      end
+    end
+
+    it "raises Error when that Flatpak isn't installed, though another Thunderbird is" do
+      launcher = Launcher.new(profile: profile('org.mozilla.Thunderbird', :flatpak_old))
+      error = assert_raises(Launcher::Error) { launcher.launch('/x.eml') }
+      assert_match(/org\.mozilla\.Thunderbird isn't installed/, error.message)
+      refute File.exist?(@seen)
+    end
+  end
 end

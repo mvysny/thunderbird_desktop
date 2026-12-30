@@ -129,6 +129,34 @@ describe ThunderbirdDesktop::Profile do
       assert_equal File.join(@home, '1367/.config/p.default'), File.realpath(profile.dir)
     end
 
+    describe 'of a Flatpak' do
+      def flatpak_roots
+        Profile::FLATPAK_IDS.transform_values { |id| File.join(@home, '.var/app', id, '.thunderbird') }
+      end
+
+      it 'finds its profile, and knows whose it is' do
+        make_root(flatpak_roots[:flatpak_esr])
+        profile = Profile.discover(roots: { **roots, **flatpak_roots })
+        assert_equal :flatpak_esr, profile.variant
+        assert_equal 'org.mozilla.thunderbird_esr', profile.flatpak_id
+        assert_equal 'org.mozilla.thunderbird_esr', Profile.discover(profile_dir: profile.dir).flatpak_id
+      end
+
+      it 'raises when the monthly release and the ESR both have a mail account' do
+        make_root(flatpak_roots[:flatpak])
+        make_root(flatpak_roots[:flatpak_esr])
+        error = assert_raises(ThunderbirdDesktop::AmbiguousProfile) { Profile.discover(roots: flatpak_roots) }
+        assert_includes error.message, flatpak_roots[:flatpak_esr]
+      end
+
+      it 'finds a profile that Flatpak moved to a new id once, under that id' do
+        make_root(flatpak_roots[:flatpak_esr])
+        # As Flatpak links it: to the name, beside it.
+        File.symlink('org.mozilla.thunderbird_esr', File.dirname(flatpak_roots[:flatpak_old]))
+        assert_equal :flatpak_esr, Profile.discover(roots: flatpak_roots).variant
+      end
+    end
+
     it 'skips a profile with no mail account' do
       make_root(roots[:snap], account_type: 'none')
       make_root(roots[:apt])
@@ -188,7 +216,9 @@ describe ThunderbirdDesktop::Profile do
     end
 
     it 'probes .thunderbird before the xdg root, as Thunderbird does' do
-      assert_equal %i[snap snap_xdg apt xdg], Profile.default_roots.keys
+      assert_equal %i[snap snap_xdg apt xdg flatpak flatpak_esr flatpak_old], Profile.default_roots.keys
+      assert_equal File.expand_path('~/.var/app/org.mozilla.thunderbird/.thunderbird'),
+                   Profile.default_roots[:flatpak]
     end
   end
 
@@ -296,6 +326,28 @@ describe ThunderbirdDesktop::Profile do
           File.binwrite(File.join(profile.dir, 'compatibility.ini'), "LastPlatformDir=#{program}\n")
           assert_equal :off, profile.gloda_setting
         end
+      end
+
+      it "finds a Flatpak's program where Flatpak installed it, and no system folder" do
+        kept = ENV.fetch('FLATPAK_USER_DIR', nil)
+        Dir.mktmpdir do |home|
+          dir = File.join(home, '.var/app/org.mozilla.Thunderbird/.thunderbird/p')
+          system = File.join(home, 'etc')
+          FileUtils.mkdir_p([dir, system])
+          File.write(File.join(dir, 'compatibility.ini'), "LastPlatformDir=/app/lib/thunderbird\n")
+          File.write(File.join(system, 'local.js'), pref(true))
+          profile = Profile.new(dir:, variant: :flatpak_old)
+          ENV['FLATPAK_USER_DIR'] = File.join(home, 'flatpak')
+          assert_equal :unknown, profile.gloda_setting, 'not installed'
+
+          files = File.join(home, 'flatpak/app/org.mozilla.Thunderbird/current/active/files')
+          FileUtils.mkdir_p(defaults = File.join(files, 'lib/thunderbird/defaults/pref'))
+          assert_equal :on, profile.gloda_setting
+          File.write(File.join(defaults, 'vendor.js'), pref(false))
+          assert_equal :off, profile.gloda_setting(system_pref_dirs: [system])
+        end
+      ensure
+        ENV['FLATPAK_USER_DIR'] = kept
       end
 
       it "is unknown, and so not off, when the program's folder is out of reach" do

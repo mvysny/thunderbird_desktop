@@ -35,9 +35,7 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'has every message in its index, and its search on' do
     health = @reader.health
     puts "Thunderbird #{health.thunderbird_version}, Gloda schema #{health.schemas[:mail]}, #{health.messages} messages"
-    # Switched on, it is silent in prefs.js where on is the default, which a Flatpak keeps out of sight.
-    setting = LiveThunderbird::FLATPAK ? :unknown : :on
-    assert_equal [setting, :present, 3], [health.search_setting, health.index, health.messages]
+    assert_equal [:on, :present, 3], [health.search_setting, health.index, health.messages]
     assert_equal 3, @reader.mail.stats.downloaded
     assert health.profile.mail_account?
   end
