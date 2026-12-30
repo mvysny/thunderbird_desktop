@@ -658,9 +658,10 @@ describe ThunderbirdDesktop::Calendar do
       %w[cached addon].each_with_index { |cal_id, i| insert_event(fake, cal_id, 'B', ten + 1 + i, cal_id:) }
       page = cal.search(after: ten, limit: 9)
       names = ['Home', 'Töissä', 'Always cached by its add-on']
-      assert_equal [names, ['Family "us"', 'nameless']], [page.hits.map(&:calendar), page.unsearched_calendars]
+      unsearched = ['Family "us"', 'Switched off by Thunderbird', 'nameless']
+      assert_equal [names, unsearched], [page.hits.map(&:calendar), page.unsearched_calendars]
       assert_equal(names, page.hits.map { cal.read(_1.id).calendar })
-      assert_equal ['Family "us"', 'nameless'], cal.search(query: 'nothing', limit: 9).unsearched_calendars
+      assert_equal unsearched, cal.search(query: 'nothing', limit: 9).unsearched_calendars
       # One without a name that has its events on disk.
       insert_event(fake, 'n', 'Nameless', ten, cal_id: 'nameless')
       assert_equal 'nameless', cal.search(query: 'nameless', limit: 9).hits.first.calendar
@@ -693,6 +694,37 @@ describe ThunderbirdDesktop::Calendar do
       insert_event(fake, 'gone', 'Team dinner', ten, cal_id: 'removed')
       assert_equal(['a'], cal.search(limit: 9).hits.map { bare(_1) })
       assert_nil cal.read('removed/gone')
+    end
+  end
+
+  it 'names a calendar that Thunderbird switched off by itself, though its events are on disk' do
+    ten = Time.utc(2027, 1, 5, 10)
+    with_fake do |fake, cal|
+      insert_event(fake, 'e', 'Meeting', ten, cal_id: 'work')
+      # A failed login, an address that is gone, a missing add-on; then by the user.
+      [[{ disabled: 'true', 'auto-enabled': 'true' }, ['work']], [{ disabled: 'true' }, ['work']],
+       [{ disabled: true, 'auto-enabled': true }, ['work']], [{ disabled: true }, []]].each do |prefs, names|
+        [{ type: 'storage' }, { type: 'caldav', 'cache.enabled': true }, { type: 'ext-calendar' }].each do |kind|
+          register(fake, 'work', **kind, disabled: false, 'auto-enabled': false)
+          page = cal.search(limit: 9)
+          assert_equal [['work'], []], [page.hits.map(&:calendar), page.unsearched_calendars], kind.inspect
+
+          register(fake, 'work', **kind, **prefs)
+          page = cal.search(limit: 9)
+          assert_equal [[], names], [page.hits, page.unsearched_calendars], [kind, prefs].inspect
+        end
+      end
+    end
+  end
+
+  it 'says that prefs.js is missing, rather than find nothing' do
+    with_fake do |fake, cal|
+      id = fake.event(title: 'Meeting', start: Time.utc(2027, 1, 5, 10))
+      File.delete(fake.profile.prefs_path)
+      [-> { cal.search(limit: 9) }, -> { cal.read(id) }, -> { cal.event_count }].each do |query|
+        assert_equal "can't tell which calendars Thunderbird shows: #{fake.profile.prefs_path} is missing.",
+                     assert_raises(ThunderbirdDesktop::ProfileError, &query).message
+      end
     end
   end
 

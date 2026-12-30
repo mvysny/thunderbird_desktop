@@ -69,6 +69,7 @@ module ThunderbirdDesktop
     #
     # @return [Health]
     # @raise [Busy] when Thunderbird is busy and no copy exists yet.
+    # @raise [ProfileError] as {Calendar#event_count}.
     # @raise [UnsupportedSchema]
     # @raise [UnreadableDatabase]
     def health

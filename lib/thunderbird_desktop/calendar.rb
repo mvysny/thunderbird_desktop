@@ -13,11 +13,11 @@ module ThunderbirdDesktop
   #
   #   cal = Calendar.new(profile:, cache_dir: dir)
   #   page = cal.search(query: 'standup', limit: 10)
-  #   page.unsearched_calendars   # => ["Family"], for which the user can turn Offline Support on
+  #   page.unsearched_calendars   # => ["Family"], for the user to know
   #   cal.read(page.hits.first.id)
   #
-  # Only what Thunderbird shows is found: no event of a calendar that the user
-  # switched off or removed, whose rows can still be in the store.
+  # Only what Thunderbird shows is found: no event of a calendar that is switched
+  # off or removed, whose rows can still be in the store.
   #
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
   # refreshed when the source generation moves.
@@ -106,8 +106,9 @@ module ThunderbirdDesktop
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
     # @!attribute [r] unsearched_calendars
-    #   @return [Array<String>] the calendars, by name, that no search sees: Thunderbird
-    #     keeps their events in memory until the user turns on their Offline Support.
+    #   @return [Array<String>] the calendars, by name, that no search sees. Thunderbird
+    #     keeps their events in memory until the user turns on their Offline Support, or
+    #     it switched them off by itself, after a failed login or without their add-on.
     #     On every page, so that a caller doesn't take "nothing found" for a free day
     class Page < Data.define(:hits, :more, :unsearched_calendars)
       # @return [Boolean] whether more matched than +limit+.
@@ -170,9 +171,10 @@ module ThunderbirdDesktop
     end
 
     # @return [Integer] the events that a search can find, across all stores. Zero
-    #   can mean that every calendar is memory-only; {Page#unsearched_calendars}
-    #   names those that are.
+    #   can mean that no calendar could be searched; {Page#unsearched_calendars}
+    #   names those.
     # @raise [Busy] when Thunderbird is busy and a store has no copy yet.
+    # @raise [ProfileError] without a +prefs.js+, which tells the calendars shown.
     # @raise [UnsupportedSchema]
     # @raise [UnreadableDatabase]
     def event_count
@@ -235,6 +237,7 @@ module ThunderbirdDesktop
     # @param now [Time] the clock {#current_of} reads.
     # @return [Page]
     # @raise [Busy] as {#event_count}.
+    # @raise [ProfileError] as {#event_count}.
     # @raise [UnsupportedSchema]
     def search(limit:, query: '', after: nil, before: nil, recurring: nil, now: Time.now)
       words = query.to_s.scan(/[[:alnum:]]+/).map { |w| fold(w) }
@@ -288,6 +291,7 @@ module ThunderbirdDesktop
     # @return [Event, nil] +nil+ if not found, also for an occurrence deleted since,
     #   or a calendar switched off or removed since.
     # @raise [Busy] as {#event_count}.
+    # @raise [ProfileError] as {#event_count}.
     # @raise [UnsupportedSchema]
     def read(event_id, now: Time.now)
       cal_id, original, uid = ID.match(event_id)&.captures

@@ -1640,11 +1640,11 @@ module ThunderbirdDesktop
   # 
   #   cal = Calendar.new(profile:, cache_dir: dir)
   #   page = cal.search(query: 'standup', limit: 10)
-  #   page.unsearched_calendars   # => ["Family"], for which the user can turn Offline Support on
+  #   page.unsearched_calendars   # => ["Family"], for the user to know
   #   cal.read(page.hits.first.id)
   # 
-  # Only what Thunderbird shows is found: no event of a calendar that the user
-  # switched off or removed, whose rows can still be in the store.
+  # Only what Thunderbird shows is found: no event of a calendar that is switched
+  # off or removed, whose rows can still be in the store.
   # 
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
   # refreshed when the source generation moves.
@@ -1691,8 +1691,8 @@ module ThunderbirdDesktop
     def initialize: (profile: Profile, cache_dir: String) -> void
 
     # _@return_ — the events that a search can find, across all stores. Zero
-    # can mean that every calendar is memory-only; {Page#unsearched_calendars}
-    # names those that are.
+    # can mean that no calendar could be searched; {Page#unsearched_calendars}
+    # names those.
     def event_count: () -> Integer
 
     # _@return_ — the version of the stores' schema, 23 in
@@ -2147,8 +2147,9 @@ module ThunderbirdDesktop
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
     # @!attribute [r] unsearched_calendars
-    #   @return [Array<String>] the calendars, by name, that no search sees: Thunderbird
-    #     keeps their events in memory until the user turns on their Offline Support.
+    #   @return [Array<String>] the calendars, by name, that no search sees. Thunderbird
+    #     keeps their events in memory until the user turns on their Offline Support, or
+    #     it switched them off by itself, after a failed login or without their add-on.
     #     On every page, so that a caller doesn't take "nothing found" for a free day
     class Page < ::Data
       def self.new: (hits: ::Array[Hit], more: bool, unsearched_calendars: ::Array[String]) -> instance
@@ -2165,8 +2166,9 @@ module ThunderbirdDesktop
       # _@return_ — see {#more?}
       attr_reader more: bool
 
-      # _@return_ — the calendars, by name, that no search sees: Thunderbird
-      # keeps their events in memory until the user turns on their Offline Support.
+      # _@return_ — the calendars, by name, that no search sees. Thunderbird
+      # keeps their events in memory until the user turns on their Offline Support, or
+      # it switched them off by itself, after a failed login or without their add-on.
       # On every page, so that a caller doesn't take "nothing found" for a free day
       attr_reader unsearched_calendars: ::Array[String]
     end
@@ -3708,12 +3710,13 @@ module ThunderbirdDesktop
     # _@return_ — the id itself for a calendar without a name.
     def name: (String id) -> String
 
-    # The calendars whose events Thunderbird keeps in memory only, so that no search
-    # sees them. One the user switched off is left out, as Thunderbird doesn't show
-    # its events either; so is one without a type or an address, left of a calendar
-    # that is gone, which Thunderbird deletes at its next start.
+    # The calendars that the user has but no search sees: Thunderbird keeps their
+    # events in memory only, or switched them off by itself. One the user switched off
+    # is left out, as they know that Thunderbird doesn't show its events; so is one
+    # without a type or an address, left of a calendar that is gone, which Thunderbird
+    # deletes at its next start.
     # 
-    # _@param_ `stored` — the ids of those with events in a store. They are searched whatever +prefs.js+ says: an add-on's calendar can be one that is always cached, which only the add-on's code tells.
+    # _@param_ `stored` — the ids of those with events in a store. These are on disk whatever +prefs.js+ says: an add-on's calendar can be one that is always cached, which only the add-on's code tells.
     # 
     # _@return_ — their names.
     def unsearched: (::Array[String] stored) -> ::Array[String]
@@ -3725,7 +3728,18 @@ module ThunderbirdDesktop
     def on_disk?: (::Hash[String, Object] prefs) -> bool
 
     # _@param_ `prefs`
+    # 
+    # _@return_ — by the user or by Thunderbird, see {#failed?}.
     def switched_off?: (::Hash[String, Object] prefs) -> bool
+
+    # _@param_ `prefs` — of a calendar that is switched off.
+    # 
+    # _@return_ — whether Thunderbird did that, not the user: a login failed, say,
+    # or the calendar's add-on is missing.
+    def failed?: (::Hash[String, Object] prefs) -> bool
+
+    # _@param_ `value` — a pref's.
+    def on?: (Object value) -> bool
   end
 
   # A consistent, lock-free, on-disk copy of a live Thunderbird SQLite DB
