@@ -7,7 +7,8 @@ module ThunderbirdDesktop
   #   registry = CalendarRegistry.read(profile)
   #   registry.shown?('5e0c1bd0-…')        # => true, unless switched off or removed
   #   registry.name('5e0c1bd0-…')          # => "Work"
-  #   registry.unsearched(['5e0c1bd0-…'])  # => ["Family"], a CalDAV one without Offline Support
+  #   registry.unsearched(['5e0c1bd0-…'])
+  #   # => [#<data … name="Family", reason=:not_stored>], a CalDAV one without Offline Support
   #
   # A fresh read per call, so a calendar added while the program runs is seen.
   # Reads only the +calendar.registry.*+ lines.
@@ -60,14 +61,20 @@ module ThunderbirdDesktop
     # @param stored [Array<String>] the ids of those with events in a store. These are
     #   on disk whatever +prefs.js+ says: an add-on's calendar can be one that is
     #   always cached, which only the add-on's code tells.
-    # @return [Array<String>] their names.
+    # @return [Array<Calendar::Unsearched>] one that is switched off and not on disk
+    #   either is +:switched_off+.
     def unsearched(stored)
-      unseen = @calendars.select do |id, prefs|
-        next false if leftover?(prefs)
+      unseen = @calendars.filter_map do |id, prefs|
+        next if leftover?(prefs)
 
-        switched_off?(prefs) ? failed?(prefs) : !on_disk?(prefs) && !stored.include?(id)
+        reason = if switched_off?(prefs)
+                   :switched_off if failed?(prefs)
+                 elsif !on_disk?(prefs) && !stored.include?(id)
+                   :not_stored
+                 end
+        Calendar::Unsearched.new(name: name(id), reason:) if reason
       end
-      unseen.keys.map { |id| name(id) }.uniq
+      unseen.uniq
     end
 
     private

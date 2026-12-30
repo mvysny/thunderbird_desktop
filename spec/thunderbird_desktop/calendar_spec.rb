@@ -28,6 +28,9 @@ describe ThunderbirdDesktop::Calendar do
     end
   end
 
+  # @return [Array<Array(String, Symbol)>] each calendar's name and reason.
+  def pairs(unsearched) = unsearched.map { [_1.name, _1.reason] }
+
   # Adds a row that FakeProfile#event can't write:
   #
   #   insert(fake, 'cal_recurrence', item_id: 'e1', icalString: 'EXDATE:20270105T100000Z')
@@ -658,13 +661,40 @@ describe ThunderbirdDesktop::Calendar do
       %w[cached addon].each_with_index { |cal_id, i| insert_event(fake, cal_id, 'B', ten + 1 + i, cal_id:) }
       page = cal.search(after: ten, limit: 9)
       names = ['Home', 'Töissä', 'Always cached by its add-on']
-      unsearched = ['Family "us"', 'Switched off by Thunderbird', 'nameless']
-      assert_equal [names, unsearched], [page.hits.map(&:calendar), page.unsearched_calendars]
+      unsearched = [['Family "us"', :not_stored], ['Switched off by Thunderbird', :switched_off],
+                    ['nameless', :not_stored]]
+      assert_equal [names, unsearched], [page.hits.map(&:calendar), pairs(page.unsearched_calendars)]
+      assert_equal page.unsearched_calendars, cal.unsearched_calendars
       assert_equal(names, page.hits.map { cal.read(_1.id).calendar })
-      assert_equal unsearched, cal.search(query: 'nothing', limit: 9).unsearched_calendars
+      assert_equal unsearched, pairs(cal.search(query: 'nothing', limit: 9).unsearched_calendars)
       # One without a name that has its events on disk.
       insert_event(fake, 'n', 'Nameless', ten, cal_id: 'nameless')
       assert_equal 'nameless', cal.search(query: 'nameless', limit: 9).hits.first.calendar
+      assert_equal unsearched.first(2), pairs(cal.unsearched_calendars)
+    end
+  end
+
+  it 'lists the calendars that no search sees without a search, also when there are no events' do
+    with_fake do |fake, cal|
+      assert_empty cal.unsearched_calendars
+      register(fake, 'work', type: 'caldav')
+      assert_equal [Calendar::Unsearched.new(name: 'work', reason: :not_stored)], cal.unsearched_calendars
+      # Off, and not on disk either; then on again.
+      register(fake, 'work', type: 'caldav', disabled: 'true', 'auto-enabled': 'true')
+      assert_equal [['work', :switched_off]], pairs(cal.unsearched_calendars)
+      register(fake, 'work', type: 'caldav', disabled: false, 'auto-enabled': false)
+      assert_equal [['work', :not_stored]], pairs(cal.unsearched_calendars)
+      register(fake, 'work', type: 'caldav', 'cache.enabled': true)
+      assert_empty cal.unsearched_calendars
+    end
+  end
+
+  it 'lists calendars of the same name once for each reason' do
+    with_fake do |fake, cal|
+      %i[not_stored switched_off not_stored switched_off].each { fake.unsearched_calendar('Family', reason: _1) }
+      both = [['Family', :not_stored], ['Family', :switched_off]]
+      assert_equal both, pairs(cal.unsearched_calendars)
+      assert_equal both, pairs(cal.search(limit: 9).unsearched_calendars)
     end
   end
 
@@ -702,8 +732,9 @@ describe ThunderbirdDesktop::Calendar do
     with_fake do |fake, cal|
       insert_event(fake, 'e', 'Meeting', ten, cal_id: 'work')
       # A failed login, an address that is gone, a missing add-on; then by the user.
-      [[{ disabled: 'true', 'auto-enabled': 'true' }, ['work']], [{ disabled: 'true' }, ['work']],
-       [{ disabled: true, 'auto-enabled': true }, ['work']], [{ disabled: true }, []]].each do |prefs, names|
+      off = [['work', :switched_off]]
+      [[{ disabled: 'true', 'auto-enabled': 'true' }, off], [{ disabled: 'true' }, off],
+       [{ disabled: true, 'auto-enabled': true }, off], [{ disabled: true }, []]].each do |prefs, unsearched|
         [{ type: 'storage' }, { type: 'caldav', 'cache.enabled': true }, { type: 'ext-calendar' }].each do |kind|
           register(fake, 'work', **kind, disabled: false, 'auto-enabled': false)
           page = cal.search(limit: 9)
@@ -711,7 +742,7 @@ describe ThunderbirdDesktop::Calendar do
 
           register(fake, 'work', **kind, **prefs)
           page = cal.search(limit: 9)
-          assert_equal [[], names], [page.hits, page.unsearched_calendars], [kind, prefs].inspect
+          assert_equal [[], unsearched], [page.hits, pairs(page.unsearched_calendars)], [kind, prefs].inspect
         end
       end
     end
@@ -721,7 +752,8 @@ describe ThunderbirdDesktop::Calendar do
     with_fake do |fake, cal|
       id = fake.event(title: 'Meeting', start: Time.utc(2027, 1, 5, 10))
       File.delete(fake.profile.prefs_path)
-      [-> { cal.search(limit: 9) }, -> { cal.read(id) }, -> { cal.event_count }].each do |query|
+      [-> { cal.search(limit: 9) }, -> { cal.read(id) }, -> { cal.event_count },
+       -> { cal.unsearched_calendars }].each do |query|
         assert_equal "can't tell which calendars Thunderbird shows: #{fake.profile.prefs_path} is missing.",
                      assert_raises(ThunderbirdDesktop::ProfileError, &query).message
       end

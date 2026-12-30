@@ -389,24 +389,37 @@ real events on that version finds it, and CI meets 24 when Fedora ships 163.
 
 **Which calendars are on disk** (source of 162.0, `CalCalendarManager.sys.mjs`, 2026-12-30): a `storage` one, and
 one with `cache.enabled`. So is any whose provider sets `cache.always`, an add-on's say, which `prefs.js` doesn't
-tell; its events in the store do. Without a `type` and a `uri` a calendar is dropped at the next
+tell; its events in the store do, so without any it is taken for one that isn't stored. Its properties have no
+Offline Support to turn on (source of 162.0 and 153.7.0 ESR, `calendar-properties-dialog.js`, 2026-12-30).
+Without a `type` and a `uri` a calendar is dropped at the next
 start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search names what it didn't see.
 
 **Which rows count** (the same source, with `CalStorageModelBase.sys.mjs`): those of a calendar in `prefs.js` that
 isn't `disabled`, as a `disabled` one shows no events in Thunderbird but keeps its rows.
 
 **Who switched it off** (the same source, with `CalDavCalendar.sys.mjs` and `CalICSCalendar.sys.mjs`): the user's
-choice is `disabled` = `true`. Thunderbird writes the string `"true"` when the server answers CalDAV with a 4xx, a
-failed login included, or ICS with a 4xx or 5xx but 404, and when the user rejects a redirect. With the add-on
-missing it writes `true`. Where it means to try again it also sets `auto-enabled`, `"true"` or `true` alike, and
-drops both once it has made the calendar at a start; not after a 410 or a rejected redirect. So `"true"` or
-`auto-enabled` tells its doing from the user's, and a search names such a calendar.
+choice is `disabled` = `true`. Thunderbird writes the string `"true"` when the server answers ICS with a 4xx or 5xx
+but 404, or CalDAV's check of the address with a 4xx, a failed login included; and when the user rejects a redirect
+of that check. The check is CalDAV's first request after a start, and comes again at the refresh after a failed one.
+With the add-on missing it writes `true`. Where it means to try again it also sets `auto-enabled`, `"true"` or `true`
+alike, and drops both once it has made the calendar at a start, or with the add-on back; not after ICS's 410 or a
+rejected redirect. So `"true"` or `auto-enabled` tells its doing from the user's, and a search names such a calendar;
+only a new profile's "Home", which it makes with `true`, passes for the user's. Seen on 162.0 and 153.7.0 ESR
+(testbed, 2026-12-30): a 403 to CalDAV or ICS set both to `"true"`, as did a 401 once the login prompt was cancelled;
+for a CalDAV calendar that had worked since the start, the second refresh with a 403 did. A 410 set both for CalDAV,
+only `disabled` for ICS, as did a rejected redirect for CalDAV.
 
 **Rows of a removed calendar** (the same source): turning Offline Support on or off removes the calendar and adds
 it under a new id. A removed one is out of `prefs.js` at once, while its rows are deleted in the background, where a
 failure is only logged. So the rows of an id that `prefs.js` doesn't have are leftovers, and counted they could show
 events twice. Seen on 162.0 from Fedora (testbed, 2026-12-30): right after the switch the old rows were gone;
 switching a calendar off reached `prefs.js` a moment later, not at once.
+
+**Without its add-on** the user can't switch a calendar on: the list has no Enable button for it, its properties no
+checkbox. Thunderbird does it, unless the user had switched it off before, as soon as the add-on registers its
+provider again, without a restart (source of 162.0 and 153.7.0 ESR, `calendar-management.js`,
+`calendar-properties-dialog.js` and `CalCalendarManager.sys.mjs`; tried on both with a provider that a script
+registered, not a real add-on, 2026-12-30).
 
 `cal_events` is normalized columns, not opaque ICS:
 
