@@ -84,10 +84,10 @@ describe ThunderbirdDesktop::Calendar do
 
   it 'searches by title, description and location' do
     with_calendar do |cal|
-      assert_equal(['e1'], cal.search(query: 'standup', limit: 10).map { bare(_1) })
-      assert_equal(['e1'], cal.search(query: 'engineering', limit: 10).map { bare(_1) }) # DESCRIPTION
-      assert_equal(['e1'], cal.search(query: 'Zoom', limit: 10).map { bare(_1) })        # LOCATION
-      assert_equal(['e3'], cal.search(query: 'Bob', limit: 10).map { bare(_1) })
+      assert_equal(['e1'], cal.search(query: 'standup', limit: 10).hits.map { bare(_1) })
+      assert_equal(['e1'], cal.search(query: 'engineering', limit: 10).hits.map { bare(_1) }) # DESCRIPTION
+      assert_equal(['e1'], cal.search(query: 'Zoom', limit: 10).hits.map { bare(_1) })        # LOCATION
+      assert_equal(['e3'], cal.search(query: 'Bob', limit: 10).hits.map { bare(_1) })
     end
   end
 
@@ -112,9 +112,9 @@ describe ThunderbirdDesktop::Calendar do
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'cache'))
       begin
         # the reported bug: accented title found by an un-accented query.
-        assert_equal(['a1'], cal.search(query: 'Hammer Drop', limit: 10).map { bare(_1) })
+        assert_equal(['a1'], cal.search(query: 'Hammer Drop', limit: 10).hits.map { bare(_1) })
         # and the reverse: un-accented query text against an accented location.
-        assert_equal(['a1'], cal.search(query: 'cafe zurich', limit: 10).map { bare(_1) })
+        assert_equal(['a1'], cal.search(query: 'cafe zurich', limit: 10).hits.map { bare(_1) })
       ensure
         cal.close
       end
@@ -124,11 +124,11 @@ describe ThunderbirdDesktop::Calendar do
   it 'ORs query words (recall-first, like the mail path)' do
     with_calendar do |cal|
       # "engineering" is in the description, "standup" in the title — e1 matches both.
-      assert_equal(['e1'], cal.search(query: 'engineering standup', limit: 10).map { bare(_1) })
+      assert_equal(['e1'], cal.search(query: 'engineering standup', limit: 10).hits.map { bare(_1) })
       # recall-first: a word matching nothing does NOT drop an event that
       # matched the other word (an AND would have returned nothing here —
       # that stricter behavior is exactly what made the model give up).
-      assert_equal(['e1'], cal.search(query: 'standup missingword', limit: 10).map { bare(_1) })
+      assert_equal(['e1'], cal.search(query: 'standup missingword', limit: 10).hits.map { bare(_1) })
     end
   end
 
@@ -155,7 +155,7 @@ describe ThunderbirdDesktop::Calendar do
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
       begin
         # 'kickoff' hits only 'both'; 'meeting' hits both events.
-        assert_equal(%w[both one], cal.search(query: 'kickoff meeting', limit: 10).map { bare(_1) })
+        assert_equal(%w[both one], cal.search(query: 'kickoff meeting', limit: 10).hits.map { bare(_1) })
       ensure
         cal.close
       end
@@ -186,10 +186,10 @@ describe ThunderbirdDesktop::Calendar do
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
       begin
         # phrase-first: only the adjacent match survives.
-        assert_equal(['phrase'], cal.search(query: 'hang around', limit: 10).map { bare(_1) })
+        assert_equal(['phrase'], cal.search(query: 'hang around', limit: 10).hits.map { bare(_1) })
         # a scattered query (no adjacency anywhere) falls back to OR recall,
         # returning both — 'noise' (both words) ranked above 'phrase' (one word).
-        assert_equal(%w[noise phrase], cal.search(query: 'around review', limit: 10).map { bare(_1) })
+        assert_equal(%w[noise phrase], cal.search(query: 'around review', limit: 10).hits.map { bare(_1) })
       ensure
         cal.close
       end
@@ -219,7 +219,7 @@ describe ThunderbirdDesktop::Calendar do
       db.close
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
       begin
-        hits = cal.search(query: 'hangout', limit: 10)
+        hits = cal.search(query: 'hangout', limit: 10).hits
         assert_equal 1, hits.size, 'the base + _R split fold into one series'
         assert hits.first.recurring
       ensure
@@ -228,9 +228,32 @@ describe ThunderbirdDesktop::Calendar do
     end
   end
 
+  it 'tells whether the limit cut something off' do
+    with_calendar do |cal|
+      all = cal.search(limit: 10)
+      refute_predicate all, :more?
+      refute_predicate cal.search(limit: all.hits.size), :more?
+      cut = cal.search(limit: all.hits.size - 1)
+      assert_equal [all.hits[...-1], true], [cut.hits, cut.more?]
+    end
+  end
+
+  it 'tells that a series goes on past the limit' do
+    Dir.mktmpdir do |dir|
+      id = nil
+      profile = ThunderbirdDesktop::Testing::FakeProfile.create(dir) do |fake|
+        id = fake.event(title: 'Standup', start: Time.utc(2026, 1, 5, 9), repeats: 'FREQ=DAILY;COUNT=5')
+      end
+      cal = Calendar.new(calendar_dbs: profile.calendar_dbs, cache_dir: File.join(dir, 'c'))
+      pages = [3, 5].map { |limit| cal.search(after: Time.utc(2026), limit:) }
+      assert_equal([[[id] * 3, true], [[id] * 5, false]], pages.map { [_1.hits.map(&:id), _1.more?] })
+      cal.close
+    end
+  end
+
   it 'decodes the all-day and recurrence flags and UTC instants' do
     with_calendar do |cal|
-      all = cal.search(query: '', limit: 10)
+      all = cal.search(query: '', limit: 10).hits
       by_id = all.to_h { |h| [bare(h), h] }
       assert by_id['e2'].all_day, 'flags bit 8 → all-day'
       refute by_id['e1'].all_day
@@ -244,11 +267,11 @@ describe ThunderbirdDesktop::Calendar do
 
   it 'filters by recurrence (recurring-only, single-only, or both)' do
     with_calendar do |cal|
-      recurring = cal.search(query: '', limit: 10, recurring: true).map { bare(_1) }
+      recurring = cal.search(query: '', limit: 10, recurring: true).hits.map { bare(_1) }
       assert_equal ['e4'], recurring
-      single = cal.search(query: '', limit: 10, recurring: false).map { bare(_1) }.sort
+      single = cal.search(query: '', limit: 10, recurring: false).hits.map { bare(_1) }.sort
       assert_equal %w[e1 e2 e3], single
-      both = cal.search(query: '', limit: 10, recurring: nil).map { bare(_1) }.sort
+      both = cal.search(query: '', limit: 10, recurring: nil).hits.map { bare(_1) }.sort
       assert_equal %w[e1 e2 e3 e4], both
     end
   end
@@ -288,13 +311,13 @@ describe ThunderbirdDesktop::Calendar do
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
       begin
         # Plain search: the series collapses to ONE hit (not six), marked recurring.
-        hits = cal.search(query: 'standup', limit: 50)
+        hits = cal.search(query: 'standup', limit: 50).hits
         assert_equal [uid, 'solo'], hits.map { bare(_1) }.sort
         assert hits.find { |h| bare(h) == uid }.recurring, 'folded series is recurring'
         # recurrence:single must NOT leak the occurrence rows — only the real single.
-        assert_equal(['solo'], cal.search(query: 'standup', limit: 50, recurring: false).map { bare(_1) })
+        assert_equal(['solo'], cal.search(query: 'standup', limit: 50, recurring: false).hits.map { bare(_1) })
         # recurrence:recurring surfaces the series exactly once.
-        assert_equal([uid], cal.search(query: 'standup', limit: 50, recurring: true).map { bare(_1) })
+        assert_equal([uid], cal.search(query: 'standup', limit: 50, recurring: true).hits.map { bare(_1) })
       ensure
         cal.close
       end
@@ -332,14 +355,14 @@ describe ThunderbirdDesktop::Calendar do
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
       begin
         day = ->(y, m, d) { { after: Time.local(y, m, d), before: Time.local(y, m, d, 23, 59, 59) } }
-        ids = ->(range) { cal.search(query: '', limit: 50, **range).map { bare(_1) }.sort }
+        ids = ->(range) { cal.search(query: '', limit: 50, **range).hits.map { bare(_1) }.sort }
         assert_equal %w[call holiday], ids[day[2026, 6, 1]]
         assert_equal [], ids[day[2026, 5, 31]]
         assert_equal ['rent'], ids[day[2026, 6, 5]] # a Friday
         assert_equal [], ids[day[2026, 6, 4]]
         # Unranged, the series is dated at its current occurrence: on Friday
         # morning that is today's, not next week's.
-        rent = cal.search(query: 'rent', limit: 5, now: Time.local(2026, 6, 5, 8)).first
+        rent = cal.search(query: 'rent', limit: 5, now: Time.local(2026, 6, 5, 8)).hits.first
         assert_equal Time.utc(2026, 6, 5), rent.start
       ensure
         cal.close
@@ -383,15 +406,15 @@ describe ThunderbirdDesktop::Calendar do
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
       begin
         week = { after: Time.utc(2026, 11, 15, 22), before: Time.utc(2026, 11, 20, 21, 59, 59) }
-        hits = cal.search(query: '', limit: 50, **week)
+        hits = cal.search(query: '', limit: 50, **week).hits
         assert_equal([['standup', Time.utc(2026, 11, 16, 7)], ['pinger', Time.utc(2026, 11, 17, 12)],
                       ['standup', Time.utc(2026, 11, 18, 9)], ['solo', Time.utc(2026, 11, 19, 10)],
                       ['standup', Time.utc(2026, 11, 20, 7)]],
                      hits.map { |h| [bare(h), h.start] })
         assert_equal Time.utc(2026, 11, 16, 7, 15), hits.first.finish
-        assert_equal(['solo'], cal.search(query: '', limit: 50, recurring: false, **week).map { bare(_1) })
+        assert_equal(['solo'], cal.search(query: '', limit: 50, recurring: false, **week).hits.map { bare(_1) })
         # Without a range the series is still one hit.
-        assert_equal(['standup'], cal.search(query: 'standup', limit: 50).map { bare(_1) })
+        assert_equal(['standup'], cal.search(query: 'standup', limit: 50).hits.map { bare(_1) })
       ensure
         cal.close
       end
@@ -422,10 +445,10 @@ describe ThunderbirdDesktop::Calendar do
                   'a line other than RRULE, EXDATE and RDATE', 'unknown time zone', 'unreadable RRULE',
                   'unreadable date', 'unreadable date', 'unreadable date']
       # With a range every occurrence is worked out, without one the current one: two places that log.
-      assert_equal series.size, cal.search(query: 'trap', limit: 50, after: E4 - 1, before: E4 + 1).size
+      assert_equal series.size, cal.search(query: 'trap', limit: 50, after: E4 - 1, before: E4 + 1).hits.size
       assert_equal expected, warnings.call
       log.truncate(0)
-      cal.search(query: 'trap', limit: 50)
+      cal.search(query: 'trap', limit: 50).hits
       assert_equal expected, warnings.call
       refute_match(/mira|555|\e/i, log.string)
     end
@@ -461,7 +484,7 @@ describe ThunderbirdDesktop::Calendar do
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
       begin
         now = Time.utc(2026, 11, 18, 12) # a Wednesday
-        hits = cal.search(query: 'weekly course', limit: 10, now:).to_h { |h| [bare(h), h] }
+        hits = cal.search(query: 'weekly course', limit: 10, now:).hits.to_h { |h| [bare(h), h] }
         assert_equal Time.utc(2026, 11, 24, 10), hits['weekly'].start, 'the moved Monday is the next one'
         assert hits['weekly'].recurring
         assert_equal Time.utc(2026, 5, 25, 9), hits['ended'].start
@@ -505,11 +528,11 @@ describe ThunderbirdDesktop::Calendar do
       db.close
       cal = Calendar.new(calendar_dbs: [path], cache_dir: File.join(dir, 'c'))
       begin
-        hits = cal.search(query: '', limit: 9, after: Time.utc(2026, 12, 1), before: Time.utc(2026, 12, 23))
+        hits = cal.search(query: '', limit: 9, after: Time.utc(2026, 12, 1), before: Time.utc(2026, 12, 23)).hits
         assert_equal([['Sync', 'Room 1'], %w[Copy Elsewhere], ['Sync out', 'Offsite cafe'], ['Sync', nil],
                       ['Sync', 'Room 1']],
                      hits.map { |h| [h.title, h.location] })
-        assert_equal 1, cal.search(query: 'room', limit: 9, now: Time.utc(2026, 12, 3)).size
+        assert_equal 1, cal.search(query: 'room', limit: 9, now: Time.utc(2026, 12, 3)).hits.size
 
         read = lambda do |day|
           event = cal.read('c1/sync', now: Time.utc(2026, 12, day, 12))
@@ -525,7 +548,7 @@ describe ThunderbirdDesktop::Calendar do
 
   it 'filters by date' do
     with_calendar do |cal|
-      ids = cal.search(query: '', limit: 10, after: Time.utc(2026, 5, 20)).map { bare(_1) }
+      ids = cal.search(query: '', limit: 10, after: Time.utc(2026, 5, 20)).hits.map { bare(_1) }
       assert_equal ['e2'], ids # only the June all-day event starts after May 20
     end
   end
@@ -536,7 +559,7 @@ describe ThunderbirdDesktop::Calendar do
       # backend must see a whole-day window (to its end), so E3 at 10:00 that day is included, not excluded.
       ids = cal.search(query: '', limit: 10,
                        after: Time.utc(2026, 5, 15, 0, 0, 0),
-                       before: Time.utc(2026, 5, 15, 23, 59, 59)).map { bare(_1) }
+                       before: Time.utc(2026, 5, 15, 23, 59, 59)).hits.map { bare(_1) }
       assert_equal ['e3'], ids
     end
   end
@@ -604,7 +627,7 @@ describe ThunderbirdDesktop::Calendar do
         event = cal.read('c1/m', now: today)
         assert_equal ['Plan moved', old + 86_400, true], [event.title, event.start, event.recurring]
         assert_equal([['Plan moved', old + 86_400]],
-                     cal.search(query: 'plan', limit: 5, now: today).map { [_1.title, _1.start] })
+                     cal.search(query: 'plan', limit: 5, now: today).hits.map { [_1.title, _1.start] })
       end
     end
   end
@@ -613,13 +636,13 @@ describe ThunderbirdDesktop::Calendar do
     old = Time.utc(2027, 1, 5, 10)
     with_rows([['m', 'Plan', old, 16, nil]], 'm' => "RRULE:FREQ=WEEKLY;COUNT=1\r\nEXDATE:20270105T100000Z") do |cal|
       assert_equal 'Plan', cal.read('c1/m').title
-      assert_equal 1, cal.search(query: 'plan', limit: 5).size
+      assert_equal 1, cal.search(query: 'plan', limit: 5).hits.size
     end
   end
 
   it 'takes 1970-01-01 for the date it is' do
     with_rows([['b', 'Birthday', Time.at(0), 24, nil]], 'b' => 'RRULE:FREQ=YEARLY') do |cal|
-      found = cal.search(query: 'birthday', limit: 5, after: Time.utc(2026, 12, 30), before: Time.utc(2027, 2, 1))
+      found = cal.search(query: 'birthday', limit: 5, after: Time.utc(2026, 12, 30), before: Time.utc(2027, 2, 1)).hits
       assert_equal [Time.utc(2027, 1, 1)], found.map(&:start)
     end
   end
@@ -633,7 +656,7 @@ describe ThunderbirdDesktop::Calendar do
       db.execute("INSERT INTO cal_recurrence VALUES ('u/1','c2','RRULE:FREQ=WEEKLY')")
       db.close
       [{ after: ten, before: ten + 86_400 }, { now: ten }].each do |range|
-        hits = cal.search(query: 'plan', limit: 5, **range).sort_by(&:id)
+        hits = cal.search(query: 'plan', limit: 5, **range).hits.sort_by(&:id)
         assert_equal %w[c1/u/1 c2/u/1], hits.map(&:id)
         assert_equal([['Old plan', ten, false], ['New plan', ten + 14_400, true]],
                      hits.map { cal.read(_1.id, now: ten) }.map { [_1.title, _1.start, _1.recurring] })
@@ -646,10 +669,10 @@ describe ThunderbirdDesktop::Calendar do
     with_rows([['w', 'Weekly', first, 16, nil], ['one', 'Once', Time.utc(2025, 6, 2), 0, nil]],
               'w' => 'RRULE:FREQ=WEEKLY') do |cal|
       range = { after: Time.utc(2020, 1, 1), before: Time.utc(2026, 1, 10) }
-      all = cal.search(query: '', limit: 1000, **range)
+      all = cal.search(query: '', limit: 1000, **range).hits
       assert_equal [315, Time.utc(2020, 1, 6, 9), Time.utc(2026, 1, 5, 9)], [all.size, all.first.start, all.last.start]
-      assert_equal all.first(3), cal.search(query: '', limit: 3, **range)
-      assert_equal all.last(200), cal.search(query: '', limit: 1000, **range, after: all[-200].start)
+      assert_equal all.first(3), cal.search(query: '', limit: 3, **range).hits
+      assert_equal all.last(200), cal.search(query: '', limit: 1000, **range, after: all[-200].start).hits
     end
   end
 end

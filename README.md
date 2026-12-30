@@ -19,21 +19,119 @@ gem 'thunderbird_desktop', git: 'https://github.com/mvysny/thunderbird_desktop.g
 require 'thunderbird_desktop'
 
 profile = ThunderbirdDesktop::Profile.discover or abort 'no Thunderbird here'
-
 reader = ThunderbirdDesktop.open(profile:, cache_dir: '~/.cache/my-app')
-begin
-  page = reader.mail.search(query: 'invoice', limit: 5)
-  page.hits.each { |hit| puts "#{hit.date}  #{hit.from}  #{hit.subject}" }
-  puts "The Trash of #{page.unsearched_trash.join(', ')} was not searched." if page.unsearched_trash.any?
-rescue ThunderbirdDesktop::Error => e
-  abort e.message # e.g. that its search is off
-ensure
-  reader.close # deletes its copy of the index
-end
-
 drafts = ThunderbirdDesktop::Drafts.new(profile:, outbox: 'my-app-outbox')
-drafts.mail(to: ['a@example.com'], subject: 'Hi') # opens a window; sending is yours
+
+reader.mail.search(query: 'invoice', limit: 5).hits.each { |hit| puts "#{hit.date}  #{hit.from}  #{hit.subject}" }
+
+# When your program exits:
+reader.close # deletes its copies of Thunderbird's databases
+drafts.close # deletes the files of its drafts
 ```
+
+## What it can do
+
+With the `reader` and `drafts` from above. Every option, field and error is in the doc comments, in
+[`lib/thunderbird_desktop/`](lib/thunderbird_desktop/).
+
+### Search mail
+
+```ruby
+page = reader.mail.search(query: 'invoice', from: 'mira', after: Time.new(2026, 11, 1), limit: 10)
+page.hits.each { |hit| puts "#{hit.date}  #{hit.from}  #{hit.subject}  #{hit.snippet}" } # best first
+page.more?            # whether the limit cut some off
+page.unsearched_trash # the accounts whose Trash was not searched, for the user to know
+
+reader.mail.search(folder: 'Inbox', limit: 10) # without a query: the newest
+reader.mail.folders.map(&:path)
+```
+
+### Read a mail and its attachments
+
+```ruby
+message = reader.mail.read(page.hits.first.id)
+puts message.subject, message.body         # plain text, also of an HTML mail
+message.attachments.map(&:name)            # => ["invoice-4471.pdf", "terms.pdf"]
+reader.mail.attachment(message.id, '1').bytes # the first one's content
+```
+
+### Write a new mail
+
+It opens in Thunderbird, for the user to review and send.
+
+```ruby
+drafts.mail(to: ['mira@lumo.example'], subject: 'Thursday', body: 'Does 10:00 work?')
+```
+
+### Reply to a mail
+
+```ruby
+reply = reader.mail.reply_to(message.id, all: true)
+reply.to # => ["mira@lumo.example"], chosen by whoever sent the original: check it, or show it
+reply.skipped # => [], addresses of the original that a draft can't take: tell the user
+quote = ThunderbirdDesktop::ReplyDraft.quote(text: message.body, author: reply.author, date: message.date)
+drafts.reply(reply, body: "It does.\n\n#{quote}")
+drafts.reply(reply, body: 'Only to you.', cc: []) # to:, cc:, from: and subject: replace the reply's own
+```
+
+### Find somebody's address
+
+Among those the user has mail from or to, not in the address books.
+
+```ruby
+reader.contacts.search(query: 'mira', limit: 5).hits.each { |person| puts "#{person.name} <#{person.address}>" }
+```
+
+### Search the calendars
+
+```ruby
+today = Time.now
+week = reader.calendar.search(after: today, before: today + (7 * 24 * 3600), limit: 20) # or query: 'standup'
+week.hits.each { |event| puts "#{event.start.getlocal}  #{event.title}" }
+reader.calendar.read(week.hits.first.id).attendees.map(&:email)
+```
+
+### Create an event
+
+It opens in Thunderbird's import window, for the user to add.
+
+```ruby
+drafts.event(title: 'Planning', start: Time.new(2026, 11, 26, 10), location: 'Room 2')
+```
+
+### When something fails
+
+```ruby
+begin
+  reader.mail.search(query: 'invoice', limit: 5)
+rescue ThunderbirdDesktop::Error => e
+  warn e.message # for the user, e.g. that Thunderbird's search is off
+end
+reader.health # what there is to read: the mail index, how much is in it, whether the search is on
+```
+
+### Test your own program
+
+Without a Thunderbird: a made-up profile, which the real reader opens, and drafts that open nothing.
+
+```ruby
+dir = Dir.mktmpdir # delete it after the test
+profile = ThunderbirdDesktop::Testing::FakeProfile.create("#{dir}/profile") do |fake|
+  fake.mail(from: 'Mira <mira@lumo.example>', subject: 'Invoice 4471', attachments: { 'invoice.pdf' => '%PDF-1.7' })
+  fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY')
+end
+reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{dir}/cache")
+
+drafts = ThunderbirdDesktop::Testing::FakeDrafts.new
+drafts.mail(to: ['mira@lumo.example'], subject: 'Paid') # what your program does
+drafts.opened.last.to # => ["mira@lumo.example"]
+```
+
+### What is public
+
+What this tour uses, the types it returns and the errors it raises. So are the builders that `Drafts` uses,
+for a program that hands a draft over in its own way: `MailtoUri`, `ReplyDraft` and `IcsEvent`. The rest can
+change in any release; most of it is marked `@api private`.
 
 ## What you need
 

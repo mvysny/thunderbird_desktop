@@ -8,13 +8,13 @@ module ThunderbirdDesktop
     #   +nil+ for the message itself.
     attr_reader :within
 
-    # @return [Array<Gloda::Attachment, ForwardedMail::Attachment>] those it
+    # @return [Array<Mailbox::AttachmentInfo, ForwardedMail::Attachment>] those it
     #   has, in the order they are numbered.
     attr_reader :attachments
 
     # @param message [String]
     # @param within [String, nil]
-    # @param attachments [Array<Gloda::Attachment, ForwardedMail::Attachment>]
+    # @param attachments [Array<Mailbox::AttachmentInfo, ForwardedMail::Attachment>]
     def initialize(message, within: nil, attachments: [])
       @within = within
       @attachments = attachments

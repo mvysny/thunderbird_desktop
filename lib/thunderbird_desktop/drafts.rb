@@ -7,8 +7,7 @@ module ThunderbirdDesktop
   #   drafts = Drafts.new(profile:, outbox: 'my-app-outbox')
   #   drafts.mail(to: ['mira@lumo.example'], subject: 'Thursday', body: 'Does 10:00 work?')
   #   reply = reader.mail.reply_to(id)
-  #   drafts.reply(from: reply.from, to: reply.to, cc: reply.cc, subject: reply.subject,
-  #                thread: reply.thread, body: "It does.\n\n#{ReplyDraft.quote(text:, author: reply.author, date:)}")
+  #   drafts.reply(reply, body: "It does.\n\n#{ReplyDraft.quote(text:, author: reply.author, date:)}")
   #   drafts.event(title: 'Planning', start: Time.new(2026, 11, 26, 10))
   #   drafts.close   # when the program exits
   #
@@ -41,18 +40,24 @@ module ThunderbirdDesktop
       @launcher.launch(MailtoUri.build(to:, cc:, bcc:, subject:, body:))
     end
 
+    # Whatever isn't given comes from +reply+, whose addresses are unvetted:
+    #
+    #   drafts.reply(reply, body: 'Yes.')
+    #   drafts.reply(reply, body: 'Yes.', to: ['mira@lumo.example'], cc: [])   # only to her
+    #
+    # @param reply [Reply] from {Mailbox#reply_to}.
+    # @param body [String] plain text, the quote included ({ReplyDraft.quote}).
     # @param from [Accounts::Identity, nil] +nil+ leaves it to Thunderbird.
     # @param to [Array<String>] bare addresses; when empty, the user types one.
     # @param cc [Array<String>]
     # @param subject [String, nil]
-    # @param thread [Array<String>] Message-IDs without brackets, oldest first.
-    # @param body [String] plain text, the quote included ({ReplyDraft.quote}).
     # @return [void]
     # @raise [InvalidAddress]
     # @raise [Launcher::Error]
     # @raise [Outbox::Error]
-    def reply(from:, to:, subject:, thread:, body:, cc: [])
-      @launcher.launch(@outbox.stage(ReplyDraft.build(from:, to:, cc:, subject:, thread:, body:), 'eml'))
+    def reply(reply, body:, from: reply.from, to: reply.to, cc: reply.cc, subject: reply.subject)
+      eml = ReplyDraft.build(from:, to:, cc:, subject:, thread: reply.thread, body:)
+      @launcher.launch(@outbox.stage(eml, 'eml'))
     end
 
     # @param title [String]

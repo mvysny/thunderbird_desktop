@@ -59,7 +59,7 @@ module ThunderbirdDesktop
         priority = rows.last.priority
         path = path_of(uri)
         role = if accounts.trash?(uri) then :trash
-               elsif priority == Gloda::Contacts::SENT_PRIORITY || accounts.sent?(uri) then :sent
+               elsif priority == Contacts::SENT_PRIORITY || accounts.sent?(uri) then :sent
                elsif path.casecmp?('inbox') then :inbox
                end
         new(uri:, account: account_of(uri, accounts), path:, also: other_names(uri, path, role, rows), role:,

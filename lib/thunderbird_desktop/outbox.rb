@@ -26,8 +26,12 @@ module ThunderbirdDesktop
   # When the program exits, not after the launch: Thunderbird reads the file
   # when its window opens, seconds later. A program that exits at once can
   # out-race a Thunderbird still starting.
+  #
+  # @api private
   class Outbox
     # A draft can't be written, as when the disk is full.
+    #
+    # @api public
     class Error < ThunderbirdDesktop::Error; end
 
     # @return [String] absolute path of the folder, there or not.

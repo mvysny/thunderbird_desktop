@@ -44,6 +44,8 @@ module ThunderbirdDesktop
 
   # @return [Zeitwerk::Loader]
   LOADER = Zeitwerk::Loader.for_gem
+  # A program loads it by naming a class of it, which only its tests do.
+  LOADER.do_not_eager_load(File.join(__dir__, 'thunderbird_desktop', 'testing'))
   LOADER.setup
   LOADER.eager_load
 end

@@ -18,6 +18,13 @@ describe ThunderbirdDesktop::Drafts do
     windows(profile).flat_map { _1['tabs'].to_a }.find { _1['url'] == 'about:import#calendar' }&.fetch('text')
   end
 
+  # @return [ThunderbirdDesktop::Reply] as {ThunderbirdDesktop::Mailbox#reply_to} gives it.
+  def answer
+    ThunderbirdDesktop::Reply.new(from: ThunderbirdDesktop::Accounts::Identity.new(email: 'me@x.example', name: 'Me'),
+                                  to: ['a@x.example'], cc: [], skipped: [], subject: 'Re: Hi',
+                                  thread: ['1@x.example'], author: 'A', own: false)
+  end
+
   it 'opens a mail, a reply and an event' do
     profile = profile_with_account
     drafts = described_class.new(profile:, outbox: 'my-app-outbox', launcher:)
@@ -27,8 +34,7 @@ describe ThunderbirdDesktop::Drafts do
     assert_equal ['a@x.example', 'b@x.example', "One\nTwo"], [mail['to'], mail['bcc'], mail['body'].strip]
     stop
 
-    from = ThunderbirdDesktop::Accounts::Identity.new(email: 'me@x.example', name: 'Me')
-    drafts.reply(from:, to: ['a@x.example'], subject: 'Re: Hi', thread: ['1@x.example'], body: 'Yes, Žofia.')
+    drafts.reply(answer, body: 'Yes, Žofia.')
     reply = wait_for('reply') { compose_window(profile, 'Re: Hi') }
     assert_equal ['a@x.example', '<1@x.example>', 'Yes, Žofia.'],
                  [reply['to'], reply['references'], reply['body'].strip]
@@ -42,7 +48,7 @@ describe ThunderbirdDesktop::Drafts do
     assert_equal([odd, odd], [mail['to'], mail['bcc']].map { _1.delete('"') })
     stop
 
-    drafts.reply(from:, to: [odd], subject: 'Re: Odd', thread: [], body: 'x')
+    drafts.reply(answer, to: [odd], subject: 'Re: Odd', body: 'x')
     reply = wait_for('reply to it') { compose_window(profile, 'Re: Odd') }
     assert_equal odd, reply['to'].delete('"')
     stop
@@ -58,7 +64,7 @@ describe ThunderbirdDesktop::Drafts do
     FileUtils.cp(File.join(default.dir, 'user.js'), dir)
     picked = ThunderbirdDesktop::Profile.discover(profile_dir: dir)
     described_class.new(profile: picked, outbox: 'my-app-outbox', launcher: launcher(picked))
-                   .reply(from: nil, to: ['a@x.example'], subject: 'Re: Work', thread: [], body: 'Yes.')
+                   .reply(answer, from: nil, subject: 'Re: Work', body: 'Yes.')
     wait_for('reply') { compose_window(picked, 'Re: Work') }
     assert_empty windows(default)
   end

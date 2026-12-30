@@ -17,7 +17,7 @@ anything itself, and never changes Thunderbird's own data.
 
 | File | Owns | Loaded |
 |---|---|---|
-| `README.md` | the pitch, how to try it, why a mail isn't found, the versions tested | — |
+| `README.md` | the pitch, a tour of the public API, why a mail isn't found, the versions tested | — |
 | `CONTRIBUTING.md` | what to install to develop it, the steps to cut a release | — |
 | `AGENTS.md` (this) | promises, invariants, the module map, conventions, commands | every turn |
 | `design/thunderbird.md` | what Thunderbird does on disk and takes on its command line, each fact with version and date | lazy |
@@ -40,7 +40,7 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 
 ## Module map
 
-- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things. `Reader` reads, through `Mailbox` (over `Gloda::Mail`, `MailFolder`, `MessageStore`, `Reply`), `Gloda::Contacts` and `Calendar`; `DatabaseSnapshot` copies for them. `Drafts` opens what `MailtoUri`, `ReplyDraft` and `IcsEvent` build, through `Outbox` and `Launcher`.
+- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things. `Reader` reads, through `Mailbox` (over `Gloda::Mail`, `MailFolder`, `MessageStore`, `Reply`), `Contacts` and `Calendar`; `DatabaseSnapshot` copies for them. `Drafts` opens what `MailtoUri`, `ReplyDraft` and `IcsEvent` build, through `Outbox` and `Launcher`. `Testing::FakeProfile` writes a profile and `Testing::FakeDrafts` records drafts, for tests, ours and other programs'; never eager-loaded.
 - `spec/thunderbird_desktop/` — on fixtures; needs no Thunderbird.
 - `spec/live/` — against this machine's Thunderbird; `mail/` is the mailbox of `mailbox_spec.rb`.
 - `dev/testbed.rb` — `Testbed`, for the live specs only: has a real Thunderbird download and index a mailbox. We write only its input, never its stores.
@@ -50,7 +50,9 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 - **Ruby 3.3+**, plain classes, `class X < Data.define(…)` value objects, `# frozen_string_literal: true` everywhere.
 - **Zeitwerk**, one constant per file named after its path; no `require_relative` in `lib/`.
 - **YARD on every method, constant and `Data` member**, with concrete types: sord compiles the tags into `sig/thunderbird_desktop.rbs`, shipped in the gem and never edited by hand. The `mail` gem is `::Mail` in a tag, as `Mail` is `Gloda::Mail` to sord.
+- **The public API is the README's tour**: what it uses, the types that returns, the errors that raises. A new high-level call gets a snippet there; what only the gem calls is `@api private`.
 - **Tests: rspec-core with minitest-style asserts**; no RSpec matchers, no rspec-mocks.
+- **A fixture is a `Testing::FakeProfile`**; SQL by hand only for a row it can't write, a broken or odd one.
 - **Never test on a real profile.** Real mail in a log or a transcript is a leak; a live spec uses a throwaway home.
 - **Fedora is the base**, for development and CI; other packagings are extra.
 - **Two Thunderbird versions are tested**, the latest and the latest ESR; the README claims no other.

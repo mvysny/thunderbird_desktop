@@ -24,6 +24,8 @@ module ThunderbirdDesktop
   # however full.
   #
   # Safe to share between threads: no state of its own, and {Gloda} locks.
+  #
+  # @api private
   class UnsearchedTrash
     # @param backend [Gloda::Mail]
     # @param profile [Profile]

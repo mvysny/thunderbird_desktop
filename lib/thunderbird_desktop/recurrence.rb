@@ -40,6 +40,8 @@ module ThunderbirdDesktop
   # a limit ends the walk of a dense series early.
   #
   # Immutable.
+  #
+  # @api private
   class Recurrence
     # Raised for a series this class won't expand: a rule part, zone or date
     # it can't read, or one past the guards. The message says which, but never

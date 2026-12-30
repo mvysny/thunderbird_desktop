@@ -71,7 +71,7 @@ module ThunderbirdDesktop
   #   gloda = Gloda.new(gloda_path: profile.gloda_path, cache_dir: dir)
   #   gloda.available?                       # is the Gloda file present?
   #   Gloda::Mail.new(gloda: gloda)          # mail search + read
-  #   Gloda::Contacts.new(gloda: gloda)      # name → address + novelty
+  #   Contacts.new(gloda: gloda)             # name → address + novelty
   #   gloda.close                            # closes the snapshot connection
   # 
   # A view queries through {#with_fresh_db}; it never caches the connection
@@ -116,6 +116,8 @@ module ThunderbirdDesktop
   # 
   # The +cache_dir+ is what must stay unshared — two instances over one
   # snapshot path +cp -f+ under each other's open fd.
+  # 
+  # @api private
   class Gloda
     PART_CAP: Integer
     UNDEFINED_AFTER_ADDRESS: Regexp
@@ -152,7 +154,7 @@ module ThunderbirdDesktop
     # _@return_ — whether the Gloda index file exists.
     def available?: () -> bool
 
-    # Yield the snapshot connection, guaranteed current. The sole seam the {Gloda::Mail} / {Gloda::Contacts} views
+    # Yield the snapshot connection, guaranteed current. The sole seam the {Gloda::Mail} / {Contacts} views
     # query through; they never cache the returned connection, because a
     # rebuild reopens it.
     # 
@@ -214,14 +216,14 @@ module ThunderbirdDesktop
     def build_index: () -> void
 
     # Mail search + read over the {Gloda} index service — the mail half of the
-    # corpus (its people counterpart is {Gloda::Contacts}).
+    # corpus (its people counterpart is {Contacts}).
     # 
     #   mail = Gloda::Mail.new(gloda: gloda)
     #   hit  = mail.search(query: 'invoice', limit: 10).first  # ranked, deduped
     #   mail.read(hit.id).body                                 # full decoded body
     # 
     # {Mailbox} is the one to use: it looks a folder up by its name and says
-    # what a search left out.
+    # what a search left out. The results are its types.
     # 
     # It owns no resources: it queries {Gloda}'s live snapshot through
     # {Gloda#with_fresh_db} (so a rebuild under it is transparent), and there
@@ -240,6 +242,8 @@ module ThunderbirdDesktop
     # headers-only, and a headers-only copy outranks its downloaded twin on
     # a subject match (bm25 favours the shorter document), so without this
     # the hit would name All Mail and carry an empty snippet.
+    # 
+    # @api private
     class Mail
       OVERFETCH: Integer
       MIN_FETCH: Integer
@@ -286,15 +290,15 @@ module ThunderbirdDesktop
                     ?after: Time?,
                     ?before: Time?,
                     ?folder_uris: ::Array[String]?
-                  ) -> ::Array[Hit]
+                  ) -> ::Array[Mailbox::Hit]
 
       # Full decoded body + headers + attachments for one message; of its
       # copies, one Gloda saw the body of.
       # 
-      # _@param_ `id` — a {Hit}'s.
+      # _@param_ `id` — a {Mailbox::Hit}'s.
       # 
       # _@return_ — +nil+ if not found.
-      def read: (String id) -> Message?
+      def read: (String id) -> Mailbox::Message?
 
       # The folders whose mail {#search} can't return, because Thunderbird
       # keeps them out of Gloda: Trash and Junk by default, and any folder the
@@ -308,7 +312,7 @@ module ThunderbirdDesktop
       # _@return_ — in the order they were first indexed.
       def folders: () -> ::Array[FolderRow]
 
-      def stats: () -> Stats
+      def stats: () -> Mailbox::Stats
 
       # _@param_ `json` — +messages.jsonAttributes+.
       # 
@@ -316,7 +320,19 @@ module ThunderbirdDesktop
       # 
       # _@return_ — in Gloda's order — the order the listing
       # numbers them, so the reader resolves the same index.
-      def attachments: (String? json, Integer? attr_id) -> ::Array[Gloda::Attachment]
+      def attachments: (String? json, Integer? attr_id) -> ::Array[Mailbox::AttachmentInfo]
+
+      # Gloda stores an attachment as a positional array:
+      # 
+      #   ["invoice.pdf", "application/pdf", 1357206, "1.2", null, false]
+      #    name           content_type       size     part   url   external
+      # 
+      # Its values beat the message's own headers: +name+ is already
+      # RFC 2231 / encoded-word decoded, and +content_type+ is sniffed from the
+      # file name where the part says +application/octet-stream+.
+      # 
+      # _@param_ `entry` — one +attachmentInfos+ element.
+      def attachment_info: (::Array[untyped] entry) -> Mailbox::AttachmentInfo
 
       # _@param_ `db`
       # 
@@ -431,16 +447,16 @@ module ThunderbirdDesktop
       # _@return_ — deduped by id, in the order
       # each id first appears; a hit is its first downloaded copy, or
       # its first copy when none is.
-      def dedup: (::Array[::Array[untyped]] rows) -> ::Array[Hit]
+      def dedup: (::Array[::Array[untyped]] rows) -> ::Array[Mailbox::Hit]
 
       # _@param_ `row` — +[headerMessageID, id, date_us, subject, author, recipients, folder_uri, snippet, downloaded]+
-      def row_to_hit: (::Array[untyped] row) -> Hit
+      def row_to_hit: (::Array[untyped] row) -> Mailbox::Hit
 
       # _@param_ `header_msgid` — the +Message-ID+.
       # 
       # _@param_ `row_id` — +messages.id+.
       # 
-      # _@return_ — a {Hit}'s +id+.
+      # _@return_ — a {Mailbox::Hit}'s +id+.
       def handle: (String? header_msgid, Integer row_id) -> String
 
       # _@param_ `prtime_us` — PRTime microseconds since epoch.
@@ -450,126 +466,6 @@ module ThunderbirdDesktop
       # 
       # _@return_ — PRTime microseconds.
       def to_prtime: (Time time) -> Integer
-
-      # One search result.
-      # 
-      # @!attribute [r] id
-      #   @return [String] what {#read} takes: the +Message-ID+ without its angle
-      #     brackets, or +"gloda:7"+ for a message that has none, or one that
-      #     looks like this and would open another message.
-      # @!attribute [r] date
-      #   @return [Time, nil]
-      # @!attribute [r] from
-      #   @return [String, nil] the author, name and address
-      # @!attribute [r] to
-      #   @return [String, nil] every recipient, Cc included
-      # @!attribute [r] subject
-      #   @return [String, nil] without its +Re:+, which Gloda drops
-      # @!attribute [r] folder
-      #   @return [String, nil] {MailFolder.path_of} the folder
-      # @!attribute [r] snippet
-      #   @return [String] empty for a message Thunderbird has only the headers of
-      class Hit < ::Data
-        def self.new: (id: String, date: Time?, from: String?, to: String?, subject: String?, folder: String?, snippet: String) -> instance
-                    | (String id, Time? date, String? from, String? to, String? subject, String? folder, String snippet) -> instance
-        alias self.[] self.new
-        def self.members: () -> ::Array[Symbol]
-
-        # _@return_ — what {#read} takes: the +Message-ID+ without its angle
-        # brackets, or +"gloda:7"+ for a message that has none, or one that
-        # looks like this and would open another message.
-        attr_reader id: String
-
-        attr_reader date: Time?
-
-        # _@return_ — the author, name and address
-        attr_reader from: String?
-
-        # _@return_ — every recipient, Cc included
-        attr_reader to: String?
-
-        # _@return_ — without its +Re:+, which Gloda drops
-        attr_reader subject: String?
-
-        # _@return_ — {MailFolder.path_of} the folder
-        attr_reader folder: String?
-
-        # _@return_ — empty for a message Thunderbird has only the headers of
-        attr_reader snippet: String
-      end
-
-      # One message in full.
-      # 
-      # @!attribute [r] id
-      #   @return [String] {Hit#id}
-      # @!attribute [r] date
-      #   @return [Time, nil]
-      # @!attribute [r] from
-      #   @return [String, nil] {Hit#from}
-      # @!attribute [r] to
-      #   @return [String, nil] {Hit#to}
-      # @!attribute [r] subject
-      #   @return [String, nil] {Hit#subject}
-      # @!attribute [r] folder
-      #   @return [String, nil] {Hit#folder}
-      # @!attribute [r] folder_uris
-      #   @return [Array<String>] the +folderURI+ of every folder holding a copy,
-      #     +folder+'s own first; Gmail fans one message out over its labels
-      # @!attribute [r] attachments
-      #   @return [Array<Gloda::Attachment>] in the order {Mailbox#attachment} numbers
-      #     them; empty means "none" only when {#downloaded?}
-      # @!attribute [r] body
-      #   @return [String] decoded to plain text, cut by Gloda at {PART_CAP} a part
-      # @!attribute [r] downloaded
-      #   @return [Boolean] see {#downloaded?}
-      class Message < ::Data
-        def self.new: (id: String, date: Time?, from: String?, to: String?, subject: String?, folder: String?, folder_uris: ::Array[String], attachments: ::Array[Gloda::Attachment], body: String, downloaded: bool) -> instance
-                    | (String id, Time? date, String? from, String? to, String? subject, String? folder, ::Array[String] folder_uris, ::Array[Gloda::Attachment] attachments, String body, bool downloaded) -> instance
-        alias self.[] self.new
-        def self.members: () -> ::Array[Symbol]
-
-        # Whether Gloda saw the body. It parses the MIME only for a message in a
-        # local folder or one whose IMAP body is offline; any other it indexes
-        # from headers alone, leaving body and attachment names NULL, where a
-        # parsed message without them has an empty string (+IndexMsg.sys.mjs+,
-        # Thunderbird 159).
-        def downloaded?: () -> bool
-
-        # _@return_ — whether the original has a +Message-ID+, by which
-        # its stored copy is found and a reply names it.
-        def message_id?: () -> bool
-
-        # _@return_ — {Hit#id}
-        attr_reader id: String
-
-        attr_reader date: Time?
-
-        # _@return_ — {Hit#from}
-        attr_reader from: String?
-
-        # _@return_ — {Hit#to}
-        attr_reader to: String?
-
-        # _@return_ — {Hit#subject}
-        attr_reader subject: String?
-
-        # _@return_ — {Hit#folder}
-        attr_reader folder: String?
-
-        # _@return_ — the +folderURI+ of every folder holding a copy,
-        # +folder+'s own first; Gmail fans one message out over its labels
-        attr_reader folder_uris: ::Array[String]
-
-        # _@return_ — in the order {Mailbox#attachment} numbers
-        # them; empty means "none" only when {#downloaded?}
-        attr_reader attachments: ::Array[Gloda::Attachment]
-
-        # _@return_ — decoded to plain text, cut by Gloda at {PART_CAP} a part
-        attr_reader body: String
-
-        # _@return_ — see {#downloaded?}
-        attr_reader downloaded: bool
-      end
 
       # A +folderLocations+ row as Gloda stores it.
       # 
@@ -599,296 +495,6 @@ module ThunderbirdDesktop
         # _@return_ — how many a search can return
         attr_reader messages: Integer
       end
-
-      # What the index holds.
-      # 
-      # @!attribute [r] messages
-      #   @return [Integer] those a search can return, copies counted one by one
-      # @!attribute [r] downloaded
-      #   @return [Integer] how many of them Gloda saw the body of
-      # @!attribute [r] folders
-      #   @return [Integer]
-      # @!attribute [r] never_indexed
-      #   @return [Integer] how many of the folders Gloda skips
-      # @!attribute [r] newest
-      #   @return [Time, nil] the latest message's date
-      class Stats < ::Data
-        def self.new: (messages: Integer, downloaded: Integer, folders: Integer, never_indexed: Integer, newest: Time?) -> instance
-                    | (Integer messages, Integer downloaded, Integer folders, Integer never_indexed, Time? newest) -> instance
-        alias self.[] self.new
-        def self.members: () -> ::Array[Symbol]
-
-        # _@return_ — those a search can return, copies counted one by one
-        attr_reader messages: Integer
-
-        # _@return_ — how many of them Gloda saw the body of
-        attr_reader downloaded: Integer
-
-        attr_reader folders: Integer
-
-        # _@return_ — how many of the folders Gloda skips
-        attr_reader never_indexed: Integer
-
-        # _@return_ — the latest message's date
-        attr_reader newest: Time?
-      end
-    end
-
-    # The *people* half of the Gloda corpus (its mail counterpart is
-    # {Gloda::Mail}): resolve a name to an address, and check recipient
-    # novelty. Both read the user's own correspondence graph, so they belong
-    # together and away from mail search/read.
-    # 
-    #   contacts = Gloda::Contacts.new(gloda: gloda)
-    #   contacts.resolve('jon', limit: 5)         # name → ranked addresses
-    #   contacts.domains_sent_to(['acme.com', 'paypa1.com'])  # => ['acme.com']
-    # 
-    # It owns no resources: it queries {Gloda}'s live snapshot through
-    # {Gloda#with_fresh_db} (so a rebuild under it is transparent), and there
-    # is nothing to close — the {Gloda} it holds is closed by its own owner.
-    # 
-    # == Implementation details
-    # 
-    # Both read the decoded +c3author+ / +c4recipients+ columns, where display
-    # name and address sit together, never Gloda's own graph tables: +contacts+
-    # is dead (frecency/popularity unpopulated, +name+ unreliable), and
-    # +identities+ holds every author, so a domain that only ever wrote to
-    # the user would count as known.
-    class Contacts
-      SCAN: Integer
-      SENT_WEIGHT: Integer
-      SENT_PRIORITY: Integer
-      EMAIL_RE: Regexp
-      PIECE: Regexp
-      SURNAME: Regexp
-
-      # _@param_ `gloda` — the mail store whose snapshot this queries.
-      def initialize: (gloda: Gloda) -> void
-
-      # Resolve a name (or partial address) to ranked email addresses drawn
-      # from the user's *own correspondence graph* — the decoded author /
-      # recipient columns: from the name a user gives to the address a mail
-      # needs.
-      # 
-      #   contacts.resolve('martin', limit: 5)
-      #   # => [#<data Contact address="martin@vysny.me", name="Martin Vysny",
-      #   #      count=42, sent=12, score=78>, …]
-      # 
-      # +query+ terms match (recall-first OR, token-wise) against the author
-      # and recipient columns only, via {Gloda}'s shared FTS5 index; every
-      # email token in a matching *entry* is extracted {EMAIL_RE
-      # bracket-agnostically}, grouped by lower-cased address, and ranked by
-      # appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
-      # auto-picks — several people/addresses come back and disambiguation is
-      # the caller's job (silently choosing one sends mail to
-      # the wrong person). Reverse lookup (address → who?) is
-      # the same call with the address as +query+.
-      # 
-      # _@param_ `query` — a name or partial address, e.g. "Jon Snow".
-      # 
-      # _@param_ `limit` — max candidates returned.
-      # 
-      # _@return_ — best first, one per address; empty when the
-      # query has no alphanumeric terms or nothing matches.
-      def resolve: (String query, limit: Integer) -> ::Array[Contact]
-
-      # Which of +domains+ the user has *sent* mail to: a recipient of a
-      # message in a Sent folder. For a warning before
-      # the first mail to a domain.
-      # 
-      #   contacts.domains_sent_to(['acme.com', 'paypa1.com'])  # => ['acme.com']
-      # 
-      # Received mail never counts, since an attacker earns that by writing
-      # first: a reply to a phishing mail has to warn. Sent mail archived out
-      # of the Sent folder doesn't count either, which only adds a warning.
-      # 
-      # _@param_ `domains` — lowercased bare domains.
-      # 
-      # _@return_ — the subset the user has sent mail to, or
-      # +nil+ when no Sent-folder mail is indexed at all (an account that
-      # keeps no Sent copies), where every recipient would look new.
-      def domains_sent_to: (::Array[String] domains) -> ::Array[String]?
-
-      # _@param_ `db`
-      # 
-      # _@param_ `domain` — a lowercased bare domain.
-      # 
-      # _@return_ — whether a Sent-folder message has a recipient at
-      # exactly +domain+ (the SQL +instr+ only narrows; +@acme.com+ is also
-      # inside +@acme.com.evil.example+).
-      def sent_to?: (SQLite3::Database db, String domain) -> bool
-
-      # FTS5 expression matching any query term, restricted to the author /
-      # recipient columns (each term phrase-quoted so punctuation in the name
-      # is inert). A partial address like +vysny+ matches the tokenized
-      # +martin@vysny.me+ the same way a name does.
-      # 
-      # _@param_ `terms`
-      def match_expr: (::Array[String] terms) -> String
-
-      # Group every extracted address across the matched author/recipient
-      # cells, tally appearances + Sent-folder appearances, and rank.
-      # 
-      # _@param_ `rows` — +[author_cell, recipients_cell, priority]+.
-      # 
-      # _@param_ `terms` — the query terms, to keep only the entries that actually match (see {#extract}).
-      # 
-      # _@return_ — ranked.
-      def tally: (::Array[::Array[untyped]] rows, ::Array[String] terms) -> ::Array[Contact]
-
-      # Take a cell's {#entries} and pull the address + a
-      # cleaned display name from each entry that matches *all* query terms.
-      # The per-entry all-terms filter is why a co-recipient — or my own
-      # address on a Sent message, or a mailbox that merely shares a domain
-      # token with a full-address query — doesn't pollute the result: FTS
-      # matched the *message* (recall, OR of terms), this keeps only the
-      # *entry* that matches every term (precision), while still scanning
-      # every email token in a kept entry (a cell can hold several matching
-      # recipients). Tolerates the real-data noise: missing brackets, quoted
-      # nicknames.
-      # 
-      # _@param_ `cell` — with {Gloda.strip_undefined} applied.
-      # 
-      # _@param_ `needles` — {#fold}ed query terms.
-      # 
-      # _@return_ — +[address_downcased, name]+
-      # per email token found (name +""+ when none survives cleaning).
-      def extract: (String? cell, ::Array[String] needles) -> ::Array[[String, String]]
-
-      # The recipients of a cell, one string each. A comma also stands inside a
-      # name, which Gloda quotes or not, by how the sender encoded it
-      # (Thunderbird 162), so a surname belongs to the first name and address after it:
-      # 
-      #   entries('"Koskinen, Mira" <mk@x.example>, Novák, Bob <bob@x.example>')
-      #   # => ['"Koskinen, Mira" <mk@x.example>', ' Novák, Bob <bob@x.example>']
-      # 
-      # A piece that may be someone else's name goes to nobody, as a person missed
-      # is better than a stranger's address: the rest of a name that trails the
-      # address before, or a recipient without an address.
-      # 
-      #   entries('mk@x.example Koskinen, Mira, Bob <bob@x.example>')
-      #   # => ['mk@x.example Koskinen', ' Bob <bob@x.example>']
-      #   entries('Jane Doe, Bob <bob@x.example>')  # => [' Bob <bob@x.example>']
-      # 
-      # _@param_ `cell`
-      # 
-      # _@return_ — each with an address in it.
-      def entries: (String cell) -> ::Array[String]
-
-      # Without case and accents, which the FTS5 index ignores too.
-      # 
-      # _@param_ `text`
-      def fold: (String text) -> String
-
-      # The display name for an entry: the text *before* the address (the
-      # dominant +Name <addr>+ form; the trailing duplicate in a tri-part
-      # cell like +Martin Vysny <m@x> Martin Vyšný+ is ignored), falling back
-      # to the text *after* it for the bare +m@x Name+ form.
-      # 
-      # _@param_ `piece` — one comma/semicolon-split entry.
-      # 
-      # _@param_ `addr` — the (first) email token in the entry.
-      # 
-      # _@return_ — the cleaned name, or +""+ if none survives.
-      def entry_name: (String piece, String addr) -> String
-
-      # _@param_ `text`
-      # 
-      # _@return_ — +text+ with brackets/quotes removed and whitespace
-      # collapsed.
-      def clean_name: (String? text) -> String
-
-      # Pick the most-seen non-empty display name and compute the final score.
-      # 
-      # _@param_ `rec`
-      def finalize: (::Hash[untyped, untyped] rec) -> Contact
-
-      # One candidate of {#resolve}.
-      # 
-      # @!attribute [r] address
-      #   @return [String] lowercased
-      # @!attribute [r] name
-      #   @return [String, nil] the display name seen most
-      # @!attribute [r] count
-      #   @return [Integer] how often it appears
-      # @!attribute [r] sent
-      #   @return [Integer] how many of those the user sent
-      # @!attribute [r] score
-      #   @return [Integer] what they are ranked by
-      class Contact < ::Data
-        def self.new: (address: String, name: String?, count: Integer, sent: Integer, score: Integer) -> instance
-                    | (String address, String? name, Integer count, Integer sent, Integer score) -> instance
-        alias self.[] self.new
-        def self.members: () -> ::Array[Symbol]
-
-        # _@return_ — lowercased
-        attr_reader address: String
-
-        # _@return_ — the display name seen most
-        attr_reader name: String?
-
-        # _@return_ — how often it appears
-        attr_reader count: Integer
-
-        # _@return_ — how many of those the user sent
-        attr_reader sent: Integer
-
-        # _@return_ — what they are ranked by
-        attr_reader score: Integer
-      end
-    end
-
-    # One attachment as Gloda indexed it: the +attachmentInfos+ attribute,
-    # which Gloda stores in +messages.jsonAttributes+ as positional arrays:
-    # 
-    #   ["invoice.pdf", "application/pdf", 1357206, "1.2", null, false]
-    #    name           content_type       size     part   url   external
-    # 
-    # Gloda's values beat the message's own headers: +name+ is already
-    # RFC 2231 / encoded-word decoded, and +content_type+ is sniffed from the
-    # file name where the part says +application/octet-stream+.
-    # 
-    # @!attribute [r] name
-    #   @return [String] sender-authored
-    # @!attribute [r] content_type
-    #   @return [String] lowercased
-    # @!attribute [r] size
-    #   @return [Integer] decoded bytes, but +-1+ when unknown and meaningless
-    #     for a +message/rfc822+ part (+0+ on IMAP, an unrelated number on a
-    #     local store); display it, never enforce it
-    # @!attribute [r] part
-    #   @return [String] MIME part number, Thunderbird numbering: root +"1"+,
-    #     children +"1.1"+, +"1.2"+, …
-    # @!attribute [r] external
-    #   @return [Boolean] whether the bytes live at a remote URL, not in the
-    #     message
-    class Attachment < ::Data
-      def self.new: (name: String, content_type: String, size: Integer, part: String, external: bool) -> instance
-                  | (String name, String content_type, Integer size, String part, bool external) -> instance
-      alias self.[] self.new
-      def self.members: () -> ::Array[Symbol]
-
-      # _@param_ `entry` — one +attachmentInfos+ element.
-      def self.from_gloda: (::Array[untyped] entry) -> Gloda::Attachment
-
-      # _@return_ — sender-authored
-      attr_reader name: String
-
-      # _@return_ — lowercased
-      attr_reader content_type: String
-
-      # _@return_ — decoded bytes, but +-1+ when unknown and meaningless
-      # for a +message/rfc822+ part (+0+ on IMAP, an unrelated number on a
-      # local store); display it, never enforce it
-      attr_reader size: Integer
-
-      # _@return_ — MIME part number, Thunderbird numbering: root +"1"+,
-      # children +"1.1"+, +"1.2"+, …
-      attr_reader part: String
-
-      # _@return_ — whether the bytes live at a remote URL, not in the
-      # message
-      attr_reader external: bool
     end
   end
 
@@ -903,8 +509,7 @@ module ThunderbirdDesktop
   #   reply.subject  # => "Re: Plans"
   #   reply.thread   # => ["plan-1@lumo.example", "plan-2@example.com", "plan-3@lumo.example"]
   #   reply.author   # => "Mira Koskinen", for ReplyDraft.quote
-  #   drafts.reply(from: reply.from, to: reply.to, cc: reply.cc, subject: reply.subject,
-  #                thread: reply.thread, body: 'Thursday works.')
+  #   drafts.reply(reply, body: 'Thursday works.')
   # 
   # **The addresses are unvetted.** Whoever sent the original chose them, a
   # +Reply-To+ that isn't its +From+ included, and wrote +subject+ and +author+:
@@ -937,7 +542,7 @@ module ThunderbirdDesktop
     alias self.[] self.new
     def self.members: () -> ::Array[Symbol]
 
-    # _@param_ `id` — a {Gloda::Mail::Hit}'s.
+    # _@param_ `id` — a {Mailbox::Hit}'s.
     # 
     # _@param_ `backend`
     # 
@@ -1040,8 +645,7 @@ module ThunderbirdDesktop
   #   drafts = Drafts.new(profile:, outbox: 'my-app-outbox')
   #   drafts.mail(to: ['mira@lumo.example'], subject: 'Thursday', body: 'Does 10:00 work?')
   #   reply = reader.mail.reply_to(id)
-  #   drafts.reply(from: reply.from, to: reply.to, cc: reply.cc, subject: reply.subject,
-  #                thread: reply.thread, body: "It does.\n\n#{ReplyDraft.quote(text:, author: reply.author, date:)}")
+  #   drafts.reply(reply, body: "It does.\n\n#{ReplyDraft.quote(text:, author: reply.author, date:)}")
   #   drafts.event(title: 'Planning', start: Time.new(2026, 11, 26, 10))
   #   drafts.close   # when the program exits
   # 
@@ -1077,6 +681,15 @@ module ThunderbirdDesktop
                 ?body: String?
               ) -> void
 
+    # Whatever isn't given comes from +reply+, whose addresses are unvetted:
+    # 
+    #   drafts.reply(reply, body: 'Yes.')
+    #   drafts.reply(reply, body: 'Yes.', to: ['mira@lumo.example'], cc: [])   # only to her
+    # 
+    # _@param_ `reply` — from {Mailbox#reply_to}.
+    # 
+    # _@param_ `body` — plain text, the quote included ({ReplyDraft.quote}).
+    # 
     # _@param_ `from` — +nil+ leaves it to Thunderbird.
     # 
     # _@param_ `to` — bare addresses; when empty, the user types one.
@@ -1084,17 +697,13 @@ module ThunderbirdDesktop
     # _@param_ `cc`
     # 
     # _@param_ `subject`
-    # 
-    # _@param_ `thread` — Message-IDs without brackets, oldest first.
-    # 
-    # _@param_ `body` — plain text, the quote included ({ReplyDraft.quote}).
     def reply: (
-                 from: Accounts::Identity?,
-                 to: ::Array[String],
-                 subject: String?,
-                 thread: ::Array[String],
+                 Reply reply,
                  body: String,
-                 ?cc: ::Array[String]
+                 ?from: Accounts::Identity?,
+                 ?to: ::Array[String],
+                 ?cc: ::Array[String],
+                 ?subject: String?
                ) -> void
 
     # _@param_ `title`
@@ -1144,6 +753,8 @@ module ThunderbirdDesktop
   # When the program exits, not after the launch: Thunderbird reads the file
   # when its window opens, seconds later. A program that exits at once can
   # out-race a Thunderbird still starting.
+  # 
+  # @api private
   class Outbox
     # _@param_ `profile` — of the Thunderbird that will open the drafts.
     # 
@@ -1164,6 +775,8 @@ module ThunderbirdDesktop
     attr_reader dir: String
 
     # A draft can't be written, as when the disk is full.
+    # 
+    # @api public
     class Error < ThunderbirdDesktop::Error
     end
   end
@@ -1173,8 +786,8 @@ module ThunderbirdDesktop
   #   reader = ThunderbirdDesktop.open(profile: Profile.discover, cache_dir: '~/.cache/my-app')
   #   reader.health.index                                  # => :present
   #   reader.mail.search(query: 'invoice', limit: 10).hits
-  #   reader.contacts.resolve('jon', limit: 5)
-  #   reader.calendar.search(query: 'standup', limit: 10)
+  #   reader.contacts.search(query: 'jon', limit: 5).hits
+  #   reader.calendar.search(query: 'standup', limit: 10).hits
   #   reader.close
   # 
   # It only reads, and writes to nothing but the cache folder; {Drafts} is what
@@ -1198,7 +811,7 @@ module ThunderbirdDesktop
     # Which of the user's addresses mail in these folders is answered from. For
     # one message, {Mailbox#reply_to} knows better: it sees whom it was sent to.
     # 
-    # _@param_ `folder_uris` — {Gloda::Mail::Message}'s.
+    # _@param_ `folder_uris` — {Mailbox::Message}'s.
     # 
     # _@return_ — each account's default one first.
     def identities_for: (::Array[String] folder_uris) -> ::Array[Accounts::Identity]
@@ -1209,7 +822,7 @@ module ThunderbirdDesktop
 
     attr_reader mail: Mailbox
 
-    attr_reader contacts: Gloda::Contacts
+    attr_reader contacts: Contacts
 
     attr_reader calendar: Calendar
 
@@ -1292,11 +905,11 @@ module ThunderbirdDesktop
     # 
     # _@param_ `query`
     # 
-    # _@param_ `from` — a part of the author, as {Gloda::Mail#search}.
+    # _@param_ `from` — a part of the author, in any case; no character is a wildcard.
     # 
-    # _@param_ `to` — a part of the recipients.
+    # _@param_ `to` — the same of the recipients.
     # 
-    # _@param_ `subject` — a part of the subject.
+    # _@param_ `subject` — the same of the subject.
     # 
     # _@param_ `after` — inclusive.
     # 
@@ -1323,7 +936,7 @@ module ThunderbirdDesktop
     # _@param_ `id` — a hit's.
     # 
     # _@return_ — +nil+ when there is no such message.
-    def read: (String id) -> Gloda::Mail::Message?
+    def read: (String id) -> Message?
 
     # _@param_ `id` — a hit's.
     # 
@@ -1334,7 +947,7 @@ module ThunderbirdDesktop
     def reply_to: (String id, ?all: bool) -> Reply?
 
     # What is in the index, to tell a missing mail from a missing mailbox.
-    def stats: () -> Gloda::Mail::Stats
+    def stats: () -> Stats
 
     # One attachment and its content, by number:
     # 
@@ -1357,7 +970,7 @@ module ThunderbirdDesktop
     # _@param_ `attachments`
     # 
     # _@param_ `number` — from 1; +Array#[]+ raises for one of 20 digits.
-    def nth: (::Array[(Gloda::Attachment | ForwardedMail::Attachment)] attachments, Integer number) -> (Gloda::Attachment | ForwardedMail::Attachment)?
+    def nth: (::Array[(AttachmentInfo | ForwardedMail::Attachment)] attachments, Integer number) -> (AttachmentInfo | ForwardedMail::Attachment)?
 
     # _@param_ `forward`
     # 
@@ -1389,13 +1002,208 @@ module ThunderbirdDesktop
 
     # _@param_ `message`
     # 
-    # _@param_ `path` — {Gloda::Attachment}'s +part+, e.g. +"1.2"+.
-    def part_at: (Gloda::Mail::Message message, String path) -> ::Mail::Part
+    # _@param_ `path` — {AttachmentInfo}'s +part+, e.g. +"1.2"+.
+    def part_at: (Message message, String path) -> ::Mail::Part
+
+    # One search result.
+    # 
+    # @!attribute [r] id
+    #   @return [String] what {Mailbox#read} takes: the +Message-ID+ without its angle
+    #     brackets, or +"gloda:7"+ for a message that has none, or one that
+    #     looks like this and would open another message.
+    # @!attribute [r] date
+    #   @return [Time, nil]
+    # @!attribute [r] from
+    #   @return [String, nil] the author, name and address
+    # @!attribute [r] to
+    #   @return [String, nil] every recipient, Cc included
+    # @!attribute [r] subject
+    #   @return [String, nil] without its +Re:+, which Gloda drops
+    # @!attribute [r] folder
+    #   @return [String, nil] {MailFolder.path_of} the folder
+    # @!attribute [r] snippet
+    #   @return [String] empty for a message Thunderbird has only the headers of
+    class Hit < ::Data
+      def self.new: (id: String, date: Time?, from: String?, to: String?, subject: String?, folder: String?, snippet: String) -> instance
+                  | (String id, Time? date, String? from, String? to, String? subject, String? folder, String snippet) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # _@return_ — what {Mailbox#read} takes: the +Message-ID+ without its angle
+      # brackets, or +"gloda:7"+ for a message that has none, or one that
+      # looks like this and would open another message.
+      attr_reader id: String
+
+      attr_reader date: Time?
+
+      # _@return_ — the author, name and address
+      attr_reader from: String?
+
+      # _@return_ — every recipient, Cc included
+      attr_reader to: String?
+
+      # _@return_ — without its +Re:+, which Gloda drops
+      attr_reader subject: String?
+
+      # _@return_ — {MailFolder.path_of} the folder
+      attr_reader folder: String?
+
+      # _@return_ — empty for a message Thunderbird has only the headers of
+      attr_reader snippet: String
+    end
+
+    # One message in full.
+    # 
+    # @!attribute [r] id
+    #   @return [String] {Hit#id}
+    # @!attribute [r] date
+    #   @return [Time, nil]
+    # @!attribute [r] from
+    #   @return [String, nil] {Hit#from}
+    # @!attribute [r] to
+    #   @return [String, nil] {Hit#to}
+    # @!attribute [r] subject
+    #   @return [String, nil] {Hit#subject}
+    # @!attribute [r] folder
+    #   @return [String, nil] {Hit#folder}
+    # @!attribute [r] folder_uris
+    #   @return [Array<String>] the +folderURI+ of every folder holding a copy,
+    #     +folder+'s own first; Gmail fans one message out over its labels
+    # @!attribute [r] attachments
+    #   @return [Array<AttachmentInfo>] in the order {Mailbox#attachment} numbers
+    #     them; empty means "none" only when {#downloaded?}
+    # @!attribute [r] body
+    #   @return [String] decoded to plain text, cut by Gloda at {Gloda::PART_CAP} a part
+    # @!attribute [r] downloaded
+    #   @return [Boolean] see {#downloaded?}
+    class Message < ::Data
+      def self.new: (id: String, date: Time?, from: String?, to: String?, subject: String?, folder: String?, folder_uris: ::Array[String], attachments: ::Array[AttachmentInfo], body: String, downloaded: bool) -> instance
+                  | (String id, Time? date, String? from, String? to, String? subject, String? folder, ::Array[String] folder_uris, ::Array[AttachmentInfo] attachments, String body, bool downloaded) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # Whether Gloda saw the body. It parses the MIME only for a message in a
+      # local folder or one whose IMAP body is offline; any other it indexes
+      # from headers alone, leaving body and attachment names NULL, where a
+      # parsed message without them has an empty string (+IndexMsg.sys.mjs+,
+      # Thunderbird 159).
+      def downloaded?: () -> bool
+
+      # _@return_ — whether the original has a +Message-ID+, by which
+      # its stored copy is found and a reply names it.
+      def message_id?: () -> bool
+
+      # _@return_ — {Hit#id}
+      attr_reader id: String
+
+      attr_reader date: Time?
+
+      # _@return_ — {Hit#from}
+      attr_reader from: String?
+
+      # _@return_ — {Hit#to}
+      attr_reader to: String?
+
+      # _@return_ — {Hit#subject}
+      attr_reader subject: String?
+
+      # _@return_ — {Hit#folder}
+      attr_reader folder: String?
+
+      # _@return_ — the +folderURI+ of every folder holding a copy,
+      # +folder+'s own first; Gmail fans one message out over its labels
+      attr_reader folder_uris: ::Array[String]
+
+      # _@return_ — in the order {Mailbox#attachment} numbers
+      # them; empty means "none" only when {#downloaded?}
+      attr_reader attachments: ::Array[AttachmentInfo]
+
+      # _@return_ — decoded to plain text, cut by Gloda at {Gloda::PART_CAP} a part
+      attr_reader body: String
+
+      # _@return_ — see {#downloaded?}
+      attr_reader downloaded: bool
+    end
+
+    # An attachment as a message lists it; {Mailbox#attachment} has its content.
+    # 
+    # @!attribute [r] name
+    #   @return [String] sender-authored
+    # @!attribute [r] content_type
+    #   @return [String] lowercased
+    # @!attribute [r] size
+    #   @return [Integer] decoded bytes, but +-1+ when unknown and meaningless
+    #     for a +message/rfc822+ part (+0+ on IMAP, an unrelated number on a
+    #     local store); display it, never enforce it
+    # @!attribute [r] part
+    #   @return [String] MIME part number, Thunderbird numbering: root +"1"+,
+    #     children +"1.1"+, +"1.2"+, …
+    # @!attribute [r] external
+    #   @return [Boolean] whether the bytes live at a remote URL, not in the
+    #     message
+    class AttachmentInfo < ::Data
+      def self.new: (name: String, content_type: String, size: Integer, part: String, external: bool) -> instance
+                  | (String name, String content_type, Integer size, String part, bool external) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # _@return_ — sender-authored
+      attr_reader name: String
+
+      # _@return_ — lowercased
+      attr_reader content_type: String
+
+      # _@return_ — decoded bytes, but +-1+ when unknown and meaningless
+      # for a +message/rfc822+ part (+0+ on IMAP, an unrelated number on a
+      # local store); display it, never enforce it
+      attr_reader size: Integer
+
+      # _@return_ — MIME part number, Thunderbird numbering: root +"1"+,
+      # children +"1.1"+, +"1.2"+, …
+      attr_reader part: String
+
+      # _@return_ — whether the bytes live at a remote URL, not in the
+      # message
+      attr_reader external: bool
+    end
+
+    # What the index holds.
+    # 
+    # @!attribute [r] messages
+    #   @return [Integer] those a search can return, copies counted one by one
+    # @!attribute [r] downloaded
+    #   @return [Integer] how many of them Gloda saw the body of
+    # @!attribute [r] folders
+    #   @return [Integer]
+    # @!attribute [r] never_indexed
+    #   @return [Integer] how many of the folders Gloda skips
+    # @!attribute [r] newest
+    #   @return [Time, nil] the latest message's date
+    class Stats < ::Data
+      def self.new: (messages: Integer, downloaded: Integer, folders: Integer, never_indexed: Integer, newest: Time?) -> instance
+                  | (Integer messages, Integer downloaded, Integer folders, Integer never_indexed, Time? newest) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # _@return_ — those a search can return, copies counted one by one
+      attr_reader messages: Integer
+
+      # _@return_ — how many of them Gloda saw the body of
+      attr_reader downloaded: Integer
+
+      attr_reader folders: Integer
+
+      # _@return_ — how many of the folders Gloda skips
+      attr_reader never_indexed: Integer
+
+      # _@return_ — the latest message's date
+      attr_reader newest: Time?
+    end
 
     # What a search found, and what it could not look into.
     # 
     # @!attribute [r] hits
-    #   @return [Array<Gloda::Mail::Hit>] best first, or newest first without a query
+    #   @return [Array<Hit>] best first, or newest first without a query
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
     # @!attribute [r] excluded_folders
@@ -1406,8 +1214,8 @@ module ThunderbirdDesktop
     #     {UnsearchedTrash}. On every page, as the hits don't tell: a search for
     #     a deleted mail usually still finds something else
     class Page < ::Data
-      def self.new: (hits: ::Array[Gloda::Mail::Hit], more: bool, excluded_folders: ::Array[MailFolder], unsearched_trash: ::Array[String]) -> instance
-                  | (::Array[Gloda::Mail::Hit] hits, bool more, ::Array[MailFolder] excluded_folders, ::Array[String] unsearched_trash) -> instance
+      def self.new: (hits: ::Array[Hit], more: bool, excluded_folders: ::Array[MailFolder], unsearched_trash: ::Array[String]) -> instance
+                  | (::Array[Hit] hits, bool more, ::Array[MailFolder] excluded_folders, ::Array[String] unsearched_trash) -> instance
       alias self.[] self.new
       def self.members: () -> ::Array[Symbol]
 
@@ -1416,7 +1224,7 @@ module ThunderbirdDesktop
       def more?: () -> bool
 
       # _@return_ — best first, or newest first without a query
-      attr_reader hits: ::Array[Gloda::Mail::Hit]
+      attr_reader hits: ::Array[Hit]
 
       # _@return_ — see {#more?}
       attr_reader more: bool
@@ -1804,7 +1612,7 @@ module ThunderbirdDesktop
   # 
   #   cal = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db], cache_dir: dir)
   #   cal.event_count     # 0 → nothing cached (prompt the user to enable Offline Support)
-  #   cal.search(query: 'standup', limit: 10)
+  #   cal.search(query: 'standup', limit: 10).hits
   #   cal.read(hit.id)
   # 
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
@@ -1859,7 +1667,7 @@ module ThunderbirdDesktop
 
     # Search events by title / description / location.
     # 
-    #   cal.search(query: 'hang around', recurring: false, limit: 15)
+    #   cal.search(query: 'hang around', recurring: false, limit: 15).hits
     #   # the one-off events titled "…hang around" — not the 50 whose
     #   # description merely contains the common word "around"
     # 
@@ -1876,7 +1684,7 @@ module ThunderbirdDesktop
     # {Recurrence} expands it and each occurrence in the range is a hit of
     # its own, earliest first from an +after+:
     # 
-    #   cal.search(query: '', limit: 15, after: monday, before: friday_night)
+    #   cal.search(after: monday, before: friday_night, limit: 15).hits
     #   # => standup Mon, standup Wed, planning Thu, standup Fri
     # 
     # Without one, the series surfaces once, dated at its current occurrence
@@ -1885,7 +1693,7 @@ module ThunderbirdDesktop
     # +UID_R<ical-datetime>@google.com+; {#base_uid} plus {#fold_series}
     # collapse the whole lot to that one hit.
     # 
-    # _@param_ `query` — substring over title + DESCRIPTION + LOCATION.
+    # _@param_ `query` — substring over title + DESCRIPTION + LOCATION; without one, every event the filters leave.
     # 
     # _@param_ `limit` — max events.
     # 
@@ -1897,13 +1705,13 @@ module ThunderbirdDesktop
     # 
     # _@param_ `now` — the clock {#current_of} reads.
     def search: (
-                  query: String,
                   limit: Integer,
+                  ?query: String,
                   ?after: Time?,
                   ?before: Time?,
                   ?recurring: bool?,
                   ?now: Time
-                ) -> ::Array[Hit]
+                ) -> Page
 
     # Full event detail for one event; for a recurring one, that of its
     # current occurrence (see {#current_of}), edits included. The guest list is
@@ -1995,7 +1803,7 @@ module ThunderbirdDesktop
     # 
     # _@param_ `before`
     # 
-    # _@param_ `limit` — how many hits {#search} returns, so with an +after+, where the earliest come first, no more are needed of one series.
+    # _@param_ `limit` — how many hits {#search} needs, so with an +after+, where the earliest come first, no more are needed of one series.
     def occurrences: (
                        ::Hash[untyped, untyped] hit,
                        String cal_id,
@@ -2251,6 +2059,28 @@ module ThunderbirdDesktop
       attr_reader location: String?
     end
 
+    # What a search found.
+    # 
+    # @!attribute [r] hits
+    #   @return [Array<Hit>] in the order {Calendar#search} tells
+    # @!attribute [r] more
+    #   @return [Boolean] see {#more?}
+    class Page < ::Data
+      def self.new: (hits: ::Array[Hit], more: bool) -> instance
+                  | (::Array[Hit] hits, bool more) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # _@return_ — whether more matched than +limit+.
+      def more?: () -> bool
+
+      # _@return_ — in the order {Calendar#search} tells
+      attr_reader hits: ::Array[Hit]
+
+      # _@return_ — see {#more?}
+      attr_reader more: bool
+    end
+
     # One event in full.
     # 
     # @!attribute [r] id
@@ -2318,6 +2148,229 @@ module ThunderbirdDesktop
 
       # _@return_ — the organizer first
       attr_reader attendees: ::Array[IcalLine::Attendee]
+    end
+  end
+
+  # The people the user has mail from or to: find somebody's address by name,
+  # and tell whom the user has written to before.
+  # 
+  #   reader.contacts.search(query: 'jon', limit: 5).hits.map(&:address)  # => ["jon@acme.com", …], best first
+  #   reader.contacts.domains_sent_to(['acme.com', 'paypa1.com'])         # => ["acme.com"]
+  # 
+  # It reads the mail index, not Thunderbird's address books.
+  # 
+  # Safe to share between threads: no state of its own, and {Gloda} locks.
+  # 
+  # == Implementation details
+  # 
+  # Both read the decoded +c3author+ / +c4recipients+ columns, where display
+  # name and address sit together, never Gloda's own graph tables: +contacts+
+  # is dead (frecency/popularity unpopulated, +name+ unreliable), and
+  # +identities+ holds every author, so a domain that only ever wrote to
+  # the user would count as known.
+  class Contacts
+    SCAN: Integer
+    SENT_WEIGHT: Integer
+    SENT_PRIORITY: Integer
+    EMAIL_RE: Regexp
+    PIECE: Regexp
+    SURNAME: Regexp
+
+    # _@param_ `gloda` — the mail store whose snapshot this queries.
+    def initialize: (gloda: Gloda) -> void
+
+    # Finds the email addresses of a name (or partial address), drawn
+    # from the user's *own correspondence graph* — the decoded author /
+    # recipient columns: from the name a user gives to the address a mail
+    # needs.
+    # 
+    #   contacts.search(query: 'martin', limit: 5).hits
+    #   # => [#<data Contact address="martin@vysny.me", name="Martin Vysny",
+    #   #      count=42, sent=12, score=78>, …]
+    # 
+    # +query+ terms match (recall-first OR, token-wise) against the author
+    # and recipient columns only, via {Gloda}'s shared FTS5 index; every
+    # email token in a matching *entry* is extracted {EMAIL_RE
+    # bracket-agnostically}, grouped by lower-cased address, and ranked by
+    # appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
+    # auto-picks — several people/addresses come back and disambiguation is
+    # the caller's job (silently choosing one sends mail to
+    # the wrong person). Reverse lookup (address → who?) is
+    # the same call with the address as +query+.
+    # 
+    # _@param_ `query` — a name or partial address, e.g. "Jon Snow".
+    # 
+    # _@param_ `limit` — max candidates returned.
+    # 
+    # _@return_ — without hits when the query has no alphanumeric terms or
+    # nothing matches.
+    def search: (query: String, limit: Integer) -> Page
+
+    # Which of +domains+ the user has *sent* mail to: a recipient of a
+    # message in a Sent folder. For a warning before
+    # the first mail to a domain.
+    # 
+    #   contacts.domains_sent_to(['acme.com', 'paypa1.com'])  # => ['acme.com']
+    # 
+    # Received mail never counts, since an attacker earns that by writing
+    # first: a reply to a phishing mail has to warn. Sent mail archived out
+    # of the Sent folder doesn't count either, which only adds a warning.
+    # 
+    # _@param_ `domains` — lowercased bare domains.
+    # 
+    # _@return_ — the subset the user has sent mail to, or
+    # +nil+ when no Sent-folder mail is indexed at all (an account that
+    # keeps no Sent copies), where every recipient would look new.
+    def domains_sent_to: (::Array[String] domains) -> ::Array[String]?
+
+    # _@param_ `db`
+    # 
+    # _@param_ `domain` — a lowercased bare domain.
+    # 
+    # _@return_ — whether a Sent-folder message has a recipient at
+    # exactly +domain+ (the SQL +instr+ only narrows; +@acme.com+ is also
+    # inside +@acme.com.evil.example+).
+    def sent_to?: (SQLite3::Database db, String domain) -> bool
+
+    # FTS5 expression matching any query term, restricted to the author /
+    # recipient columns (each term phrase-quoted so punctuation in the name
+    # is inert). A partial address like +vysny+ matches the tokenized
+    # +martin@vysny.me+ the same way a name does.
+    # 
+    # _@param_ `terms`
+    def match_expr: (::Array[String] terms) -> String
+
+    # Group every extracted address across the matched author/recipient
+    # cells, tally appearances + Sent-folder appearances, and rank.
+    # 
+    # _@param_ `rows` — +[author_cell, recipients_cell, priority]+.
+    # 
+    # _@param_ `terms` — the query terms, to keep only the entries that actually match (see {#extract}).
+    # 
+    # _@return_ — ranked.
+    def tally: (::Array[::Array[untyped]] rows, ::Array[String] terms) -> ::Array[Contact]
+
+    # Take a cell's {#entries} and pull the address + a
+    # cleaned display name from each entry that matches *all* query terms.
+    # The per-entry all-terms filter is why a co-recipient — or my own
+    # address on a Sent message, or a mailbox that merely shares a domain
+    # token with a full-address query — doesn't pollute the result: FTS
+    # matched the *message* (recall, OR of terms), this keeps only the
+    # *entry* that matches every term (precision), while still scanning
+    # every email token in a kept entry (a cell can hold several matching
+    # recipients). Tolerates the real-data noise: missing brackets, quoted
+    # nicknames.
+    # 
+    # _@param_ `cell` — with {Gloda.strip_undefined} applied.
+    # 
+    # _@param_ `needles` — {#fold}ed query terms.
+    # 
+    # _@return_ — +[address_downcased, name]+
+    # per email token found (name +""+ when none survives cleaning).
+    def extract: (String? cell, ::Array[String] needles) -> ::Array[[String, String]]
+
+    # The recipients of a cell, one string each. A comma also stands inside a
+    # name, which Gloda quotes or not, by how the sender encoded it
+    # (Thunderbird 162), so a surname belongs to the first name and address after it:
+    # 
+    #   entries('"Koskinen, Mira" <mk@x.example>, Novák, Bob <bob@x.example>')
+    #   # => ['"Koskinen, Mira" <mk@x.example>', ' Novák, Bob <bob@x.example>']
+    # 
+    # A piece that may be someone else's name goes to nobody, as a person missed
+    # is better than a stranger's address: the rest of a name that trails the
+    # address before, or a recipient without an address.
+    # 
+    #   entries('mk@x.example Koskinen, Mira, Bob <bob@x.example>')
+    #   # => ['mk@x.example Koskinen', ' Bob <bob@x.example>']
+    #   entries('Jane Doe, Bob <bob@x.example>')  # => [' Bob <bob@x.example>']
+    # 
+    # _@param_ `cell`
+    # 
+    # _@return_ — each with an address in it.
+    def entries: (String cell) -> ::Array[String]
+
+    # Without case and accents, which the FTS5 index ignores too.
+    # 
+    # _@param_ `text`
+    def fold: (String text) -> String
+
+    # The display name for an entry: the text *before* the address (the
+    # dominant +Name <addr>+ form; the trailing duplicate in a tri-part
+    # cell like +Martin Vysny <m@x> Martin Vyšný+ is ignored), falling back
+    # to the text *after* it for the bare +m@x Name+ form.
+    # 
+    # _@param_ `piece` — one comma/semicolon-split entry.
+    # 
+    # _@param_ `addr` — the (first) email token in the entry.
+    # 
+    # _@return_ — the cleaned name, or +""+ if none survives.
+    def entry_name: (String piece, String addr) -> String
+
+    # _@param_ `text`
+    # 
+    # _@return_ — +text+ with brackets/quotes removed and whitespace
+    # collapsed.
+    def clean_name: (String? text) -> String
+
+    # Pick the most-seen non-empty display name and compute the final score.
+    # 
+    # _@param_ `rec`
+    def finalize: (::Hash[untyped, untyped] rec) -> Contact
+
+    # One address a search found.
+    # 
+    # @!attribute [r] address
+    #   @return [String] lowercased
+    # @!attribute [r] name
+    #   @return [String, nil] the display name seen most
+    # @!attribute [r] count
+    #   @return [Integer] how often it appears
+    # @!attribute [r] sent
+    #   @return [Integer] how many of those the user sent
+    # @!attribute [r] score
+    #   @return [Integer] what they are ranked by
+    class Contact < ::Data
+      def self.new: (address: String, name: String?, count: Integer, sent: Integer, score: Integer) -> instance
+                  | (String address, String? name, Integer count, Integer sent, Integer score) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # _@return_ — lowercased
+      attr_reader address: String
+
+      # _@return_ — the display name seen most
+      attr_reader name: String?
+
+      # _@return_ — how often it appears
+      attr_reader count: Integer
+
+      # _@return_ — how many of those the user sent
+      attr_reader sent: Integer
+
+      # _@return_ — what they are ranked by
+      attr_reader score: Integer
+    end
+
+    # What a search found.
+    # 
+    # @!attribute [r] hits
+    #   @return [Array<Contact>] best first, one per address
+    # @!attribute [r] more
+    #   @return [Boolean] see {#more?}
+    class Page < ::Data
+      def self.new: (hits: ::Array[Contact], more: bool) -> instance
+                  | (::Array[Contact] hits, bool more) -> instance
+      alias self.[] self.new
+      def self.members: () -> ::Array[Symbol]
+
+      # _@return_ — whether more matched than +limit+.
+      def more?: () -> bool
+
+      # _@return_ — best first, one per address
+      attr_reader hits: ::Array[Contact]
+
+      # _@return_ — see {#more?}
+      attr_reader more: bool
     end
   end
 
@@ -2402,6 +2455,8 @@ module ThunderbirdDesktop
   # so it would be dead code.
   # 
   # Immutable.
+  # 
+  # @api private
   module IcalLine
     # Parse one +ATTENDEE+/+ORGANIZER+ content line into an {Attendee}.
     # 
@@ -2446,6 +2501,8 @@ module ThunderbirdDesktop
     #   @return [String, nil] raw +CUTYPE+ (+"INDIVIDUAL"+, +"RESOURCE"+…).
     # @!attribute [r] organizer
     #   @return [Boolean] whether the line was an +ORGANIZER+, not an +ATTENDEE+.
+    # 
+    # @api public
     class Attendee < ::Data
       def self.new: (name: String, email: String, status: String?, role: String?, cutype: String?, organizer: bool) -> instance
                   | (String name, String email, String? status, String? role, String? cutype, bool organizer) -> instance
@@ -2725,6 +2782,8 @@ module ThunderbirdDesktop
   # a limit ends the walk of a dense series early.
   # 
   # Immutable.
+  # 
+  # @api private
   class Recurrence
     FREQUENCIES: ::Array[String]
     MAX_COUNT: Integer
@@ -3175,6 +3234,8 @@ module ThunderbirdDesktop
   # 
   # Stateless, so safe to share between threads: every call reads +prefs.js+ and
   # the mbox afresh.
+  # 
+  # @api private
   class MessageStore
     MAX_MESSAGE_BYTES: Integer
     CHUNK: Integer
@@ -3199,7 +3260,7 @@ module ThunderbirdDesktop
     # _@param_ `message`
     # 
     # _@return_ — as {#raw_message}.
-    def message: (Gloda::Mail::Message message) -> String
+    def message: (Mailbox::Message message) -> String
 
     # Whether a folder's mbox is missing or has no bytes in it. For an IMAP
     # folder that only means nothing was downloaded.
@@ -3242,6 +3303,8 @@ module ThunderbirdDesktop
 
     # A folder can't be mapped to a readable mbox, or the message is too large
     # to open.
+    # 
+    # @api public
     class Error < ThunderbirdDesktop::Error
     end
   end
@@ -3386,7 +3449,7 @@ module ThunderbirdDesktop
   end
 
   # Thunderbird indexed the message from its headers alone, as it never
-  # downloaded the body ({Gloda::Mail::Message#downloaded?}).
+  # downloaded the body ({Mailbox::Message#downloaded?}).
   class NotDownloaded < ThunderbirdDesktop::Error
     # _@param_ `message`
     def initialize: (?String message) -> void
@@ -3443,6 +3506,8 @@ module ThunderbirdDesktop
   # however full.
   # 
   # Safe to share between threads: no state of its own, and {Gloda} locks.
+  # 
+  # @api private
   class UnsearchedTrash
     # _@param_ `backend`
     # 
@@ -3528,6 +3593,8 @@ module ThunderbirdDesktop
   # the source (so reflink's copy-on-write extent share is available;
   # +--reflink=auto+ degrades to a full copy elsewhere). {#delete} removes
   # it; a crash can strand it (re-derivable data).
+  # 
+  # @api private
   class DatabaseSnapshot
     SIDECARS: ::Array[String]
 
@@ -3643,7 +3710,7 @@ module ThunderbirdDesktop
     # _@param_ `within`
     # 
     # _@param_ `attachments`
-    def initialize: (String message, ?within: String?, ?attachments: ::Array[(Gloda::Attachment | ForwardedMail::Attachment)]) -> void
+    def initialize: (String message, ?within: String?, ?attachments: ::Array[(Mailbox::AttachmentInfo | ForwardedMail::Attachment)]) -> void
 
     # _@return_ — the handle of the forwarded mail that lacks it;
     # +nil+ for the message itself.
@@ -3651,7 +3718,7 @@ module ThunderbirdDesktop
 
     # _@return_ — those it
     # has, in the order they are numbered.
-    attr_reader attachments: ::Array[(Gloda::Attachment | ForwardedMail::Attachment)]
+    attr_reader attachments: ::Array[(Mailbox::AttachmentInfo | ForwardedMail::Attachment)]
   end
 
   # One of Thunderbird's databases lacks a table or column a query needs, or has
@@ -3666,6 +3733,455 @@ module ThunderbirdDesktop
     # 
     # _@param_ `detail` — what is wrong with it, e.g. an SQLite error's message.
     def initialize: (String database, String detail) -> void
+  end
+
+  # For the tests of a program that uses this gem.
+  module Testing
+    # Stands in for {Drafts} in a test, and keeps what would have opened in
+    # Thunderbird:
+    # 
+    #   drafts = ThunderbirdDesktop::Testing::FakeDrafts.new
+    #   MyApp.new(reader:, drafts:).answer(id)
+    #   drafts.opened.map(&:class)  # => [FakeDrafts::OpenedReply]
+    #   drafts.opened.last.to       # => ["mira@lumo.example"]
+    # 
+    # It starts nothing and writes no file, but builds each draft as {Drafts} does,
+    # so what it refuses raises here too, an {InvalidAddress} say.
+    # 
+    # For the error of a computer without Thunderbird, take the real one:
+    # 
+    #   Drafts.new(profile:, outbox: 'test', launcher: Launcher.new(thunderbird_bin: 'no-such-program'))
+    class FakeDrafts
+      def initialize: () -> void
+
+      # _@param_ `to` — this and the rest as {Drafts#mail}.
+      # 
+      # _@param_ `cc`
+      # 
+      # _@param_ `bcc`
+      # 
+      # _@param_ `subject`
+      # 
+      # _@param_ `body`
+      def mail: (
+                  ?to: ::Array[String],
+                  ?cc: ::Array[String],
+                  ?bcc: ::Array[String],
+                  ?subject: String?,
+                  ?body: String?
+                ) -> void
+
+      # _@param_ `reply` — this and the rest as {Drafts#reply}.
+      # 
+      # _@param_ `body`
+      # 
+      # _@param_ `from`
+      # 
+      # _@param_ `to`
+      # 
+      # _@param_ `cc`
+      # 
+      # _@param_ `subject`
+      def reply: (
+                   Reply reply,
+                   body: String,
+                   ?from: Accounts::Identity?,
+                   ?to: ::Array[String],
+                   ?cc: ::Array[String],
+                   ?subject: String?
+                 ) -> void
+
+      # _@param_ `title` — this and the rest as {Drafts#event}.
+      # 
+      # _@param_ `start`
+      # 
+      # _@param_ `finish`
+      # 
+      # _@param_ `all_day`
+      # 
+      # _@param_ `location`
+      # 
+      # _@param_ `description`
+      def event: (
+                   title: String,
+                   start: Time,
+                   ?finish: Time?,
+                   ?all_day: bool,
+                   ?location: String?,
+                   ?description: String?
+                 ) -> void
+
+      # Does nothing: there are no files to delete.
+      def close: () -> void
+
+      # _@param_ `draft`
+      def record: ((OpenedMail | OpenedReply | OpenedEvent) draft) -> void
+
+      # _@return_ — oldest first; {#close} keeps them.
+      attr_reader opened: ::Array[(OpenedMail | OpenedReply | OpenedEvent)]
+
+      # What {Drafts#mail} was called with.
+      # 
+      # @!attribute [r] to
+      #   @return [Array<String>]
+      # @!attribute [r] cc
+      #   @return [Array<String>]
+      # @!attribute [r] bcc
+      #   @return [Array<String>]
+      # @!attribute [r] subject
+      #   @return [String, nil]
+      # @!attribute [r] body
+      #   @return [String, nil]
+      class OpenedMail < ::Data
+        def self.new: (to: ::Array[String], cc: ::Array[String], bcc: ::Array[String], subject: String?, body: String?) -> instance
+                    | (::Array[String] to, ::Array[String] cc, ::Array[String] bcc, String? subject, String? body) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
+        attr_reader to: ::Array[String]
+
+        attr_reader cc: ::Array[String]
+
+        attr_reader bcc: ::Array[String]
+
+        attr_reader subject: String?
+
+        attr_reader body: String?
+      end
+
+      # What {Drafts#reply} was called with, and what it took from the {Reply}.
+      # 
+      # @!attribute [r] from
+      #   @return [Accounts::Identity, nil]
+      # @!attribute [r] to
+      #   @return [Array<String>]
+      # @!attribute [r] cc
+      #   @return [Array<String>]
+      # @!attribute [r] subject
+      #   @return [String, nil]
+      # @!attribute [r] thread
+      #   @return [Array<String>] {Reply#thread}
+      # @!attribute [r] body
+      #   @return [String]
+      class OpenedReply < ::Data
+        def self.new: (from: Accounts::Identity?, to: ::Array[String], cc: ::Array[String], subject: String?, thread: ::Array[String], body: String) -> instance
+                    | (Accounts::Identity? from, ::Array[String] to, ::Array[String] cc, String? subject, ::Array[String] thread, String body) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
+        attr_reader from: Accounts::Identity?
+
+        attr_reader to: ::Array[String]
+
+        attr_reader cc: ::Array[String]
+
+        attr_reader subject: String?
+
+        # _@return_ — {Reply#thread}
+        attr_reader thread: ::Array[String]
+
+        attr_reader body: String
+      end
+
+      # What {Drafts#event} was called with.
+      # 
+      # @!attribute [r] title
+      #   @return [String]
+      # @!attribute [r] start
+      #   @return [Time]
+      # @!attribute [r] finish
+      #   @return [Time, nil]
+      # @!attribute [r] all_day
+      #   @return [Boolean]
+      # @!attribute [r] location
+      #   @return [String, nil]
+      # @!attribute [r] description
+      #   @return [String, nil]
+      class OpenedEvent < ::Data
+        def self.new: (title: String, start: Time, finish: Time?, all_day: bool, location: String?, description: String?) -> instance
+                    | (String title, Time start, Time? finish, bool all_day, String? location, String? description) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
+        attr_reader title: String
+
+        attr_reader start: Time
+
+        attr_reader finish: Time?
+
+        attr_reader all_day: bool
+
+        attr_reader location: String?
+
+        attr_reader description: String?
+      end
+    end
+
+    # A small Thunderbird profile, for the tests of a program that uses this gem.
+    # The real {Reader} opens it, so it searches, sorts and fails as it does on a
+    # real one; no Thunderbird is needed:
+    # 
+    #   Dir.mktmpdir do |dir|
+    #     profile = ThunderbirdDesktop::Testing::FakeProfile.create("#{dir}/profile") do |fake|
+    #       fake.mail(from: 'Mira <mira@lumo.example>', subject: 'Invoice 4471', body: 'It is attached.',
+    #                 attachments: { 'invoice.pdf' => '%PDF-1.7' })
+    #       fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY')
+    #     end
+    #     reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{dir}/cache")
+    #     reader.mail.search(query: 'invoice', limit: 5).hits.map(&:subject)  # => ["Invoice 4471"]
+    #     reader.close
+    #   end
+    # 
+    # It has one IMAP account, {ADDRESS}, with an Inbox, a Sent and a Trash folder.
+    # As in a real one, mail in Trash or Junk isn't found until {#folder} says so,
+    # and a search with no mail in the index raises {EmptyIndex}.
+    # 
+    # What is added while a reader is open is seen by its next query, as when a mail
+    # arrives. Keep the fake for that:
+    # 
+    #   fake = FakeProfile.new(dir)
+    #   reader = ThunderbirdDesktop.open(profile: fake.profile, cache_dir:)
+    #   fake.mail(from: 'mira@lumo.example', subject: 'Lunch?')
+    # 
+    # == Implementation details
+    # 
+    # It writes what +design/thunderbird.md+ says Thunderbird does, its oddities
+    # included, but only the tables and columns this gem reads; the live specs
+    # check that a real profile has each of them.
+    class FakeProfile
+      ADDRESS: String
+      USER: String
+      HOST: String
+      FIRST_DATE: Time
+      PRIORITIES: ::Hash[String, Integer]
+      ATTACHMENT_INFOS: Integer
+      GLODA_SCHEMA: String
+      CALENDAR_SCHEMA: String
+      CALENDAR: String
+
+      # _@param_ `dir` — a folder that is empty or not there yet.
+      def self.create: (String dir) { (FakeProfile fake) -> void } -> Profile
+
+      # _@param_ `dir` — a folder that is empty or not there yet.
+      def initialize: (String dir) -> void
+
+      # Adds a folder without mail, or sets whether an existing one is searched;
+      # {#mail} adds the folder it needs by itself.
+      # 
+      #   fake.folder('Trash', searched: true)  # before its mail, which is indexed as it is added
+      # 
+      # _@param_ `name` — parents included, e.g. +"Work/Old"+.
+      # 
+      # _@param_ `searched` — +nil+ is Thunderbird's own default: all but +Trash+ and +Junk+.
+      def folder: (String name, ?searched: bool?) -> void
+
+      # Adds a mail.
+      # 
+      #   fake.mail(from: 'Mira <mira@lumo.example>', subject: 'Terms', attachments: { 'terms.pdf' => bytes })
+      #   fake.mail(from: FakeProfile::USER, to: ['jon@acme.example'], subject: 'Hi', folder: 'Sent')
+      #   fake.mail(from: 'x@y.example', subject: 'Big one', downloaded: false)  # Attachments raise NotDownloaded
+      # 
+      # _@param_ `from` — an address, or +"Name <address>"+, as in +to+, +cc+ and +reply_to+.
+      # 
+      # _@param_ `subject`
+      # 
+      # _@param_ `body` — plain text.
+      # 
+      # _@param_ `to`
+      # 
+      # _@param_ `cc`
+      # 
+      # _@param_ `reply_to`
+      # 
+      # _@param_ `date` — +nil+ is a minute after the previous mail's default, from {FIRST_DATE}.
+      # 
+      # _@param_ `folder` — parents included, e.g. +"Work/Old"+.
+      # 
+      # _@param_ `attachments` — file name => content. The name's extension decides the type: an +.eml+ is a forwarded mail.
+      # 
+      # _@param_ `downloaded` — +false+ when Thunderbird has only its headers.
+      # 
+      # _@param_ `id` — its +Message-ID+ without the angle brackets. Give two the same for one mail in two folders, as Gmail's labels do.
+      # 
+      # _@param_ `references` — the ids of the mails before it in its thread, oldest first.
+      # 
+      # _@return_ — what {Mailbox#read} takes.
+      def mail: (
+                  from: String,
+                  subject: String,
+                  ?body: String,
+                  ?to: ::Array[String],
+                  ?cc: ::Array[String],
+                  ?reply_to: String?,
+                  ?date: Time?,
+                  ?folder: String,
+                  ?attachments: ::Hash[String, String],
+                  ?downloaded: bool,
+                  ?id: String?,
+                  ?references: ::Array[String]
+                ) -> String
+
+      # Adds an event to the calendar, taking what {Drafts#event} takes and more:
+      # 
+      #   fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY;COUNT=8',
+      #              tz: 'Europe/Helsinki', attendees: ['Mira <mira@lumo.example>'])
+      #   fake.event(title: 'Offsite', start: Time.new(2026, 12, 1), finish: Time.new(2026, 12, 2), all_day: true)
+      # 
+      # _@param_ `title`
+      # 
+      # _@param_ `start` — of an all-day event, its first day.
+      # 
+      # _@param_ `finish` — of an all-day event, its last day; +nil+ is an hour after +start+, or that one day.
+      # 
+      # _@param_ `all_day`
+      # 
+      # _@param_ `location`
+      # 
+      # _@param_ `description`
+      # 
+      # _@param_ `attendees` — each an address or +"Name <address>"+; all have accepted.
+      # 
+      # _@param_ `repeats` — an iCalendar +RRULE+.
+      # 
+      # _@param_ `tz` — the zone the event is kept in, which decides when a repeated one is after a clock change.
+      # 
+      # _@param_ `id` — its UID.
+      # 
+      # _@return_ — what {Calendar#read} takes, of which the UID is a part.
+      def event: (
+                   title: String,
+                   start: Time,
+                   ?finish: Time?,
+                   ?all_day: bool,
+                   ?location: String?,
+                   ?description: String?,
+                   ?attendees: ::Array[String],
+                   ?repeats: String?,
+                   ?tz: String,
+                   ?id: String?
+                 ) -> String
+
+      # Opened anew for each write: an open connection could hold a lock that the
+      # reader's copy then has to wait for.
+      # 
+      # _@param_ `path`
+      def on: (String path) { (SQLite3::Database db) -> void } -> void
+
+      # The accounts, the search setting and the version, in Thunderbird's own files.
+      def write_settings: () -> void
+
+      # _@param_ `name`
+      # 
+      # _@return_ — as an IMAP server spells it: +INBOX+ in capitals, and all
+      # but ASCII in modified UTF-7 (RFC 3501, 5.1.3).
+      def server_path: (String name) -> String
+
+      # _@param_ `path` — from {#server_path}.
+      def folder_uri: (String path) -> String
+
+      # Appends the mail to its folder's mbox.
+      # 
+      # _@param_ `path` — from {#server_path}.
+      # 
+      # _@param_ `date`
+      # 
+      # _@param_ `eml`
+      def store: (String path, Time date, String eml) -> void
+
+      # Every part is base64, so no line of it can be taken for an mbox separator or
+      # a boundary, and no value for a header.
+      # 
+      # _@param_ `from` — this and the rest as {#mail}.
+      # 
+      # _@param_ `to`
+      # 
+      # _@param_ `cc`
+      # 
+      # _@param_ `reply_to`
+      # 
+      # _@param_ `subject`
+      # 
+      # _@param_ `date`
+      # 
+      # _@param_ `id`
+      # 
+      # _@param_ `references`
+      # 
+      # _@param_ `body`
+      # 
+      # _@param_ `attachments`
+      # 
+      # _@return_ — the mail's source, with CRLF line ends.
+      def eml: (
+                 from: String,
+                 to: ::Array[String],
+                 cc: ::Array[String],
+                 reply_to: String?,
+                 subject: String,
+                 date: Time,
+                 id: String,
+                 references: ::Array[String],
+                 body: String,
+                 attachments: ::Hash[String, String]
+               ) -> String
+
+      # _@param_ `content_type` — the +Content-Type+, and the headers after it.
+      # 
+      # _@param_ `content`
+      def part: (String content_type, String content) -> String
+
+      # _@param_ `name` — a file's.
+      def type_of: (String name) -> String
+
+      # _@param_ `path` — from {#server_path}.
+      # 
+      # _@param_ `id`
+      # 
+      # _@param_ `date`
+      # 
+      # _@param_ `attachments` — +nil+ for a mail that isn't downloaded.
+      # 
+      # _@param_ `body`
+      # 
+      # _@param_ `subject`
+      # 
+      # _@param_ `author`
+      # 
+      # _@param_ `recipients`
+      def index: (
+                   String path,
+                   String id,
+                   Time date,
+                   ::Hash[String, String]? attachments,
+                   body: String?,
+                   subject: String,
+                   author: String,
+                   recipients: ::Array[String]
+                 ) -> void
+
+      # _@param_ `body`
+      # 
+      # _@return_ — as much of it as Gloda keeps, in whole characters.
+      def cut: (String body) -> String
+
+      # _@param_ `attendee`
+      # 
+      # _@return_ — an iCalendar line.
+      def attendee_line: (String attendee) -> String
+
+      # _@param_ `time`
+      # 
+      # _@return_ — the midnight its day starts with, labelled UTC.
+      def midnight: (Time time) -> Time
+
+      # _@param_ `time`
+      # 
+      # _@return_ — in Thunderbird's microseconds.
+      def prtime: (Time time) -> Integer
+
+      # _@return_ — what {ThunderbirdDesktop.open} and {Drafts} take.
+      attr_reader profile: Profile
+    end
   end
 
   # One of Thunderbird's databases couldn't be copied or queried, whatever its

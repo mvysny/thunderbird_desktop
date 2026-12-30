@@ -9,57 +9,19 @@ describe ThunderbirdDesktop::Reader do
   # @param calendar [Boolean] whether there is a calendar store, with one event.
   def with_reader(messages: 2, calendar: true)
     Dir.mktmpdir do |dir|
-      make_gloda(dir, messages) if messages
-      make_calendar(dir) if calendar
-      File.write(File.join(dir, 'compatibility.ini'), "[Compatibility]\nLastVersion=162.0_20261215/20261215\n")
-      File.write(File.join(dir, 'prefs.js'), <<~JS)
-        user_pref("mailnews.database.global.indexer.enabled", true);
-        user_pref("mail.account.account1.identities", "id1,id2");
-        user_pref("mail.account.account1.server", "server1");
-        user_pref("mail.identity.id1.useremail", "me@example.com");
-        user_pref("mail.identity.id2.useremail", "sales@example.com");
-        user_pref("mail.server.server1.hostname", "x");
-        user_pref("mail.server.server1.type", "imap");
-        user_pref("mail.server.server1.userName", "me");
-      JS
-      reader = ThunderbirdDesktop.open(profile: ThunderbirdDesktop::Profile.new(dir:, variant: :override),
-                                       cache_dir: File.join(dir, 'cache'))
+      fake = ThunderbirdDesktop::Testing::FakeProfile.new(dir)
+      messages&.times do |i|
+        fake.mail(from: 'Jon <jon@x.example>', subject: 'Plans', body: 'Hello', id: "m#{i}@x",
+                  date: Time.at(1_600_000_000 + i))
+      end
+      fake.event(title: 'Standup', start: Time.at(1_600_000_000), id: 'e1')
+      File.delete(fake.profile.gloda_path) unless messages
+      File.rename(fake.profile.calendar_local_db, File.join(dir, 'later.sqlite')) unless calendar
+      reader = ThunderbirdDesktop.open(profile: fake.profile, cache_dir: File.join(dir, 'cache'))
       yield reader, dir
     ensure
       reader&.close
     end
-  end
-
-  def make_gloda(dir, messages)
-    db = SQLite3::Database.new(File.join(dir, 'global-messages-db.sqlite'))
-    db.execute_batch(<<~SQL)
-      PRAGMA user_version = 30;
-      CREATE TABLE messagesText_content(docid INTEGER PRIMARY KEY, c0body, c1subject, c2attachmentNames, c3author, c4recipients);
-      CREATE TABLE messages(id INTEGER PRIMARY KEY, folderID INTEGER, date INTEGER, headerMessageID TEXT, deleted INTEGER, jsonAttributes TEXT);
-      CREATE TABLE folderLocations(id INTEGER PRIMARY KEY, folderURI TEXT, dirtyStatus INTEGER, name TEXT, indexingPriority INTEGER);
-      CREATE TABLE attributeDefinitions(id INTEGER PRIMARY KEY, attributeType INTEGER, extensionName TEXT, name TEXT, parameter BLOB);
-      INSERT INTO folderLocations VALUES (1,'imap://me@x/INBOX',0,'INBOX',50);
-    SQL
-    messages.times do |i|
-      db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
-                 [i + 1, 'Hello', 'Plans', '', 'Jon <jon@x.example>', 'me@example.com'])
-      db.execute('INSERT INTO messages VALUES (?,1,?,?,0,NULL)', [i + 1, (1_600_000_000 + i) * 1_000_000, "m#{i}@x"])
-    end
-    db.close
-  end
-
-  def make_calendar(dir)
-    FileUtils.mkdir_p(File.join(dir, 'calendar-data'))
-    db = SQLite3::Database.new(File.join(dir, 'calendar-data', 'local.sqlite'))
-    db.execute_batch(<<~SQL)
-      CREATE TABLE cal_calendar_schema_version(version INTEGER);
-      INSERT INTO cal_calendar_schema_version VALUES (23);
-      CREATE TABLE cal_events(cal_id TEXT, id TEXT, title TEXT, event_start INTEGER, event_end INTEGER,
-        event_start_tz TEXT, event_end_tz TEXT, flags INTEGER, ical_status TEXT, recurrence_id INTEGER);
-      CREATE TABLE cal_properties(item_id TEXT, key TEXT, value BLOB, recurrence_id INTEGER, recurrence_id_tz TEXT, cal_id TEXT);
-      INSERT INTO cal_events VALUES ('c','e1','Standup',1600000000000000,1600001800000000,'UTC','UTC',0,'CONFIRMED',NULL);
-    SQL
-    db.close
   end
 
   # @return [Boolean] whether a copy of the mail index has been indexed.
@@ -91,15 +53,15 @@ describe ThunderbirdDesktop::Reader do
       assert_equal [:absent, 0, nil, 0, { mail: nil, calendar: nil }],
                    [health.index, health.messages, health.newest, health.events, health.schemas]
       [-> { reader.mail.search(query: 'x', limit: 1) }, -> { reader.mail.read('m0@x') }, -> { reader.mail.folders },
-       -> { reader.contacts.resolve('jon', limit: 1) }].each { |query| assert_raises(ThunderbirdDesktop::EmptyIndex, &query) }
+       -> { reader.contacts.search(query: 'jon', limit: 1) }].each { |query| assert_raises(ThunderbirdDesktop::EmptyIndex, &query) }
     end
   end
 
   it 'reads mail, contacts and calendars, and deletes its copies when closed' do
     with_reader do |reader, dir|
       assert_equal 'Hello', reader.mail.read(reader.mail.search(query: 'plans', limit: 1).hits.first.id).body
-      assert_equal ['jon@x.example'], reader.contacts.resolve('jon', limit: 5).map(&:address)
-      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).map(&:title)
+      assert_equal ['jon@x.example'], reader.contacts.search(query: 'jon', limit: 5).hits.map(&:address)
+      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).hits.map(&:title)
       copies = -> { Dir.glob(File.join(dir, 'cache', '**', '*.sqlite')) }
       assert_equal 2, copies.call.size
       reader.close
@@ -110,9 +72,16 @@ describe ThunderbirdDesktop::Reader do
   end
 
   it "names the user's addresses for a folder" do
-    with_reader do |reader, _|
+    with_reader do |reader, dir|
+      prefs = File.join(dir, 'prefs.js')
+      # Without a default account, which answers for a folder of no account.
+      File.write(prefs, File.readlines(prefs).grep_v(/defaultaccount/).join + <<~JS)
+        user_pref("mail.account.account1.identities", "id1,id2");
+        user_pref("mail.identity.id2.useremail", "sales@example.com");
+      JS
+      account = 'imap://me%40example.com@imap.example.com'
       assert_equal %w[me@example.com sales@example.com],
-                   reader.identities_for(['imap://me@x/INBOX', 'imap://me@x/Sent']).map(&:email)
+                   reader.identities_for(["#{account}/INBOX", "#{account}/Sent"]).map(&:email)
       assert_empty reader.identities_for(['imap://other@y/INBOX'])
     end
   end
@@ -140,9 +109,9 @@ describe ThunderbirdDesktop::Reader do
   it 'sees a calendar store that Thunderbird creates later' do
     with_reader(calendar: false) do |reader, dir|
       assert_equal 0, reader.health.events
-      make_calendar(dir)
+      File.rename(File.join(dir, 'later.sqlite'), File.join(dir, 'calendar-data', 'local.sqlite'))
       assert_equal 1, reader.health.events
-      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).map(&:title)
+      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).hits.map(&:title)
     end
   end
 
