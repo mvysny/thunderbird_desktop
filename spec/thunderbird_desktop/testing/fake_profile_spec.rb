@@ -189,14 +189,23 @@ describe ThunderbirdDesktop::Testing::FakeProfile do
     end
   end
 
-  it 'names a calendar that no search sees' do
+  it 'makes a calendar that no search sees, for either reason' do
     with_fake do |fake, reader|
       fake.event(title: 'Standup', start: Time.utc(2026, 10, 21))
-      search = -> { reader.calendar.search(limit: 5).then { [_1.hits.map(&:calendar), _1.unsearched_calendars] } }
+      search = lambda do
+        page = reader.calendar.search(limit: 5)
+        [page.hits.map(&:calendar), page.unsearched_calendars.map { [_1.name, _1.reason] }]
+      end
       assert_equal [['Home'], []], search.call
       fake.unsearched_calendar('Family')
-      fake.unsearched_calendar('Holidays')
-      assert_equal [['Home'], %w[Family Holidays]], search.call
+      fake.unsearched_calendar('Work', reason: :switched_off)
+      fake.unsearched_calendar('Holidays', reason: :not_stored)
+      seen = [['Family', :not_stored], ['Work', :switched_off], ['Holidays', :not_stored]]
+      assert_equal [['Home'], seen], search.call
+
+      error = assert_raises(ArgumentError) { fake.unsearched_calendar('Typo', reason: :switched_of) }
+      assert_includes error.message, ':switched_of'
+      assert_equal [['Home'], seen], search.call
     end
   end
 

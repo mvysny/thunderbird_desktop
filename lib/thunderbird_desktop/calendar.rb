@@ -13,7 +13,7 @@ module ThunderbirdDesktop
   #
   #   cal = Calendar.new(profile:, cache_dir: dir)
   #   page = cal.search(query: 'standup', limit: 10)
-  #   page.unsearched_calendars   # => ["Family"], for the user to know
+  #   page.unsearched_calendars.map(&:name)   # => ["Family"], for the user to know
   #   cal.read(page.hits.first.id)
   #
   # Only what Thunderbird shows is found: no event of a calendar that is switched
@@ -99,6 +99,21 @@ module ThunderbirdDesktop
       def recurring? = recurring
     end
 
+    # A calendar that no search sees, and why, as the user has to do something else about
+    # each:
+    #
+    #   { not_stored: 'turn on its Offline Support', switched_off: 'switch it on again' }[calendar.reason]
+    #
+    # @!attribute [r] name
+    #   @return [String] the calendar's name in Thunderbird, e.g. +"Family"+
+    # @!attribute [r] reason
+    #   @return [Symbol] +:not_stored+ when Thunderbird keeps its events in memory only,
+    #     until the user turns on its Offline Support. +:switched_off+ when Thunderbird
+    #     switched it off by itself, after a failed login or without its add-on. That one
+    #     can turn +:not_stored+ once it is on again, if its events aren't on disk either
+    class Unsearched < Data.define(:name, :reason)
+    end
+
     # What a search found.
     #
     # @!attribute [r] hits
@@ -106,10 +121,8 @@ module ThunderbirdDesktop
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
     # @!attribute [r] unsearched_calendars
-    #   @return [Array<String>] the calendars, by name, that no search sees. Thunderbird
-    #     keeps their events in memory until the user turns on their Offline Support, or
-    #     it switched them off by itself, after a failed login or without their add-on.
-    #     On every page, so that a caller doesn't take "nothing found" for a free day
+    #   @return [Array<Unsearched>] {Calendar#unsearched_calendars}. On every page, so that
+    #     a caller doesn't take "nothing found" for a free day
     class Page < Data.define(:hits, :more, :unsearched_calendars)
       # @return [Boolean] whether more matched than +limit+.
       def more? = more
@@ -171,8 +184,8 @@ module ThunderbirdDesktop
     end
 
     # @return [Integer] the events that a search can find, across all stores. Zero
-    #   can mean that no calendar could be searched; {Page#unsearched_calendars}
-    #   names those.
+    #   can mean that no calendar could be searched; {#unsearched_calendars} lists
+    #   those.
     # @raise [Busy] when Thunderbird is busy and a store has no copy yet.
     # @raise [ProfileError] without a +prefs.js+, which tells the calendars shown.
     # @raise [UnsupportedSchema]
@@ -183,6 +196,23 @@ module ThunderbirdDesktop
         dbs.flat_map { |db| db.execute('SELECT cal_id, count(*) FROM cal_events GROUP BY cal_id') }
            .sum { |cal_id, events| registry.shown?(cal_id) ? events : 0 }
       end
+    end
+
+    # The calendars that no search sees, for a check of the user's setup; it runs no search:
+    #
+    #   cal.unsearched_calendars.map { |c| [c.name, c.reason] }
+    #   # => [["Family", :not_stored], ["Work", :switched_off]]
+    #
+    # One that the user switched off isn't listed, as they know that Thunderbird doesn't
+    # show its events.
+    #
+    # @return [Array<Unsearched>] two of the same name and reason are listed once.
+    # @raise [Busy] as {#event_count}.
+    # @raise [ProfileError] as {#event_count}.
+    # @raise [UnsupportedSchema]
+    # @raise [UnreadableDatabase]
+    def unsearched_calendars
+      with_fresh_dbs { |dbs| CalendarRegistry.read(@profile).unsearched(stored(dbs)) }
     end
 
     # @return [Integer, nil] the version of the stores' schema, 23 in
@@ -246,12 +276,12 @@ module ThunderbirdDesktop
       # Only the fetch is guarded — the folding and ranking below run on
       # materialized rows and touch no connection.
       registry = nil
-      rows, stored = with_fresh_dbs do |dbs|
+      rows, unsearched_calendars = with_fresh_dbs do |dbs|
         # After the copies, so that a calendar added meanwhile isn't taken for a removed one.
         registry = CalendarRegistry.read(@profile)
         # One more than asked for, or a long series would hide that there is more.
         [dbs.flat_map { |db| search_db(db, registry, words:, after:, before:, today:, limit: limit + 1) },
-         dbs.flat_map { |db| db.execute('SELECT DISTINCT cal_id FROM cal_events').flatten }]
+         registry.unsearched(stored(dbs))]
       end
       series =
         if ranged
@@ -277,7 +307,7 @@ module ThunderbirdDesktop
       order = after ? 1 : -1
       best = series.sort_by { |h| [-h[:score], order * h[:start].to_i] }.first(limit)
       hits = best.map { |h| Hit.new(**h.except(:score, :phrase, :cal_id, :uid), calendar: registry.name(h[:cal_id])) }
-      Page.new(hits:, more: series.size > limit, unsearched_calendars: registry.unsearched(stored))
+      Page.new(hits:, more: series.size > limit, unsearched_calendars:)
     end
 
     # Full event detail for one event; of a series, for the occurrence the id
@@ -380,6 +410,10 @@ module ThunderbirdDesktop
         @conns[src] = SQLite3::Database.new(snap.path, flags: SQLite3::Constants::Open::READONLY)
       end
     end
+
+    # @param dbs [Array<SQLite3::Database>]
+    # @return [Array<String>] the ids of the calendars with events in a store.
+    def stored(dbs) = dbs.flat_map { |db| db.execute('SELECT DISTINCT cal_id FROM cal_events').flatten }
 
     # Casefold + strip diacritics (NFD-decompose, drop the combining marks),
     # so a folded needle substring-matches a folded haystack accent-blind.

@@ -390,7 +390,9 @@ choice is `disabled` = `true`. Thunderbird writes the string `"true"` when the s
 failed login included, or ICS with a 4xx or 5xx but 404, and when the user rejects a redirect. With the add-on
 missing it writes `true`. Where it means to try again it also sets `auto-enabled`, `"true"` or `true` alike, and
 drops both once it has made the calendar at a start; not after a 410 or a rejected redirect. So `"true"` or
-`auto-enabled` tells its doing from the user's, and a search names such a calendar.
+`auto-enabled` tells its doing from the user's, and a search names such a calendar. Seen on 162.0 and 153.7.0
+ESR (testbed, 2026-12-30): a 403 to CalDAV or ICS, with Offline Support or without, set both to `"true"`; a 401
+changed neither within 17 s, presumably as the login prompt waited.
 
 **Rows of a removed calendar** (the same source): turning Offline Support on or off removes the calendar and adds
 it under a new id. A removed one is out of `prefs.js` at once, while its rows are deleted in the background, where a

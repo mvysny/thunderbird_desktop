@@ -148,7 +148,8 @@ describe ThunderbirdDesktop::Reader do
   it "raises one kind of error when the cache folder can't be written" do
     with_reader do |reader, dir|
       File.write(File.join(dir, 'cache'), 'a file in its place')
-      [-> { reader.mail.search(query: 'x', limit: 1) }, -> { reader.calendar.event_count }].each do |query|
+      [-> { reader.mail.search(query: 'x', limit: 1) }, -> { reader.calendar.event_count },
+       -> { reader.calendar.unsearched_calendars }].each do |query|
         assert_raises(ThunderbirdDesktop::UnreadableDatabase, &query)
       end
     end
