@@ -4,64 +4,52 @@ require 'tmpdir'
 require 'sqlite3'
 
 describe ThunderbirdDesktop::Contacts do
-  US = 1_000_000
-
-  # A fixture exercising the real-data shapes the resolver must survive:
-  # a bracketed Name <addr>, a bare address (name trailing, no brackets), a
-  # literal "undefined" name, a Sent-folder message (the strong signal), a
-  # spoofer who mailed *as* the real contact from a different address, and a
-  # two-recipient cell. Folder indexingPriority 60 == Sent.
-  def make_gloda(dir)
-    path = File.join(dir, 'global-messages-db.sqlite')
-    db = SQLite3::Database.new(path)
-    db.execute_batch(<<~SQL)
-      CREATE TABLE messagesText_content(
-        docid INTEGER PRIMARY KEY, c0body, c1subject, c2attachmentNames, c3author, c4recipients);
-      CREATE TABLE messages(
-        id INTEGER PRIMARY KEY, folderID INTEGER, date INTEGER, headerMessageID TEXT, deleted INTEGER);
-      CREATE TABLE folderLocations(
-        id INTEGER PRIMARY KEY, folderURI TEXT, dirtyStatus INTEGER, name TEXT, indexingPriority INTEGER);
-      CREATE TABLE identities(id INTEGER PRIMARY KEY, contactID INTEGER, kind TEXT, value TEXT);
-      INSERT INTO folderLocations VALUES (1,'imap://x/INBOX',0,'INBOX',50);
-      INSERT INTO folderLocations VALUES (2,'imap://x/Sent',0,'Sent',60);
-      INSERT INTO identities VALUES (1,1,'email','martin@vysny.me');
-      INSERT INTO identities VALUES (2,2,'email','alice@acme.com');
-    SQL
-    text = db.prepare('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)')
-    msg  = db.prepare('INSERT INTO messages VALUES (?,?,?,?,?)')
-    add = lambda do |id, folder, author, recipients|
-      text.execute(id, 'body', 'subj', '', author, recipients)
-      msg.execute(id, folder, 1_600_000_000 * US + id, "<m#{id}@x>", 0)
+  # Yields a FakeProfile to put mail in, and the contacts over it.
+  def with_fake
+    Dir.mktmpdir do |dir|
+      fake = ThunderbirdDesktop::Testing::FakeProfile.new(File.join(dir, 'profile'))
+      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: fake.profile.gloda_path, cache_dir: File.join(dir, 'cache'))
+      yield fake, described_class.new(gloda:)
+    ensure
+      gloda&.close
     end
-
-    # Two received from the real Martin (bracketed + bare forms).
-    add.call(1, 1, 'Martin Vysny <martin@vysny.me> Martin Vyšný', 'me@example.com')
-    add.call(2, 1, 'martin@vysny.me Martin Vyšný', 'me@example.com')
-    # One I *sent* to Martin — the Sent-folder signal (recipient is the contact,
-    # author is me and must NOT surface for a "martin" query).
-    add.call(3, 2, 'me@example.com', 'Martin Vysny <martin@vysny.me>')
-    # A spoofer: mailed *as* "Martin Vysny" from a different address, once.
-    add.call(4, 1, 'Martin Vysny <evil@phish.example>', 'me@example.com')
-    # Bare address, "undefined" name (no brackets).
-    add.call(5, 1, 'support@synergi.so undefined', 'me@example.com')
-    # Two recipients in one cell (domain query should return both).
-    add.call(6, 2, 'me@example.com', 'Alice <alice@acme.com>, Bob <bob@acme.com>')
-
-    [text, msg].each(&:close)
-    db.close
-    path
   end
 
-  # Yields the contacts over the fixture; the underlying Gloda is
-  # closed on the way out.
-  def with_contacts
-    Dir.mktmpdir do |dir|
-      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: make_gloda(dir), cache_dir: File.join(dir, 'cache'))
-      begin
-        yield described_class.new(gloda: gloda)
-      ensure
-        gloda.close
+  # Adds a received mail for each of these author cells, oldest first, where
+  # FakeProfile#mail writes only +Name <address> undefined+.
+  def insert_authors(fake, *authors)
+    SQLite3::Database.new(fake.profile.gloda_path) do |db|
+      db.transaction do
+        inbox = db.get_first_value("SELECT id FROM folderLocations WHERE name = 'Inbox'")
+        authors.each.with_index(1) do |author, second|
+          db.execute('INSERT INTO messages(folderID, date, deleted) VALUES (?,?,0)', [inbox, second * 1_000_000])
+          db.execute('INSERT INTO messagesText_content(docid, c3author, c4recipients) VALUES (?,?,?)',
+                     [db.last_insert_row_id, author, 'me@example.com'])
+        end
       end
+    end
+  end
+
+  # Yields contacts of the shapes real mail has.
+  def with_contacts
+    with_fake do |fake, contacts|
+      # Thunderbird's own value: FakeProfile takes its from the code under test.
+      SQLite3::Database.new(fake.profile.gloda_path) do |db|
+        db.execute("UPDATE folderLocations SET indexingPriority = 60 WHERE name = 'Sent'")
+      end
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      # Two received from the real Martin (bracketed + bare forms).
+      insert_authors(fake, 'Martin Vysny <martin@vysny.me> Martin Vyšný', 'martin@vysny.me Martin Vyšný')
+      # One I *sent* to Martin — the Sent-folder signal (recipient is the contact,
+      # author is me and must NOT surface for a "martin" query).
+      fake.mail(from: me, to: ['Martin Vysny <martin@vysny.me>'], subject: 'subj', folder: 'Sent')
+      # A spoofer: mailed *as* "Martin Vysny" from a different address, more often than he did.
+      4.times { fake.mail(from: 'Martin Vysny <evil@phish.example>', subject: 'subj') }
+      # Bare address, "undefined" name (no brackets).
+      fake.mail(from: 'support@synergi.so', subject: 'subj')
+      # Two recipients in one cell (domain query should return both).
+      fake.mail(from: me, to: ['Alice <alice@acme.com>', 'Bob <bob@acme.com>'], subject: 'subj', folder: 'Sent')
+      yield contacts
     end
   end
 
@@ -93,6 +81,9 @@ describe ThunderbirdDesktop::Contacts do
       cand = contacts.search(query: 'synergi', limit: 10).hits.first
       assert_equal 'support@synergi.so', cand.address
       assert_nil cand.name, 'a literal "undefined" is not a display name'
+    end
+    with_authors('martin@vysny.me Martin Vyšný') do |contacts|
+      assert_equal(['Martin Vyšný'], contacts.search(query: 'martin', limit: 10).hits.map(&:name))
     end
   end
 
@@ -139,35 +130,17 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  it 'cannot answer novelty when no Sent-folder mail is indexed' do
-    Dir.mktmpdir do |dir|
-      path = make_gloda(dir)
-      SQLite3::Database.new(path) { |db| db.execute('UPDATE folderLocations SET indexingPriority = 50') }
-      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: path, cache_dir: File.join(dir, 'cache'))
-      begin
-        assert_nil described_class.new(gloda: gloda).domains_sent_to(%w[vysny.me])
-      ensure
-        gloda.close
-      end
+  # Yields the contacts over mail with these author cells, oldest first.
+  def with_authors(*authors)
+    with_fake do |fake, contacts|
+      insert_authors(fake, *authors)
+      yield contacts
     end
   end
 
-  # Yields a resolver over these author cells, oldest first.
-  def with_authors(*authors)
-    Dir.mktmpdir do |dir|
-      path = make_gloda(dir)
-      db = SQLite3::Database.new(path)
-      db.execute_batch('DELETE FROM messages; DELETE FROM messagesText_content')
-      db.transaction do
-        authors.each.with_index(1) do |author, id|
-          db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)', [id, 'b', 's', '', author, 'me@x.org'])
-          db.execute('INSERT INTO messages VALUES (?,1,?,?,0)', [id, id * US, "<m#{id}@x>"])
-        end
-      end
-      db.close
-      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: path, cache_dir: File.join(dir, 'cache'))
-      yield described_class.new(gloda:)
-      gloda.close
+  it 'cannot answer novelty when no Sent-folder mail is indexed' do
+    with_authors('Martin Vysny <martin@vysny.me>') do |contacts|
+      assert_nil contacts.domains_sent_to(%w[vysny.me])
     end
   end
 
