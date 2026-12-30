@@ -40,7 +40,7 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 
 ## Module map
 
-- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things. `Reader` reads, through `Mailbox` (over `Gloda::Mail`, `MailFolder`, `MessageStore`, `Reply`), `Contacts` and `Calendar`; `DatabaseSnapshot` copies for them. `Drafts` opens what `MailtoUri`, `ReplyDraft` and `IcsEvent` build, through `Outbox` and `Launcher`. `Testing::FakeProfile` writes a profile for tests, ours and other programs'; never eager-loaded.
+- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things. `Reader` reads, through `Mailbox` (over `Gloda::Mail`, `MailFolder`, `MessageStore`, `Reply`), `Contacts` and `Calendar`; `DatabaseSnapshot` copies for them. `Drafts` opens what `MailtoUri`, `ReplyDraft` and `IcsEvent` build, through `Outbox` and `Launcher`. `Testing::FakeProfile` writes a profile and `Testing::FakeDrafts` records drafts, for tests, ours and other programs'; never eager-loaded.
 - `spec/thunderbird_desktop/` — on fixtures; needs no Thunderbird.
 - `spec/live/` — against this machine's Thunderbird; `mail/` is the mailbox of `mailbox_spec.rb`.
 - `dev/testbed.rb` — `Testbed`, for the live specs only: has a real Thunderbird download and index a mailbox. We write only its input, never its stores.

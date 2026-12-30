@@ -3532,18 +3532,188 @@ module ThunderbirdDesktop
     def initialize: (String database, String detail) -> void
   end
 
-  # One of Thunderbird's databases couldn't be copied or queried, whatever its
-  # version ({UnsupportedSchema}): it is damaged, the disk is full, or the cache
-  # folder can't be written.
-  class UnreadableDatabase < ThunderbirdDesktop::Error
-    # _@param_ `database` — which one, e.g. +"mail index"+.
-    # 
-    # _@param_ `cause`
-    def initialize: (String database, (SQLite3::Exception | SystemCallError) cause) -> void
-  end
-
   # For the tests of a program that uses this gem.
   module Testing
+    # Stands in for {Drafts} in a test, and keeps what would have opened in
+    # Thunderbird:
+    # 
+    #   drafts = ThunderbirdDesktop::Testing::FakeDrafts.new
+    #   MyApp.new(reader:, drafts:).answer(id)
+    #   drafts.opened.map(&:class)  # => [FakeDrafts::OpenedReply]
+    #   drafts.opened.last.to       # => ["mira@lumo.example"]
+    # 
+    # It starts nothing and writes no file, but builds each draft as {Drafts} does,
+    # so a value of the wrong type raises here too.
+    # 
+    # For the error of a computer without Thunderbird, take the real one:
+    # 
+    #   Drafts.new(profile:, outbox: 'test', launcher: Launcher.new(thunderbird_bin: 'no-such-program'))
+    class FakeDrafts
+      def initialize: () -> void
+
+      # _@param_ `to` — this and the rest as {Drafts#mail}.
+      # 
+      # _@param_ `cc`
+      # 
+      # _@param_ `bcc`
+      # 
+      # _@param_ `subject`
+      # 
+      # _@param_ `body`
+      def mail: (
+                  ?to: ::Array[String],
+                  ?cc: ::Array[String],
+                  ?bcc: ::Array[String],
+                  ?subject: String?,
+                  ?body: String?
+                ) -> void
+
+      # _@param_ `reply` — this and the rest as {Drafts#reply}.
+      # 
+      # _@param_ `body`
+      # 
+      # _@param_ `from`
+      # 
+      # _@param_ `to`
+      # 
+      # _@param_ `cc`
+      # 
+      # _@param_ `subject`
+      def reply: (
+                   Reply reply,
+                   body: String,
+                   ?from: Accounts::Identity?,
+                   ?to: ::Array[String],
+                   ?cc: ::Array[String],
+                   ?subject: String?
+                 ) -> void
+
+      # _@param_ `title` — this and the rest as {Drafts#event}.
+      # 
+      # _@param_ `start`
+      # 
+      # _@param_ `finish`
+      # 
+      # _@param_ `all_day`
+      # 
+      # _@param_ `location`
+      # 
+      # _@param_ `description`
+      def event: (
+                   title: String,
+                   start: Time,
+                   ?finish: Time?,
+                   ?all_day: bool,
+                   ?location: String?,
+                   ?description: String?
+                 ) -> void
+
+      # Does nothing: there are no files to delete.
+      def close: () -> void
+
+      # _@param_ `draft`
+      def record: ((OpenedMail | OpenedReply | OpenedEvent) draft) -> void
+
+      # _@return_ — oldest first; {#close} keeps them.
+      attr_reader opened: ::Array[(OpenedMail | OpenedReply | OpenedEvent)]
+
+      # What {Drafts#mail} was called with.
+      # 
+      # @!attribute [r] to
+      #   @return [Array<String>]
+      # @!attribute [r] cc
+      #   @return [Array<String>]
+      # @!attribute [r] bcc
+      #   @return [Array<String>]
+      # @!attribute [r] subject
+      #   @return [String, nil]
+      # @!attribute [r] body
+      #   @return [String, nil]
+      class OpenedMail < ::Data
+        def self.new: (to: ::Array[String], cc: ::Array[String], bcc: ::Array[String], subject: String?, body: String?) -> instance
+                    | (::Array[String] to, ::Array[String] cc, ::Array[String] bcc, String? subject, String? body) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
+        attr_reader to: ::Array[String]
+
+        attr_reader cc: ::Array[String]
+
+        attr_reader bcc: ::Array[String]
+
+        attr_reader subject: String?
+
+        attr_reader body: String?
+      end
+
+      # What {Drafts#reply} was called with, and what it took from the {Reply}.
+      # 
+      # @!attribute [r] from
+      #   @return [Accounts::Identity, nil]
+      # @!attribute [r] to
+      #   @return [Array<String>]
+      # @!attribute [r] cc
+      #   @return [Array<String>]
+      # @!attribute [r] subject
+      #   @return [String, nil]
+      # @!attribute [r] thread
+      #   @return [Array<String>] {Reply#thread}
+      # @!attribute [r] body
+      #   @return [String]
+      class OpenedReply < ::Data
+        def self.new: (from: Accounts::Identity?, to: ::Array[String], cc: ::Array[String], subject: String?, thread: ::Array[String], body: String) -> instance
+                    | (Accounts::Identity? from, ::Array[String] to, ::Array[String] cc, String? subject, ::Array[String] thread, String body) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
+        attr_reader from: Accounts::Identity?
+
+        attr_reader to: ::Array[String]
+
+        attr_reader cc: ::Array[String]
+
+        attr_reader subject: String?
+
+        # _@return_ — {Reply#thread}
+        attr_reader thread: ::Array[String]
+
+        attr_reader body: String
+      end
+
+      # What {Drafts#event} was called with.
+      # 
+      # @!attribute [r] title
+      #   @return [String]
+      # @!attribute [r] start
+      #   @return [Time]
+      # @!attribute [r] finish
+      #   @return [Time, nil]
+      # @!attribute [r] all_day
+      #   @return [Boolean]
+      # @!attribute [r] location
+      #   @return [String, nil]
+      # @!attribute [r] description
+      #   @return [String, nil]
+      class OpenedEvent < ::Data
+        def self.new: (title: String, start: Time, finish: Time?, all_day: bool, location: String?, description: String?) -> instance
+                    | (String title, Time start, Time? finish, bool all_day, String? location, String? description) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
+        attr_reader title: String
+
+        attr_reader start: Time
+
+        attr_reader finish: Time?
+
+        attr_reader all_day: bool
+
+        attr_reader location: String?
+
+        attr_reader description: String?
+      end
+    end
+
     # A small Thunderbird profile, for the tests of a program that uses this gem.
     # The real {Reader} opens it, so it searches, sorts and fails as it does on a
     # real one; no Thunderbird is needed:
@@ -3809,6 +3979,16 @@ module ThunderbirdDesktop
       # _@return_ — what {ThunderbirdDesktop.open} and {Drafts} take.
       attr_reader profile: Profile
     end
+  end
+
+  # One of Thunderbird's databases couldn't be copied or queried, whatever its
+  # version ({UnsupportedSchema}): it is damaged, the disk is full, or the cache
+  # folder can't be written.
+  class UnreadableDatabase < ThunderbirdDesktop::Error
+    # _@param_ `database` — which one, e.g. +"mail index"+.
+    # 
+    # _@param_ `cause`
+    def initialize: (String database, (SQLite3::Exception | SystemCallError) cause) -> void
   end
 
   # The attachment is listed, but its content isn't there to read.

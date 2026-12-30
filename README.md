@@ -111,8 +111,7 @@ reader.health # what there is to read: the mail index, how much is in it, whethe
 
 ### Test your own program
 
-Without a Thunderbird: a made-up profile, which the real reader opens. Any mail or event added later is seen by
-the next query.
+Without a Thunderbird: a made-up profile, which the real reader opens, and drafts that open nothing.
 
 ```ruby
 dir = Dir.mktmpdir # delete it after the test
@@ -121,6 +120,10 @@ profile = ThunderbirdDesktop::Testing::FakeProfile.create("#{dir}/profile") do |
   fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY')
 end
 reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{dir}/cache")
+
+drafts = ThunderbirdDesktop::Testing::FakeDrafts.new
+drafts.mail(to: ['mira@lumo.example'], subject: 'Paid') # what your program does
+drafts.opened.last.to # => ["mira@lumo.example"]
 ```
 
 ### What is public
