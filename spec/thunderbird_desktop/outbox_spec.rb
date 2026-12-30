@@ -12,8 +12,9 @@ describe ThunderbirdDesktop::Outbox do
     assert_equal '/home/x/p/my-outbox', dir('/home/x/p', :override)
     assert_equal '/home/x/.config/thunderbird/p/my-outbox', dir('/home/x/.config/thunderbird/p', :xdg)
     # The snap can't read a hidden folder of the home, but always its own.
-    assert_equal File.join(File.dirname(ThunderbirdDesktop::Profile::SNAP_ROOT), 'my-outbox'),
-                 dir('/home/x/snap/thunderbird/common/.thunderbird/p', :snap)
+    common = File.join(File.dirname(ThunderbirdDesktop::Profile::SNAP_ROOT), 'my-outbox')
+    assert_equal common, dir('/home/x/snap/thunderbird/common/.thunderbird/p', :snap)
+    assert_equal common, dir('/home/x/snap/thunderbird/current/.config/thunderbird/p', :snap_xdg)
   end
 
   it 'writes nothing until a draft is staged, and deletes only its own on close' do

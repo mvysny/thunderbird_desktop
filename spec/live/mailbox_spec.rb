@@ -6,7 +6,10 @@ require_relative '../../dev/testbed'
 
 # Mail that this machine's own Thunderbird downloaded and indexed, read while it
 # still runs. The mail is in mail/*.eml.
-describe 'a mailbox the installed Thunderbird wrote' do
+#
+# Not on a snap, which has a /tmp of its own and so can't open the profile there.
+describe 'a mailbox the installed Thunderbird wrote',
+         skip: LiveThunderbird::SNAP && "a snap can't open a profile in /tmp" do
   before(:context) do
     @home = Dir.mktmpdir('thunderbird-live-')
     inbox = %w[invoice lunch lunch-reply].map { File.binread("#{__dir__}/mail/#{_1}.eml") }

@@ -37,7 +37,7 @@ module ThunderbirdDesktop
     # @param name [String] the folder's name, which should say whose it is.
     # @return [Outbox]
     def initialize(profile:, name:)
-      base = profile.variant == :snap ? File.dirname(Profile::SNAP_ROOT) : profile.dir
+      base = profile.snap? ? File.dirname(Profile::SNAP_ROOT) : profile.dir
       @dir = File.join(base, name)
       @staged = []
       @lock = Mutex.new
