@@ -111,9 +111,10 @@ module ThunderbirdDesktop
     #   @return [Symbol] +:not_stored+ when Thunderbird keeps its events in memory only,
     #     until the user turns on its Offline Support. An add-on's calendar that is always
     #     on disk can be listed so too, while it has no events. +:switched_off+ when
-    #     Thunderbird switched it off by itself: after a failed login, or without its
-    #     add-on. Only Thunderbird can switch the latter on, and does once the add-on is
-    #     back. Either can turn +:not_stored+ once on, if its events aren't on disk
+    #     Thunderbird switched it off by itself, for example after a failed login or
+    #     another error from its server, or without its add-on. Only Thunderbird can
+    #     switch the latter on, and does once the add-on is back. Either can turn
+    #     +:not_stored+ once on, if its events aren't on disk
     class Unsearched < Data.define(:name, :reason)
     end
 
