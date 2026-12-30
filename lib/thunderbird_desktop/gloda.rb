@@ -71,6 +71,8 @@ module ThunderbirdDesktop
     PART_CAP = 20 * 1024
 
     # A literal +undefined+ right after an address, closing +>+ or bare.
+    #
+    # @return [Regexp]
     UNDEFINED_AFTER_ADDRESS = /(>|@[^\s<>,;"']+) undefined\b/
 
     # Removes the literal +undefined+ Gloda writes after every address in

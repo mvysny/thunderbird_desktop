@@ -52,7 +52,8 @@ describe ThunderbirdDesktop::ReplyDraft do
 
   describe '.quote' do
     it 'attributes and prefixes every line, an empty one with a bare >' do
-      quote = described_class.quote(text: "Hi Alex,\n\nThursday?  \n", author: "Mira\nKoskinen", date: Time.new(2026, 11, 22, 14, 10))
+      quote = described_class.quote(text: "Hi Alex,\n\nThursday?  \n", author: "Mira\nKoskinen",
+                                    date: Time.new(2026, 11, 22, 14, 10))
       assert_equal "On 2026-11-22 14:10, Mira Koskinen wrote:\n> Hi Alex,\n>\n> Thursday?", quote
     end
 

@@ -131,7 +131,8 @@ describe ThunderbirdDesktop::Mailbox do
       JS
       FileUtils.mkdir_p(File.join(dir, 'ImapMail', 'imap.example.com'))
       File.binwrite(File.join(dir, 'ImapMail', 'imap.example.com', 'INBOX'), stored_message) if stored
-      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'), cache_dir: File.join(dir, 'c'))
+      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'),
+                                            cache_dir: File.join(dir, 'c'))
       yield described_class.new(backend: ThunderbirdDesktop::Gloda::Mail.new(gloda:),
                                 profile: ThunderbirdDesktop::Profile.new(dir:, variant: :override))
     ensure
@@ -200,10 +201,10 @@ describe ThunderbirdDesktop::Mailbox do
       with_mailbox do |mailbox|
         forward = mailbox.attachment('att@x', '4')
         assert_equal 'Hakemus', ThunderbirdDesktop::ForwardedMail.parse(forward.bytes).mail.subject
-        assert_equal ['4.1', 'references.txt', 'Ask Mira at Lumo.'],
-                     mailbox.attachment('att@x', '4.1').then { [_1.handle, _1.name, _1.bytes.strip] }
-        assert_equal ['4.2.1', 'portfolio.txt', 'Two shop sites.'],
-                     mailbox.attachment('att@x', '4.2.1').then { [_1.handle, _1.name, _1.bytes.strip] }
+        assert_equal(['4.1', 'references.txt', 'Ask Mira at Lumo.'],
+                     mailbox.attachment('att@x', '4.1').then { [_1.handle, _1.name, _1.bytes.strip] })
+        assert_equal(['4.2.1', 'portfolio.txt', 'Two shop sites.'],
+                     mailbox.attachment('att@x', '4.2.1').then { [_1.handle, _1.name, _1.bytes.strip] })
       end
     end
 
@@ -220,16 +221,16 @@ describe ThunderbirdDesktop::Mailbox do
     it 'answers a wrong number with those there are' do
       with_mailbox do |mailbox|
         missing = ->(handle, id: 'att@x') { assert_raises(ThunderbirdDesktop::NoSuchAttachment) { mailbox.attachment(id, handle) } }
-        error = missing.('9')
+        error = missing.call('9')
         assert_nil error.within
         assert_equal infos.map(&:first), error.attachments.map(&:name)
-        error = missing.('4.9')
+        error = missing.call('4.9')
         assert_equal '4', error.within
         assert_equal %w[references.txt Earlier.eml], error.attachments.map(&:name)
-        error = missing.('1.1')
+        error = missing.call('1.1')
         assert_equal ['1', []], [error.within, error.attachments]
         assert_match(/attachment 1 is not a forwarded email/, error.message)
-        assert_match(/has no attachments/, missing.('1', id: 'bare@x').message)
+        assert_match(/has no attachments/, missing.call('1', id: 'bare@x').message)
         ['first', '0', '1.', '1.0', "1\n", ''].each do |handle|
           assert_raises(ArgumentError, handle) { mailbox.attachment('att@x', handle) }
         end

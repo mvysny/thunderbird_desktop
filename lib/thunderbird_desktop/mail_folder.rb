@@ -14,18 +14,6 @@ module ThunderbirdDesktop
   # {#named?} accepts +path+ and every name in +also+, so what a listing or a
   # search result shows can be passed back.
   #
-  # * +uri+ — +String+, Gloda's +folderURI+.
-  # * +account+ — +String+, as Thunderbird's folder pane names it.
-  # * +path+ — +String+, see {.path_of}.
-  # * +also+ — +Array<String>+, its other names: its role in any language
-  #   (+"sent"+, +"trash"+; an inbox's path is its role already), then
-  #   Gloda's own name for it.
-  # * +role+ — +:inbox+, +:sent+, +:trash+ or +nil+. Not junk: nothing in Gloda
-  #   says which folder that is.
-  # * +messages+ — +Integer+, how many a search can return, copies in other
-  #   folders not deduped.
-  # * +searched+ — +Boolean+, false when Thunderbird keeps it out of Gloda.
-  #
   # == Implementation details
   #
   # Gloda's name is only an extra one, never what is shown first: it is the
@@ -35,7 +23,26 @@ module ThunderbirdDesktop
   #
   # Sent goes by +prefs.js+ as well as by Gloda's priority, which a Sent
   # folder the user took out of the index has lost.
-  MailFolder = Data.define(:uri, :account, :path, :also, :role, :messages, :searched) do
+  #
+  # @!attribute [r] uri
+  #   @return [String] Gloda's +folderURI+
+  # @!attribute [r] account
+  #   @return [String] as Thunderbird's folder pane names it
+  # @!attribute [r] path
+  #   @return [String] see {.path_of}
+  # @!attribute [r] also
+  #   @return [Array<String>] its other names: its role in any language
+  #     (+"sent"+, +"trash"+; an inbox's path is its role already), then
+  #     Gloda's own name for it
+  # @!attribute [r] role
+  #   @return [Symbol, nil] +:inbox+, +:sent+, +:trash+ or +nil+. Not junk:
+  #     nothing in Gloda says which folder that is
+  # @!attribute [r] messages
+  #   @return [Integer] how many a search can return, copies in other folders
+  #     not deduped
+  # @!attribute [r] searched
+  #   @return [Boolean] false when Thunderbird keeps it out of Gloda
+  class MailFolder < Data.define(:uri, :account, :path, :also, :role, :messages, :searched)
     # Every folder Gloda knows, by account, in the order Thunderbird first
     # indexed them.
     #
@@ -75,6 +82,7 @@ module ThunderbirdDesktop
       uri.start_with?('imap:') ? decode_utf7(path) : path
     end
 
+    # @param uri [String]
     # @return [String] the path, not yet decoded from IMAP's own encoding.
     def self.raw_path(uri) = Accounts.decode_uri(uri[%r{\A\w+://[^/]*/(.+)\z}m, 1] || uri)
     private_class_method :raw_path
@@ -83,6 +91,7 @@ module ThunderbirdDesktop
     # folders in UTF-8 may have a bare "&" there, so what doesn't decode
     # stays as it is.
     #
+    # @param text [String]
     # @return [String]
     def self.decode_utf7(text)
       text.gsub(/&([A-Za-z0-9+,]*)-/) do |raw|
@@ -98,6 +107,8 @@ module ThunderbirdDesktop
     end
     private_class_method :decode_utf7
 
+    # @param uri [String]
+    # @param accounts [Accounts]
     # @return [String] for an account no longer in +prefs.js+, its login.
     def self.account_of(uri, accounts)
       server = accounts.server_for(uri)
@@ -106,6 +117,10 @@ module ThunderbirdDesktop
     end
     private_class_method :account_of
 
+    # @param uri [String]
+    # @param path [String]
+    # @param role [Symbol, nil]
+    # @param rows [Array<Gloda::Mail::FolderRow>] those of +uri+.
     # @return [Array<String>] without those that only repeat the path, or
     #   its last part, or spell that part in IMAP's encoding, as Gloda
     #   sometimes does.
@@ -115,9 +130,11 @@ module ThunderbirdDesktop
     end
     private_class_method :other_names
 
+    # @param path [String]
     # @return [String]
     def self.leaf(path) = path.split('/').last || path
 
+    # @param name [String]
     # @return [String] +name+ as names are compared: SQLite's own +NOCASE+
     #   would know only ASCII.
     def self.fold(name) = name.unicode_normalize(:nfc).downcase(:fold)

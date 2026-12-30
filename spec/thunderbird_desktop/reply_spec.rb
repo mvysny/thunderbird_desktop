@@ -37,10 +37,13 @@ describe ThunderbirdDesktop::Reply do
       File.write(File.join(dir, 'prefs.js'), prefs)
       store = File.join(dir, 'ImapMail', folder == work ? 'imap.example.com' : 'imap.example-1.com')
       FileUtils.mkdir_p(store)
-      stored = "From - x\nX-Mozilla-Status: 0001\nMessage-ID: <#{id}>\n#{headers}\nFrom: body@x.example\n".gsub("\n", "\r\n")
+      stored = "From - x\nX-Mozilla-Status: 0001\nMessage-ID: <#{id}>\n#{headers}\nFrom: body@x.example\n"
+      stored = stored.gsub("\n", "\r\n")
       File.binwrite(File.join(store, 'INBOX'), headers ? stored : '')
-      message = ThunderbirdDesktop::Gloda::Mail::Message.new(id:, date: nil, from: nil, to: nil, subject:, folder: 'INBOX',
-                                                             folder_uris: [folder], attachments: [], body: '', downloaded:)
+      message = ThunderbirdDesktop::Gloda::Mail::Message.new(
+        id:, date: nil, from: nil, to: nil, subject:, folder: 'INBOX', folder_uris: [folder], attachments: [], body: '',
+        downloaded:
+      )
       backend = Object.new
       backend.define_singleton_method(:read) { |wanted| message if wanted == id }
       profile = ThunderbirdDesktop::Profile.new(dir:, variant: :override)

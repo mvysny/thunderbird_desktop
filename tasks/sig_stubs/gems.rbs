@@ -1,0 +1,24 @@
+# The classes of other gems that sig/thunderbird_desktop.rbs names, for `rake sig:validate` only.
+# Not shipped: a user's come from gem_rbs_collection.
+module SQLite3
+  class Database
+  end
+end
+module Mail
+  class Message
+  end
+  class Part < Message
+  end
+end
+module IceCube
+  class Rule
+  end
+end
+module TZInfo
+  class Timezone
+  end
+end
+module Zeitwerk
+  class Loader
+  end
+end

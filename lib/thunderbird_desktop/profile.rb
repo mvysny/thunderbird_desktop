@@ -244,9 +244,7 @@ module ThunderbirdDesktop
     # @raise [ProfileError] if it isn't a directory.
     def self.from_override(profile_dir)
       dir = File.expand_path(profile_dir)
-      unless File.directory?(dir)
-        raise ProfileError, "profile_dir #{dir.inspect} is not a directory."
-      end
+      raise ProfileError, "profile_dir #{dir.inspect} is not a directory." unless File.directory?(dir)
 
       new(dir: dir, variant: :override)
     end

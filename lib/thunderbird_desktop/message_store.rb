@@ -170,15 +170,15 @@ module ThunderbirdDesktop
     # Reads with +pread+, so the scan's own file position is untouched should
     # this copy turn out expunged.
     #
-    # @param f [File] the open mbox.
+    # @param mbox [File] open.
     # @param offset [Integer] where the message's +From - + line starts.
     # @return [String] the message, without that line, up to the next one.
     # @raise [Error] past {MAX_MESSAGE_BYTES}.
-    def message_at(f, offset)
+    def message_at(mbox, offset)
       out = +''.b
       loop do
         chunk = begin
-          f.pread(CHUNK, offset + out.bytesize)
+          mbox.pread(CHUNK, offset + out.bytesize)
         rescue EOFError
           break
         end

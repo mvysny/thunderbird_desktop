@@ -12,5 +12,5 @@ module ThunderbirdDesktop
   #   @return [String] lowercased, and only the sender's claim.
   # @!attribute [r] bytes
   #   @return [String] decoded: UTF-8 for a text part, binary otherwise.
-  Attachment = Data.define(:handle, :name, :content_type, :bytes)
+  class Attachment < Data.define(:handle, :name, :content_type, :bytes); end
 end

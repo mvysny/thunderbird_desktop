@@ -93,7 +93,7 @@ describe ThunderbirdDesktop::Gloda::Mail do
   it 'dedups Gmail label duplicates by Message-ID' do
     with_mail do |mail|
       hits = mail.search(query: 'invoice', limit: 10)
-      ids = hits.map { |h| h.id }
+      ids = hits.map(&:id)
       assert_equal 1, ids.count('<a@x>'), 'the All-Mail duplicate is collapsed'
       assert_includes ids, 'gloda:5', 'header-less message gets a gloda: handle'
     end
@@ -105,7 +105,7 @@ describe ThunderbirdDesktop::Gloda::Mail do
       # shorter document, outranks the other.
       hits = mail.search(query: 'quarterly', limit: 10)
 
-      assert_equal ['<e@x>'], hits.map { |h| h.id }
+      assert_equal(['<e@x>'], hits.map(&:id))
       assert_equal '[Gmail]/All Mail', hits.first.folder
       assert_includes hits.first.snippet, 'attached'
 
@@ -117,7 +117,7 @@ describe ThunderbirdDesktop::Gloda::Mail do
 
   it 'ORs query words (recall-first): any word can match' do
     with_mail do |mail|
-      ids = mail.search(query: 'invoice lunch', limit: 10).map { |h| h.id }
+      ids = mail.search(query: 'invoice lunch', limit: 10).map(&:id)
       assert_includes ids, '<a@x>'
       assert_includes ids, '<b@x>', 'a message matching only the second word still appears'
     end
@@ -139,11 +139,11 @@ describe ThunderbirdDesktop::Gloda::Mail do
 
   it 'applies structured filters' do
     with_mail do |mail|
-      assert_equal ['<b@x>'], mail.search(query: 'lunch', limit: 10, from: 'bob').map { |h| h.id }
+      assert_equal(['<b@x>'], mail.search(query: 'lunch', limit: 10, from: 'bob').map(&:id))
       # date filter: only the D4 invoice survives after: D2
-      assert_equal ['gloda:5'], mail.search(query: 'invoice', limit: 10, after: D2).map { |h| h.id }
+      assert_equal(['gloda:5'], mail.search(query: 'invoice', limit: 10, after: D2).map(&:id))
       # folder filter narrows to the All-Mail copy
-      folders = mail.search(query: 'invoice', limit: 10, folder_uris: ['imap://me@x/[Gmail]/All Mail']).map { |h| h.folder }
+      folders = mail.search(query: 'invoice', limit: 10, folder_uris: ['imap://me@x/[Gmail]/All Mail']).map(&:folder)
       assert_equal ['[Gmail]/All Mail'], folders
     end
   end
@@ -153,12 +153,13 @@ describe ThunderbirdDesktop::Gloda::Mail do
       db = SQLite3::Database.new(File.join(dir, 'global-messages-db.sqlite'))
       [['100% off', 'a_b@x.example'], ['1000 off', 'axb@x.example'], ['ÁRVÍZ', 'MÄKINEN <m@x.example>']]
         .each_with_index do |(subject, author), i|
-          db.execute("INSERT INTO messagesText_content VALUES (?,'',?,'',?,'ŽOFIA <z@x.example>')", [20 + i, subject, author])
+          db.execute("INSERT INTO messagesText_content VALUES (?,'',?,'',?,'ŽOFIA <z@x.example>')",
+                     [20 + i, subject, author])
           db.execute('INSERT INTO messages VALUES (?,1,1,?,0,NULL)', [20 + i, "n#{i}@x"])
         end
       db.close
       gloda = Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'), cache_dir: File.join(dir, 'cache2'))
-      ids = ->(**filter) { GlodaMail.new(gloda:).search(query: '', limit: 10, **filter).map { |h| h.id }.sort }
+      ids = ->(**filter) { GlodaMail.new(gloda:).search(query: '', limit: 10, **filter).map(&:id).sort }
       assert_equal ['n0@x'], ids[from: 'A_B@']
       assert_equal ['n0@x'], ids[subject: '100%']
       assert_equal ['n2@x'], ids[from: 'mäkinen', subject: 'árvíz']
@@ -228,7 +229,8 @@ describe ThunderbirdDesktop::Gloda::Mail do
 
   it 'counts what the index holds, without the deleted' do
     with_mail do |mail|
-      assert_equal GlodaMail::Stats.new(messages: 7, downloaded: 5, folders: 2, never_indexed: 0, newest: D4), mail.stats
+      assert_equal GlodaMail::Stats.new(messages: 7, downloaded: 5, folders: 2, never_indexed: 0, newest: D4),
+                   mail.stats
     end
   end
 

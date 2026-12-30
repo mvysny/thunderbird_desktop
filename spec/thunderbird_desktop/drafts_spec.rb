@@ -9,7 +9,8 @@ describe ThunderbirdDesktop::Drafts do
       launched = []
       launcher = Object.new
       launcher.define_singleton_method(:launch) { |arg| launched << arg }
-      drafts = described_class.new(profile: ThunderbirdDesktop::Profile.new(dir:, variant: :apt), outbox: 'my-outbox', launcher:)
+      drafts = described_class.new(profile: ThunderbirdDesktop::Profile.new(dir:, variant: :apt), outbox: 'my-outbox',
+                                   launcher:)
       yield drafts, launched, dir
     end
   end
@@ -30,14 +31,14 @@ describe ThunderbirdDesktop::Drafts do
       drafts.event(title: 'Planning', start: Time.utc(2026, 11, 26, 10))
 
       assert_equal [File.join(dir, 'my-outbox')], launched.map { File.dirname(_1) }.uniq
-      assert_equal %w[.eml .ics], launched.map { File.extname(_1) }
+      assert_equal(%w[.eml .ics], launched.map { File.extname(_1) })
       reply = Mail.new(File.binread(launched.first))
       assert_equal [['me@x.example'], ['a@x.example'], '1@x.example', 'Yes.'],
                    [reply.from, reply.to, reply.in_reply_to, reply.body.decoded]
       assert_includes File.read(launched.last), "SUMMARY:Planning\r\nEND:VEVENT"
 
       drafts.close
-      assert_empty launched.select { File.exist?(_1) }
+      assert_empty(launched.select { File.exist?(_1) })
     end
   end
 end

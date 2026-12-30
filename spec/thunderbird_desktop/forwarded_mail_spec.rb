@@ -124,7 +124,8 @@ describe ThunderbirdDesktop::ForwardedMail do
     MIME
 
     assert_equal ['Part 1.2', 'statement.csv', 'notes.txt', 'Part 1.5'], listed(tree)
-    assert_equal ['your statement', 'Do not reply.'], described_class.parse(mail(tree)).body_parts.map { _1.decoded.strip }
+    body_parts = described_class.parse(mail(tree)).body_parts
+    assert_equal(['your statement', 'Do not reply.'], body_parts.map { _1.decoded.strip })
   end
 
   it "doesn't list an invitation's unnamed text/calendar alternative" do

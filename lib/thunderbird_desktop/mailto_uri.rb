@@ -21,7 +21,9 @@ module ThunderbirdDesktop
     # newlines, and every non-ASCII byte — is percent-encoded. +@+ stays literal
     # so an address reads as +a@x.com+ (the confirmed-working shape), not
     # +a%40x.com+. Matched byte-wise (+/n+) so a multibyte body encodes cleanly.
-    UNRESERVED = %r{[^A-Za-z0-9\-._~@]}n
+    #
+    # @return [Regexp]
+    UNRESERVED = /[^A-Za-z0-9\-._~@]/n
 
     # @param to [Array<String>] validated recipient addresses (may be empty —
     #   the human then types the recipient in the opened window).

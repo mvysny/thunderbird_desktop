@@ -39,7 +39,9 @@ module ThunderbirdDesktop
     # @!attribute [r] schemas
     #   @return [Hash{Symbol => Integer, nil}] the versions of the +:mail+ and
     #     +:calendar+ stores, 30 and 23 in Thunderbird 162; +nil+ without a store
-    Health = Data.define(:profile, :thunderbird_version, :search_setting, :index, :messages, :newest, :events, :schemas)
+    class Health < Data.define(:profile, :thunderbird_version, :search_setting, :index, :messages, :newest, :events,
+                               :schemas)
+    end
 
     # @return [Mailbox]
     attr_reader :mail

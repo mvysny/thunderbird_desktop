@@ -73,7 +73,8 @@ describe ThunderbirdDesktop::Accounts do
   end
 
   it 'knows the folder an identity files its sent mail in, however its URI is escaped' do
-    accounts(%(#{prefs}user_pref("mail.identity.id1.fcc_folder", "imap://alex%40novak.example@imap.example.com/Sent%20Mail");\n)) do |a|
+    sent = 'imap://alex%40novak.example@imap.example.com/Sent%20Mail'
+    accounts(%(#{prefs}user_pref("mail.identity.id1.fcc_folder", "#{sent}");\n)) do |a|
       assert a.sent?('imap://alex%40novak.example@imap.example.com/Sent Mail')
       refute a.sent?(work)
       refute a.sent?('imap://alex.novak%40kotiposti.example@imap.example.com/Sent Mail')

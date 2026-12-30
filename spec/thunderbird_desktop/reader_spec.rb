@@ -41,7 +41,8 @@ describe ThunderbirdDesktop::Reader do
       INSERT INTO folderLocations VALUES (1,'imap://me@x/INBOX',0,'INBOX',50);
     SQL
     messages.times do |i|
-      db.execute("INSERT INTO messagesText_content VALUES (?,'Hello','Plans','','Jon <jon@x.example>','me@example.com')", [i + 1])
+      db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
+                 [i + 1, 'Hello', 'Plans', '', 'Jon <jon@x.example>', 'me@example.com'])
       db.execute('INSERT INTO messages VALUES (?,1,?,?,0,NULL)', [i + 1, (1_600_000_000 + i) * 1_000_000, "m#{i}@x"])
     end
     db.close
@@ -81,7 +82,10 @@ describe ThunderbirdDesktop::Reader do
   end
 
   it 'tells an empty index from none' do
-    with_reader(messages: 0) { |reader, _| assert_equal [:empty, 0, nil], reader.health.then { [_1.index, _1.messages, _1.newest] } }
+    with_reader(messages: 0) do |reader, _|
+      health = reader.health
+      assert_equal [:empty, 0, nil], [health.index, health.messages, health.newest]
+    end
     with_reader(messages: nil, calendar: false) do |reader, _|
       health = reader.health
       assert_equal [:absent, 0, nil, 0, { mail: nil, calendar: nil }],
@@ -97,9 +101,9 @@ describe ThunderbirdDesktop::Reader do
       assert_equal ['jon@x.example'], reader.contacts.resolve('jon', limit: 5).map(&:address)
       assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).map(&:title)
       copies = -> { Dir.glob(File.join(dir, 'cache', '**', '*.sqlite')) }
-      assert_equal 2, copies.().size
+      assert_equal 2, copies.call.size
       reader.close
-      assert_empty copies.()
+      assert_empty copies.call
       reader.close
       assert_equal 2, reader.health.messages, 'takes new copies if asked again'
     end
@@ -107,7 +111,8 @@ describe ThunderbirdDesktop::Reader do
 
   it "names the user's addresses for a folder" do
     with_reader do |reader, _|
-      assert_equal %w[me@example.com sales@example.com], reader.identities_for(['imap://me@x/INBOX', 'imap://me@x/Sent']).map(&:email)
+      assert_equal %w[me@example.com sales@example.com],
+                   reader.identities_for(['imap://me@x/INBOX', 'imap://me@x/Sent']).map(&:email)
       assert_empty reader.identities_for(['imap://other@y/INBOX'])
     end
   end

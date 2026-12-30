@@ -42,7 +42,8 @@ describe ThunderbirdDesktop::MailFolder do
         db.execute('INSERT INTO folderLocations VALUES (?,?,0,?,?)', [id, uri, name, priority])
         next if priority == -1 || !messages.include?(id)
 
-        db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)', [id, 'Hello', "Mail #{id}", '', 'Bob <b@x>', 'me@x'])
+        db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
+                   [id, 'Hello', "Mail #{id}", '', 'Bob <b@x>', 'me@x'])
         db.execute('INSERT INTO messages VALUES (?,?,?,?,0,NULL)', [id, id, 1_600_000_000_000_000 + id, "m#{id}@x"])
       end
       db.close
@@ -124,7 +125,8 @@ describe ThunderbirdDesktop::MailFolder do
 
     it 'knows a Sent folder out of the index by the account that files its mail there' do
       prefs = %(user_pref("mail.identity.id2.fcc_folder", "#{KOTIPOSTI}/Gesendet");)
-      assert_includes folders(rows: rows_with(9 => -1), prefs:), ['alex.novak@kotiposti.example', 'Gesendet', ['sent'], 0, false]
+      assert_includes folders(rows: rows_with(9 => -1), prefs:),
+                      ['alex.novak@kotiposti.example', 'Gesendet', ['sent'], 0, false]
     end
   end
 
@@ -133,6 +135,6 @@ describe ThunderbirdDesktop::MailFolder do
     ['INBOX/Sub', '/inbox/sub/', 'sub'].each { assert sub.named?(_1), _1 }
     refute sub.named?('INBOX')
     %w[clients Projects].each { assert clients.named?(_1), _1 }
-    ['ÚČTY', "U\u0301c\u030cty"].each { assert ucty.named?(_1), _1 }
+    %W[ÚČTY U\u0301c\u030cty].each { assert ucty.named?(_1), _1 }
   end
 end
