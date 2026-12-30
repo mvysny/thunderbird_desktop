@@ -1,0 +1,74 @@
+# thunderbird_desktop — AGENTS.md
+
+## What this is
+
+Work with the Thunderbird on your computer from Ruby: search and read its mail, contacts and
+calendars, and open a new mail, a reply or an event in it for you to review. It works through
+Thunderbird's own files and command line. It never touches the network, never sends or imports
+anything itself, and never changes Thunderbird's own data.
+
+## Promises
+
+- **The user commits, never the gem.** It opens a window; it never sends, never imports, and never writes to Thunderbird's own files.
+- **No network.** No IMAP, SMTP or CalDAV.
+- **It knows nothing of LLMs.** Facts about Thunderbird live here; what to tell a model or a user about them is the caller's.
+
+## Design docs
+
+| File | Owns | Loaded |
+|---|---|---|
+| `README.md` | the pitch, how to try it, why a mail isn't found, the versions tested | — |
+| `AGENTS.md` (this) | promises, invariants, the module map, conventions, commands | every turn |
+| `design/thunderbird.md` | what Thunderbird does on disk and takes on its command line, each fact with version and date | lazy |
+| doc comments | what one symbol does and why it is shaped so | at the symbol |
+
+Every fact lives in exactly one of these; the others link to it. Where the gem is heading, and what is
+still open: pikuri's
+[`design/ideas/thunderbird-desktop.md`](https://github.com/mvysny/pikuri/blob/master/design/ideas/thunderbird-desktop.md).
+
+## Invariants
+
+- **Never query a live Thunderbird database.** Thunderbird holds it locked; every query goes to a `DatabaseSnapshot`'s copy.
+- **Files are opened by an allowlist**, `design/thunderbird.md` § "Files never touched"; a new one is added there first.
+- **Only `Outbox` writes beside Thunderbird's data**, in a folder of the caller's name; everything else writes to the cache folder the caller gave.
+- **Every value that joins a URI, an `.eml` or an `.ics` is escaped by its builder.** The text is hostile, and an unescaped line break adds a recipient.
+- **Marionette is for tests only.** It gives any local program full control of the user's mail.
+- **A log line carries no query, address, subject or body.**
+- **No dependency on a pikuri gem**, in `lib/` or the specs.
+
+## Module map
+
+- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things; `DatabaseSnapshot` copies; `Gloda` (mail, contacts), `MessageStore` (raw messages) and `Calendar` read; `MailtoUri`, `ReplyDraft` and `IcsEvent` build a draft, which `Outbox` and `Launcher` open.
+- `spec/thunderbird_desktop/` — on fixtures; needs no Thunderbird.
+- `spec/live/` — against this machine's Thunderbird.
+
+## Conventions
+
+- **Ruby 3.3+**, plain classes, `Data.define` value objects, `# frozen_string_literal: true` everywhere.
+- **Zeitwerk**, one constant per file named after its path; no `require_relative` in `lib/`.
+- **YARD on every public method**, with concrete types.
+- **Tests: rspec-core with minitest-style asserts**; no RSpec matchers, no rspec-mocks.
+- **Never test on a real profile.** Real mail in a log or a transcript is a leak; a live spec uses a throwaway home.
+- **Fedora is the base**, for development and CI; other packagings are extra.
+- **Pre-1.0: break APIs freely.** pikuri-thunderbird and Puri are the users to update.
+
+## Commands
+
+- `bundle exec rake` — specs on fixtures, then `design/verify_design_tripwires.sh`; CI runs it on Ruby 3.3, 3.4 and 4.0 (`.github/workflows/ci.yml`).
+- `bundle exec rake live` — starts the installed Thunderbird headless in a throwaway home and stops it; CI runs it in a Fedora container.
+- `bundle exec rspec spec/thunderbird_desktop/profile_spec.rb:42` — one test.
+
+## Skills this project follows
+
+- **Doc comments** say what a symbol does, by example first, and why it is so: the `writing-rdoc` skill.
+- **This doc layer** — the loaded file, the lazy `design/` files, the tripwire — is the `design-docs` skill's shape.
+
+## Maintenance of this file
+
+Loaded every turn; cap 34 KB. Over it, in this order:
+delete what has no home — status, history, class lists, what the code already says; trim
+each line to its fact plus one clause and send the explanation home — why →
+`design/decisions.md`, how across symbols → `design/architecture.md`, how in one symbol →
+its doc comment, what upstream does → `design/research.md`; only then a module's own
+`AGENTS.md`, peripheral modules first, never the core. Never paraphrase a lazy entry into a
+line here. `design/verify_design_tripwires.sh` checks the cap and the cites.

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The doc layer on its own, so a drifted doc fails in seconds; needs only bash and git.
+  design-tripwires:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: design/verify_design_tripwires.sh
+
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.3', '3.4', '4.0']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - run: bundle exec rake
+
+  # Fedora's own Thunderbird and Ruby. GitHub has no Fedora runner, but this is the real package.
+  fedora:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    steps:
+      - run: dnf -y --setopt=install_weak_deps=False install thunderbird ruby ruby-devel rubygem-bundler gcc make redhat-rpm-config git procps-ng util-linux tzdata
+      - uses: actions/checkout@v7
+      # The checkout belongs to another user than the container's root, which git refuses.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: bundle config set --local path vendor/bundle && bundle install
+      - run: bundle exec rake
+      - run: bundle exec rake live

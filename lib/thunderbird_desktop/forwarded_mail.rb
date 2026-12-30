@@ -1,0 +1,113 @@
+# frozen_string_literal: true
+
+require 'mail'
+
+module ThunderbirdDesktop
+  # A forwarded email (a +message/rfc822+ attachment), taken apart. Gloda
+  # indexes only the outer message, so this walks the bytes with the +mail+ gem,
+  # which decodes the RFC 2047 headers and charsets:
+  #
+  #   fwd = ForwardedMail.parse(part.decoded)
+  #   fwd.mail.subject                  # => "Application: junior developer"
+  #   fwd.attachments.map(&:name)       # => ["Lea_Mäkinen_CV.docx"]
+  #   fwd.attachments[0].part.decoded   # the CV's bytes
+  #
+  # * +mail+ — +Mail::Message+, for its headers.
+  # * +attachments+ — +Array<Attachment>+, in the order Gloda would list them.
+  # * +body_parts+ — +Array<Mail::Part>+, the plain-text and HTML leaves shown
+  #   as its text, in order.
+  #
+  # == Implementation details
+  #
+  # The attachment list is what Gloda lists for the same mail at top level, so
+  # the two levels agree. Thunderbird's C++ MIME code decides that, so the rule
+  # in {.kind} is measured, not ported: the testbed holds Apple Mail, Outlook
+  # and odd-leaf shapes each top-level and forwarded (+design/thunderbird.md+
+  # § "Mail: the Gloda index"), and pikuri's
+  # +dev/testbed/compare-forwards+ re-checks them.
+  ForwardedMail = Data.define(:mail, :attachments, :body_parts) do
+    # @param bytes [String] the +message/rfc822+ part's decoded body.
+    # @return [ForwardedMail]
+    def self.parse(bytes)
+      mail = ::Mail.new(bytes.b)
+      leaves = leaves(mail)
+      new(mail:, attachments: leaves.filter_map { |part, path, kind| attachment(part, path) if kind == :attachment },
+          body_parts: leaves.filter_map { |part, _, kind| part if kind == :body })
+    end
+
+    # @param mail [Mail::Message]
+    # @return [Array<Array(Mail::Part, String, Symbol)>] every leaf, its
+    #   part path and its {.kind}.
+    def self.leaves(mail)
+      out = []
+      walk(mail, '1', related: false, alternative: false) { |part, path, kind| out << [part, path, kind] }
+      out
+    end
+    private_class_method :leaves
+
+    # @param part [Mail::Part]
+    # @param path [String]
+    # @return [Attachment]
+    def self.attachment(part, path)
+      ForwardedMail::Attachment.new(part:, name: part.filename || "Part #{path}",
+                                    content_type: (part.mime_type || 'text/plain').downcase)
+    end
+    private_class_method :attachment
+
+    # Yields every leaf part with its Gloda-style part path (+"1.2.2"+:
+    # the root is +1+) and its {.kind}.
+    #
+    # @param part [Mail::Message, Mail::Part]
+    # @param path [String]
+    # @param related [Boolean] inside a +multipart/related+ subtree.
+    # @param alternative [Boolean] a direct child of +multipart/alternative+.
+    # @yieldparam leaf [Mail::Part]
+    # @yieldparam path [String]
+    # @yieldparam kind [Symbol]
+    # @return [void]
+    def self.walk(part, path, related:, alternative:, &)
+      return yield(part, path, kind(part, related:, alternative:)) unless part.multipart?
+
+      part.parts.each_with_index do |child, i|
+        walk(child, "#{path}.#{i + 1}", related: related || part.sub_type == 'related',
+                                        alternative: part.sub_type == 'alternative', &)
+      end
+    end
+    private_class_method :walk
+
+    # Classifies a leaf the way Gloda's +attachmentInfos+ does:
+    #
+    #   related > [html, image by cid:]        # :body, :hidden
+    #   mixed > [plain, pdf, csv by name only] # :body, :attachment, :attachment
+    #   alternative > [plain, unnamed ics]     # :body, :hidden (an invitation)
+    #   alternative > [plain, mixed > [html, named pdf, html]] # Apple Mail: the pdf is :attachment
+    #
+    # A file name, or +Content-Disposition: attachment+ alone, makes an
+    # attachment anywhere but under +related+. An unnamed leaf that is not
+    # text is one too (Gloda's "Part 1.5"), unless it is an +alternative+'s
+    # rendition.
+    #
+    # @param part [Mail::Part]
+    # @param related [Boolean]
+    # @param alternative [Boolean]
+    # @return [Symbol] +:attachment+, +:body+ (text shown as the body) or
+    #   +:hidden+.
+    def self.kind(part, related:, alternative:)
+      text = %w[text/plain text/html].include?(part.mime_type)
+      return text ? :body : :hidden if related
+      return :attachment if part.filename || part.content_disposition.to_s.downcase.start_with?('attachment')
+      return :body if text
+
+      alternative ? :hidden : :attachment
+    end
+    private_class_method :kind
+  end
+
+  # One attachment of a forwarded email.
+  #
+  # * +part+ — +Mail::Part+, its bytes via +part.decoded+.
+  # * +name+ — +String+, sender-authored; a nameless part is Gloda's
+  #   +"Part 1.5"+, after its part path.
+  # * +content_type+ — +String+, lowercased, from the part's own header.
+  ForwardedMail::Attachment = Data.define(:part, :name, :content_type)
+end

@@ -1,0 +1,4 @@
+--markup rdoc
+lib/**/*.rb
+-
+design/thunderbird.md

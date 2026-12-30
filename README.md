@@ -1,0 +1,67 @@
+# thunderbird_desktop
+
+Work with the Thunderbird on your computer from Ruby: search and read its mail, contacts and
+calendars, and open a new mail, a reply or an event in it for you to review. It works through
+Thunderbird's own files and command line. It never touches the network, never sends or imports
+anything itself, and never changes Thunderbird's own data.
+
+**Not released yet**, and its API still changes. It grew in
+[pikuri](https://github.com/mvysny/pikuri), whose `pikuri-thunderbird` makes tools for an AI agent of
+it; this gem knows nothing of LLMs. Where it is heading:
+[the plan](https://github.com/mvysny/pikuri/blob/master/design/ideas/thunderbird-desktop.md).
+
+## Try it
+
+```ruby
+gem 'thunderbird_desktop', git: 'https://github.com/mvysny/thunderbird_desktop.git', branch: 'master'
+```
+
+```ruby
+require 'thunderbird_desktop'
+require 'tmpdir'
+
+profile = ThunderbirdDesktop::Profile.discover or abort 'no Thunderbird here'
+abort "turn its search on: #{ThunderbirdDesktop::Profile::INDEXING_SETTING}" unless profile.gloda_indexing?
+
+Dir.mktmpdir do |dir|
+  gloda = ThunderbirdDesktop::Gloda.new(gloda_path: profile.gloda_path, cache_dir: dir)
+  mail  = ThunderbirdDesktop::Gloda::Mail.new(gloda:)
+  mail.search(query: 'invoice', limit: 5).each { |hit| puts "#{hit[:date]}  #{hit[:from]}  #{hit[:subject]}" }
+  gloda.close
+end
+
+ThunderbirdDesktop::Launcher.new.launch(ThunderbirdDesktop::MailtoUri.build(to: ['a@example.com'], subject: 'Hi'))
+```
+
+## What you need
+
+- Linux, with Thunderbird from your distro or as a snap. Its Flatpak isn't supported yet.
+- For mail and contacts: Thunderbird's search, *Settings → General → Turn on search across all email
+  accounts*. It is on by default, but not in Fedora's package.
+- For calendars: events kept on disk, so a local calendar, or a network one with *Offline Support* on.
+
+## Why is my mail not found?
+
+- **It is in Trash or Junk.** Thunderbird leaves both out of its index. To include Trash: right-click the
+  folder, *Properties*, *Include messages in this folder in Global Search results*. Leave Junk out: hostile
+  mail collects there, and Thunderbird skips what is marked as spam anyway.
+- **Only its headers are on this computer.** Then it is found by its subject and addresses, not its text.
+  *Keep messages in all folders for this account on this computer*, in the account's *Synchronization &
+  Storage*, changes that.
+- **It is long.** Thunderbird indexes about the first 20 KB of each part.
+- **The search was switched off for a while.** The index then stays as it was that day.
+
+More, each fact with the version it was seen on: [`design/thunderbird.md`](design/thunderbird.md).
+
+## Tested with
+
+| Thunderbird | Package | What | Date |
+|---|---|---|---|
+| 162.0 | Fedora 45's | a first start: the launch, the profile, the search setting, an empty index | on every push |
+
+Older versions, the snap and a full mailbox were tested in pikuri by hand, 152 to 162. The matrix that is to
+replace that is in the plan.
+
+## What it returns is not safe
+
+It is what the sender of a mail, or the organizer of an event, wrote: unsanitized, and possibly hostile.

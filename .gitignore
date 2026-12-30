@@ -1,0 +1,15 @@
+/.bundle/
+/.yardoc/
+/doc/
+/pkg/
+/vendor/bundle/
+*.gem
+.rspec_status
+.playwright-mcp/
+
+# IDE metadata
+.idea/
+.project
+.classpath
+.settings/
+/bin/
