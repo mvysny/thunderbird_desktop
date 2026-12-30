@@ -18,6 +18,23 @@ describe 'a first start of the installed Thunderbird' do
     File.file?('/usr/lib64/thunderbird/defaults/pref/all-redhat.js') ? :off : :on
   end
 
+  # @param path [String] a database, which Thunderbird may hold locked.
+  # @return [Hash{String => Array<String>}] table => its columns.
+  def columns(path)
+    dir = File.join(cache_dir, 'columns', File.basename(path))
+    copy = ThunderbirdDesktop::DatabaseSnapshot.new(source: path, dir:)
+    copy.refresh
+    SQLite3::Database.new(copy.path) do |db|
+      rows = db.execute(<<~SQL)
+        SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c
+        WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%'
+      SQL
+      return rows.group_by(&:first).transform_values { |found| found.map(&:last) }
+    end
+  rescue ThunderbirdDesktop::Busy
+    {}
+  end
+
   it 'gives a profile this gem finds and can read' do
     profile = first_start
     assert_equal search_default, profile.gloda_setting
@@ -46,5 +63,13 @@ describe 'a first start of the installed Thunderbird' do
                              before: Time.now)
     assert_empty mail.search(query: '', limit: 5)
     gloda.close
+
+    fake = ThunderbirdDesktop::Testing::FakeProfile.new(File.join(cache_dir, 'fake')).profile
+    wait_for('calendar store') { File.file?(profile.calendar_local_db) }
+    %i[gloda_path calendar_local_db].each do |store|
+      real = wait_for("tables of #{store}") { columns(profile.public_send(store)).then { _1 unless _1.empty? } }
+      invented = columns(fake.public_send(store)).to_h { |table, names| [table, names - real.fetch(table, [])] }
+      assert_empty invented.reject { |_, names| names.empty? }, "FakeProfile's #{store} has columns Thunderbird's lacks"
+    end
   end
 end

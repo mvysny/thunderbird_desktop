@@ -3542,6 +3542,275 @@ module ThunderbirdDesktop
     def initialize: (String database, (SQLite3::Exception | SystemCallError) cause) -> void
   end
 
+  # For the tests of a program that uses this gem.
+  module Testing
+    # A small Thunderbird profile, for the tests of a program that uses this gem.
+    # The real {Reader} opens it, so it searches, sorts and fails as it does on a
+    # real one; no Thunderbird is needed:
+    # 
+    #   Dir.mktmpdir do |dir|
+    #     profile = ThunderbirdDesktop::Testing::FakeProfile.create("#{dir}/profile") do |fake|
+    #       fake.mail(from: 'Mira <mira@lumo.example>', subject: 'Invoice 4471', body: 'It is attached.',
+    #                 attachments: { 'invoice.pdf' => '%PDF-1.7' })
+    #       fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY')
+    #     end
+    #     reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{dir}/cache")
+    #     reader.mail.search(query: 'invoice', limit: 5).hits.map(&:subject)  # => ["Invoice 4471"]
+    #     reader.close
+    #   end
+    # 
+    # It has one IMAP account, {ADDRESS}, with an Inbox, a Sent and a Trash folder.
+    # As in a real one, mail in Trash or Junk isn't found until {#folder} says so,
+    # and a search with no mail in the index raises {EmptyIndex}.
+    # 
+    # What is added while a reader is open is seen by its next query, as when a mail
+    # arrives. Keep the fake for that:
+    # 
+    #   fake = FakeProfile.new(dir)
+    #   reader = ThunderbirdDesktop.open(profile: fake.profile, cache_dir:)
+    #   fake.mail(from: 'mira@lumo.example', subject: 'Lunch?')
+    # 
+    # == Implementation details
+    # 
+    # It writes what +design/thunderbird.md+ says Thunderbird does, its oddities
+    # included, but only the tables and columns this gem reads; the live specs
+    # check that a real profile has each of them.
+    class FakeProfile
+      ADDRESS: String
+      USER: String
+      HOST: String
+      FIRST_DATE: Time
+      PRIORITIES: ::Hash[String, Integer]
+      ATTACHMENT_INFOS: Integer
+      GLODA_SCHEMA: String
+      CALENDAR_SCHEMA: String
+      CALENDAR: String
+
+      # _@param_ `dir` — a folder that is empty or not there yet.
+      def self.create: (String dir) { (FakeProfile fake) -> void } -> Profile
+
+      # _@param_ `dir` — a folder that is empty or not there yet.
+      def initialize: (String dir) -> void
+
+      # Adds a folder without mail, or sets whether an existing one is searched;
+      # {#mail} adds the folder it needs by itself.
+      # 
+      #   fake.folder('Trash', searched: true)  # before its mail, which is indexed as it is added
+      # 
+      # _@param_ `name` — parents included, e.g. +"Work/Old"+.
+      # 
+      # _@param_ `searched` — +nil+ is Thunderbird's own default: all but +Trash+ and +Junk+.
+      def folder: (String name, ?searched: bool?) -> void
+
+      # Adds a mail.
+      # 
+      #   fake.mail(from: 'Mira <mira@lumo.example>', subject: 'Terms', attachments: { 'terms.pdf' => bytes })
+      #   fake.mail(from: FakeProfile::USER, to: ['jon@acme.example'], subject: 'Hi', folder: 'Sent')
+      #   fake.mail(from: 'x@y.example', subject: 'Big one', downloaded: false)  # Attachments raise NotDownloaded
+      # 
+      # _@param_ `from` — an address, or +"Name <address>"+, as in +to+, +cc+ and +reply_to+.
+      # 
+      # _@param_ `subject`
+      # 
+      # _@param_ `body` — plain text.
+      # 
+      # _@param_ `to`
+      # 
+      # _@param_ `cc`
+      # 
+      # _@param_ `reply_to`
+      # 
+      # _@param_ `date` — +nil+ is a minute after the previous mail's default, from {FIRST_DATE}.
+      # 
+      # _@param_ `folder` — parents included, e.g. +"Work/Old"+.
+      # 
+      # _@param_ `attachments` — file name => content. The name's extension decides the type: an +.eml+ is a forwarded mail.
+      # 
+      # _@param_ `downloaded` — +false+ when Thunderbird has only its headers.
+      # 
+      # _@param_ `id` — its +Message-ID+ without the angle brackets. Give two the same for one mail in two folders, as Gmail's labels do.
+      # 
+      # _@param_ `references` — the ids of the mails before it in its thread, oldest first.
+      # 
+      # _@return_ — what {Mailbox#read} takes.
+      def mail: (
+                  from: String,
+                  subject: String,
+                  ?body: String,
+                  ?to: ::Array[String],
+                  ?cc: ::Array[String],
+                  ?reply_to: String?,
+                  ?date: Time?,
+                  ?folder: String,
+                  ?attachments: ::Hash[String, String],
+                  ?downloaded: bool,
+                  ?id: String?,
+                  ?references: ::Array[String]
+                ) -> String
+
+      # Adds an event to the calendar, taking what {Drafts#event} takes and more:
+      # 
+      #   fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY;COUNT=8',
+      #              tz: 'Europe/Helsinki', attendees: ['Mira <mira@lumo.example>'])
+      #   fake.event(title: 'Offsite', start: Time.new(2026, 12, 1), finish: Time.new(2026, 12, 2), all_day: true)
+      # 
+      # _@param_ `title`
+      # 
+      # _@param_ `start` — of an all-day event, its first day.
+      # 
+      # _@param_ `finish` — of an all-day event, its last day; +nil+ is an hour after +start+, or that one day.
+      # 
+      # _@param_ `all_day`
+      # 
+      # _@param_ `location`
+      # 
+      # _@param_ `description`
+      # 
+      # _@param_ `attendees` — each an address or +"Name <address>"+; all have accepted.
+      # 
+      # _@param_ `repeats` — an iCalendar +RRULE+.
+      # 
+      # _@param_ `tz` — the zone the event is kept in, which decides when a repeated one is after a clock change.
+      # 
+      # _@param_ `id`
+      # 
+      # _@return_ — what {Calendar#read} takes.
+      def event: (
+                   title: String,
+                   start: Time,
+                   ?finish: Time?,
+                   ?all_day: bool,
+                   ?location: String?,
+                   ?description: String?,
+                   ?attendees: ::Array[String],
+                   ?repeats: String?,
+                   ?tz: String,
+                   ?id: String?
+                 ) -> String
+
+      # Opened anew for each write: an open connection could hold a lock that the
+      # reader's copy then has to wait for.
+      # 
+      # _@param_ `path`
+      def on: (String path) { (SQLite3::Database db) -> void } -> void
+
+      # The accounts, the search setting and the version, in Thunderbird's own files.
+      def write_settings: () -> void
+
+      # _@param_ `name`
+      # 
+      # _@return_ — as an IMAP server spells it: +INBOX+ in capitals, and all
+      # but ASCII in modified UTF-7 (RFC 3501, 5.1.3).
+      def server_path: (String name) -> String
+
+      # _@param_ `path` — from {#server_path}.
+      def folder_uri: (String path) -> String
+
+      # Appends the mail to its folder's mbox.
+      # 
+      # _@param_ `path` — from {#server_path}.
+      # 
+      # _@param_ `date`
+      # 
+      # _@param_ `eml`
+      def store: (String path, Time date, String eml) -> void
+
+      # Every part is base64, so no line of it can be taken for an mbox separator or
+      # a boundary, and no value for a header.
+      # 
+      # _@param_ `from` — this and the rest as {#mail}.
+      # 
+      # _@param_ `to`
+      # 
+      # _@param_ `cc`
+      # 
+      # _@param_ `reply_to`
+      # 
+      # _@param_ `subject`
+      # 
+      # _@param_ `date`
+      # 
+      # _@param_ `id`
+      # 
+      # _@param_ `references`
+      # 
+      # _@param_ `body`
+      # 
+      # _@param_ `attachments`
+      # 
+      # _@return_ — the mail's source, with CRLF line ends.
+      def eml: (
+                 from: String,
+                 to: ::Array[String],
+                 cc: ::Array[String],
+                 reply_to: String?,
+                 subject: String,
+                 date: Time,
+                 id: String,
+                 references: ::Array[String],
+                 body: String,
+                 attachments: ::Hash[String, String]
+               ) -> String
+
+      # _@param_ `content_type` — the +Content-Type+, and the headers after it.
+      # 
+      # _@param_ `content`
+      def part: (String content_type, String content) -> String
+
+      # _@param_ `name` — a file's.
+      def type_of: (String name) -> String
+
+      # _@param_ `path` — from {#server_path}.
+      # 
+      # _@param_ `id`
+      # 
+      # _@param_ `date`
+      # 
+      # _@param_ `attachments` — +nil+ for a mail that isn't downloaded.
+      # 
+      # _@param_ `body`
+      # 
+      # _@param_ `subject`
+      # 
+      # _@param_ `author`
+      # 
+      # _@param_ `recipients`
+      def index: (
+                   String path,
+                   String id,
+                   Time date,
+                   ::Hash[String, String]? attachments,
+                   body: String?,
+                   subject: String,
+                   author: String,
+                   recipients: ::Array[String]
+                 ) -> void
+
+      # _@param_ `body`
+      # 
+      # _@return_ — as much of it as Gloda keeps, in whole characters.
+      def cut: (String body) -> String
+
+      # _@param_ `attendee`
+      # 
+      # _@return_ — an iCalendar line.
+      def attendee_line: (String attendee) -> String
+
+      # _@param_ `time`
+      # 
+      # _@return_ — the midnight its day starts with, labelled UTC.
+      def midnight: (Time time) -> Time
+
+      # _@param_ `time`
+      # 
+      # _@return_ — in Thunderbird's microseconds.
+      def prtime: (Time time) -> Integer
+
+      # _@return_ — what {ThunderbirdDesktop.open} and {Drafts} take.
+      attr_reader profile: Profile
+    end
+  end
+
   # The attachment is listed, but its content isn't there to read.
   class UnreadableAttachment < ThunderbirdDesktop::Error
     REASONS: ::Hash[Symbol, String]

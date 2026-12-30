@@ -109,6 +109,20 @@ end
 reader.health # what there is to read: the mail index, how much is in it, whether the search is on
 ```
 
+### Test your own program
+
+Without a Thunderbird: a made-up profile, which the real reader opens. Any mail or event added later is seen by
+the next query.
+
+```ruby
+dir = Dir.mktmpdir # delete it after the test
+profile = ThunderbirdDesktop::Testing::FakeProfile.create("#{dir}/profile") do |fake|
+  fake.mail(from: 'Mira <mira@lumo.example>', subject: 'Invoice 4471', attachments: { 'invoice.pdf' => '%PDF-1.7' })
+  fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY')
+end
+reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{dir}/cache")
+```
+
 ### What is public
 
 What this tour uses, the types it returns and the errors it raises. So are the builders that `Drafts` uses,
