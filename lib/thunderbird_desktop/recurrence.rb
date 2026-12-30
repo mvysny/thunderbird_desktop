@@ -39,7 +39,9 @@ module ThunderbirdDesktop
   # Immutable.
   class Recurrence
     # Raised for a series this class won't expand: a rule part, zone or date
-    # it can't read, or one past the guards. The message names the culprit.
+    # it can't read, or one past the guards. The message says which, but never
+    # quotes it: {Calendar} logs the message, and an invitation's sender wrote the
+    # value.
     class Unexpandable < Error; end
 
     # @return [Array<String>] the +FREQ+ values that expand.
@@ -116,7 +118,7 @@ module ThunderbirdDesktop
       when 'EXDATE'
         dates(line).each { |kind, wall| kind == :date ? @exdays << wall.to_date : @exdates << wall }
       when 'RDATE' then @rdates.concat(dates(line).map(&:last))
-      else raise Unexpandable, "unsupported #{line.name} line"
+      else raise Unexpandable, 'a line other than RRULE, EXDATE and RDATE'
       end
     end
 
@@ -124,8 +126,8 @@ module ThunderbirdDesktop
     # @return [IceCube::Rule]
     def rule(value)
       parts = value.split(';').to_h { |part| part.split('=', 2).then { |k, v| [k.to_s.upcase, v.to_s] } }
-      raise Unexpandable, "FREQ=#{parts['FREQ']}" unless FREQUENCIES.include?(parts['FREQ'])
-      raise Unexpandable, "COUNT=#{parts['COUNT']}" if parts['COUNT'].to_i > MAX_COUNT
+      raise Unexpandable, "FREQ is none of #{FREQUENCIES.join(', ')}" unless FREQUENCIES.include?(parts['FREQ'])
+      raise Unexpandable, "COUNT over #{MAX_COUNT}" if parts['COUNT'].to_i > MAX_COUNT
 
       @per_day += parts.values_at('BYHOUR', 'BYMINUTE', 'BYSECOND').compact
                        .map { |list| list.split(',').size }.reduce(1, :*)
@@ -137,8 +139,8 @@ module ThunderbirdDesktop
 
       kind, wall = date(until_value, {})
       rule.until(kind == :date ? wall + 86_399 : wall) # a DATE UNTIL includes its whole day
-    rescue ArgumentError, NoMethodError => e
-      raise Unexpandable, "RRULE #{value}: #{e.message}"
+    rescue ArgumentError, NoMethodError
+      raise Unexpandable, 'unreadable RRULE'
     end
 
     # @param line [IcalLine::Parsed] an +EXDATE+ or +RDATE+ line.
@@ -154,7 +156,7 @@ module ThunderbirdDesktop
     #   the event's zone.
     def date(value, params)
       m = value.strip.match(/\A(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?\z/)
-      raise Unexpandable, "unreadable date #{value.inspect}" unless m
+      raise Unexpandable, 'unreadable date' unless m
 
       y, mo, d, h, mi, s, utc = m.captures
       return [:date, Time.utc(y.to_i, mo.to_i, d.to_i)] unless h
@@ -166,6 +168,8 @@ module ThunderbirdDesktop
       return [:time, wall] if tzid.nil? || tzid == @tz
 
       [:time, wall_of(instant_of(wall, zone(tzid)), @zone)]
+    rescue ArgumentError # Time.utc's, for a month 13 or an hour 99
+      raise Unexpandable, 'unreadable date'
     end
 
     # @param name [String]
@@ -179,7 +183,7 @@ module ThunderbirdDesktop
       else TZInfo::Timezone.get(name)
       end
     rescue TZInfo::InvalidTimezoneIdentifier
-      raise Unexpandable, "unknown time zone #{name}"
+      raise Unexpandable, 'unknown time zone'
     end
 
     # @param instant [Time]

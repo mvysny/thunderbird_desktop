@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
 # Every live spec requires this file first. It stops the whole run, with a
-# failing exit status, when a program the live specs need isn't installed:
-# skipping instead would look like a pass. CONTRIBUTING.md "Developing"
-# lists the same packages.
+# failing exit status, when a program the live specs need isn't installed or
+# can't run: skipping instead would look like a pass. CONTRIBUTING.md
+# "Developing" lists the same packages.
+
+abort "The live specs can't run as root: dovecot refuses to." if Process.uid.zero?
 
 require 'etc'
 require 'fileutils'

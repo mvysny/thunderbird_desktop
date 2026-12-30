@@ -1,50 +1,41 @@
 # Test against a real mailbox, natively on Fedora
 
-`rake live` starts the installed Thunderbird once and reads its *empty* index. Mail, contacts, attachments
-and calendars that a real Thunderbird wrote are covered only by pikuri's testbed
+**Begun:** `rake live` has the installed Thunderbird download, index and serve three mails
+(`dev/testbed.rb`, `spec/live/mailbox_spec.rb`), in about 5 s. The rest of what a real Thunderbird writes,
+most mail shapes and the calendars, is still covered only by pikuri's testbed
 (`pikuri-thunderbird/dev/testbed/`, why: `pikuri:D_thunderbird_testbed`), by hand, on a dev VM, with
-Ubuntu's snap. The specs here run on fixtures, which hold what we believe Thunderbird writes; the first
-real profile proved them wrong four times (a literal `undefined` after an address, `Re:` dropped from
-subjects, ghost rows, strangers counted as correspondents).
+Ubuntu's snap. The specs on fixtures hold what we believe Thunderbird writes; the first real profile proved
+them wrong four times (a literal `undefined` after an address, `Re:` dropped from subjects, ghost rows,
+strangers counted as correspondents).
 
-## What moves here
+## Next, a case at a time
 
-Its engine: the rootless dovecot, the IMAP sync, the indexer, the Marionette client, the session, the
-`user.js` writer, the hand-off scripts (`js/`) and `compare-forwards`. For development only, in `dev/`, not
-in the packaged gem. Its rule stays: we write what Thunderbird reads as input, and a real, headless
-Thunderbird writes its own stores.
+Each is a mail in `spec/live/mail/` or an option of `Testbed`, and one `it`:
 
-Alex's world stays in pikuri: `mail.yml` is written against `dev/demo-home`'s facts and the book's
-transcripts. pikuri's `build` then runs this engine from a checkout beside its own.
+1. **Mail in Trash and in Junk.** The server marks the folders `\Trash` and `\Junk`. Neither is indexed, so
+   neither is waited for; then Trash included in the search.
+2. **A local calendar** in `local.sqlite`, with a one-off, an all-day and a recurring event with one
+   occurrence moved, added over Marionette; then a cached network one, as pikuri's.
+3. **The rest of the mail**, one per fact in `design/thunderbird.md`: the Outlook, Apple Mail and odd-leaf
+   samples, with `compare-forwards`; a forward of a forward; a Gmail-like All Mail holding headers only; a
+   mail in two folders; a dropped offline copy; a body over 20 KB; a second account on the same host.
+4. **The hand-offs to a running Thunderbird** (`spec/live/drafts_spec.rb` has the ones that start it), through
+   the real `Launcher`, the compose window read back with pikuri's `js/` scripts.
+   A probe did it in 0.4 s. It needs `Xvfb` and a D-Bus session (`dbus-run-session`): without the bus a
+   second Thunderbird starts and no window opens. Headless, only Thunderbird's own handler works. CI has to
+   install both.
 
-## What changes on the way
+## Then pikuri
 
-- **A throwaway home**, as `rake live` has, instead of a VM with no Thunderbird data and a guard that
-  refuses to run beside a real profile. `Launcher` already starts Thunderbird with the home it is given.
-- **A small mailbox of our own**, one mail per fact in `design/thunderbird.md`, instead of a plot: the
-  Outlook, Apple Mail and odd-leaf samples; a reply; a forward of a forward; a Gmail-like All Mail holding
-  headers only; a mail in two folders; a dropped offline copy; a body over 20 KB; mail in Trash and in
-  Junk; a second account on the same host; a one-off, an all-day and a recurring event with one occurrence
-  moved.
-- **Search switched on** in `user.js`, as Fedora ships it off.
-
-Fedora 45 packages all of it (2026-12-30): Thunderbird 162.0, dovecot 2.4.5, whose config syntax the
-engine already writes, and Xvfb.
-
-## First step
-
-`rake live` with one IMAP account and three mails: synced, indexed, found by `Gloda::Mail#search`, one
-attachment read. Then the rest, a case at a time.
+Alex's world stays there: `mail.yml` is written against `dev/demo-home`'s facts and the book's transcripts.
+Its `build` then runs this engine. Its Gemfile takes this gem from git, so `dev/` comes along, until it takes a
+released gem, which has no `dev/`.
 
 ## Later cases
 
-A localized Thunderbird; a folder renamed after it was indexed (from the source only, so far); Trash
-included in the search; reading while a sync writes; an upgrade from the ESR to the latest on one profile;
-a maildir store, which `MessageStore` refuses today.
+A localized Thunderbird; a folder renamed after it was indexed (from the source only, so far); a mail marked
+as junk after it was indexed, which stayed in the index when tried, against the source; reading while a sync
+writes; an upgrade from the ESR to the latest on one profile; a maildir store, which `MessageStore` refuses
+today; this mailbox on the snap, which sees neither our `/tmp` nor a home we give it.
 
-## Open
-
-- `Q_runtime`: the engine takes some 10 s for 200 mails on the VM. Is it still fast enough for every push
-  once each packaging runs it?
-- `Q_handoffs`: CI opens a mail, a reply and an event through `Launcher` and reads the windows back
-  (`spec/live/drafts_spec.rb`). Do the `js/` hand-off scripts still add anything to that?
+No Containerfile: CI's Fedora job is a container already. `version-matrix.md` may want one, for Debian.

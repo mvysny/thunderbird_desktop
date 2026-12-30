@@ -1967,6 +1967,13 @@ module ThunderbirdDesktop
     # _@return_ — the earliest on or after +today+, else the latest.
     def pick_current: (::Array[::Hash[untyped, untyped]] hits, Time today) -> ::Hash[untyped, untyped]
 
+    # Names the calendar, not the event: the organizer's program wrote the UID.
+    # 
+    # _@param_ `cal_id`
+    # 
+    # _@param_ `error`
+    def log_unexpandable: (String cal_id, Recurrence::Unexpandable error) -> void
+
     # _@param_ `hit` — a master's (see {#search_db}).
     # 
     # _@param_ `cal_id`
@@ -2716,7 +2723,9 @@ module ThunderbirdDesktop
     def instant_of: (Time wall, (TZInfo::Timezone | Integer)? zone) -> Time
 
     # Raised for a series this class won't expand: a rule part, zone or date
-    # it can't read, or one past the guards. The message names the culprit.
+    # it can't read, or one past the guards. The message says which, but never
+    # quotes it: {Calendar} logs the message, and an invitation's sender wrote the
+    # value.
     class Unexpandable < ThunderbirdDesktop::Error
     end
   end
