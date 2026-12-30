@@ -64,7 +64,7 @@ describe 'a first start of the installed Thunderbird' do
     profile = wait_for('profile with an index') do
       found = begin
         ThunderbirdDesktop::Profile.discover(roots:)
-      rescue ThunderbirdDesktop::Profile::DiscoveryError
+      rescue ThunderbirdDesktop::ProfileError
         nil # profiles.ini half written
       end
       found if found&.gloda? && File.file?(File.join(found.dir, 'compatibility.ini'))
@@ -74,25 +74,27 @@ describe 'a first start of the installed Thunderbird' do
     assert_equal(fedora ? :off : :on, profile.gloda_setting)
     refute profile.mail_account?
 
-    gloda = wait_for('settled index') do
-      candidate = ThunderbirdDesktop::Gloda.new(gloda_path: profile.gloda_path, cache_dir: "#{@home}/snapshot")
-      candidate.empty? && candidate
-    rescue ThunderbirdDesktop::DatabaseSnapshot::TornError, ThunderbirdDesktop::Gloda::UnsupportedSchema
+    reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{@home}/snapshot")
+    health = wait_for('settled index') do
+      reader.health
+    rescue ThunderbirdDesktop::Busy, ThunderbirdDesktop::UnsupportedSchema
       nil # its tables are still being made
     end
-    version = File.read(File.join(profile.dir, 'compatibility.ini'))[/^LastVersion=([^_]+)/, 1]
-    schema = gloda.with_fresh_db { |db| db.get_first_value('PRAGMA user_version') }
-    puts "Thunderbird #{version}, #{profile.variant} root, search #{profile.gloda_setting}, Gloda schema #{schema}"
+    puts "Thunderbird #{health.thunderbird_version}, #{profile.variant} root, search #{health.search_setting}, " \
+         "Gloda schema #{health.schemas[:mail]}, calendar schema #{health.schemas[:calendar] || 'none yet'}"
+    assert_equal [:empty, 0, 0], [health.index, health.messages, health.events]
+    assert_raises(ThunderbirdDesktop::EmptyIndex) { reader.mail.search(query: 'invoice', limit: 5) }
+    assert_raises(ThunderbirdDesktop::EmptyIndex) { reader.contacts.resolve('jon', limit: 5) }
+    assert_nil reader.contacts.domains_sent_to(['example.com'])
+    assert_nil reader.mail.read('nobody@example.com')
+    reader.mail.folders
+    reader.close
 
+    # Below the EmptyIndex, for the columns the queries name.
+    gloda = ThunderbirdDesktop::Gloda.new(gloda_path: profile.gloda_path, cache_dir: "#{@home}/snapshot")
     mail = ThunderbirdDesktop::Gloda::Mail.new(gloda:)
     assert_empty mail.search(query: 'invoice', limit: 5, from: 'a', to: 'b', subject: 'c', after: Time.at(0), before: Time.now)
     assert_empty mail.search(query: '', limit: 5)
-    assert_nil mail.read(message_id: 'nobody@example.com')
-    assert_equal 0, mail.stats[:messages]
-    mail.folders
-    contacts = ThunderbirdDesktop::Gloda::Contacts.new(gloda:)
-    assert_empty contacts.resolve(query: 'jon', limit: 5)
-    assert_nil contacts.domains_sent_to(['example.com'])
     gloda.close
   end
 end

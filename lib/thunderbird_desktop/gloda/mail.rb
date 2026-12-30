@@ -9,7 +9,10 @@ module ThunderbirdDesktop
     #
     #   mail = Gloda::Mail.new(gloda: gloda)
     #   hit  = mail.search(query: 'invoice', limit: 10).first  # ranked, deduped
-    #   mail.read(message_id: hit[:message_id])                # full decoded body
+    #   mail.read(hit.id).body                                 # full decoded body
+    #
+    # {Mailbox} is the one to use: it looks a folder up by its name and says
+    # what a search left out.
     #
     # It owns no resources: it queries {Gloda}'s live snapshot through
     # {Gloda#with_fresh_db} (so a rebuild under it is transparent), and there
@@ -40,6 +43,78 @@ module ThunderbirdDesktop
       #   skips (its +kIndexingNeverPriority+).
       NEVER_INDEXED = -1
 
+      # One search result.
+      #
+      # @!attribute [r] id
+      #   @return [String] what {#read} takes: the +Message-ID+ without its angle
+      #     brackets, or +"gloda:7"+ for a message that has none.
+      # @!attribute [r] date
+      #   @return [Time, nil]
+      # @!attribute [r] from
+      #   @return [String, nil] the author, name and address
+      # @!attribute [r] to
+      #   @return [String, nil] every recipient, Cc included
+      # @!attribute [r] subject
+      #   @return [String, nil] without its +Re:+, which Gloda drops
+      # @!attribute [r] folder
+      #   @return [String, nil] {MailFolder.path_of} the folder
+      # @!attribute [r] snippet
+      #   @return [String] empty for a message Thunderbird has only the headers of
+      Hit = Data.define(:id, :date, :from, :to, :subject, :folder, :snippet)
+
+      # One message in full. +id+ to +folder+ are {Hit}'s.
+      #
+      # @!attribute [r] folder_uris
+      #   @return [Array<String>] the +folderURI+ of every folder holding a copy,
+      #     +folder+'s own first; Gmail fans one message out over its labels
+      # @!attribute [r] attachments
+      #   @return [Array<Attachment>] in the order {Mailbox#attachment} numbers
+      #     them; empty means "none" only when {#downloaded?}
+      # @!attribute [r] body
+      #   @return [String] decoded to plain text, cut by Gloda at {PART_CAP} a part
+      # @!attribute [r] downloaded
+      #   @return [Boolean] see {#downloaded?}
+      Message = Data.define(:id, :date, :from, :to, :subject, :folder, :folder_uris, :attachments, :body, :downloaded) do
+        # Whether Gloda saw the body. It parses the MIME only for a message in a
+        # local folder or one whose IMAP body is offline; any other it indexes
+        # from headers alone, leaving body and attachment names NULL, where a
+        # parsed message without them has an empty string (+IndexMsg.sys.mjs+,
+        # Thunderbird 159).
+        #
+        # @return [Boolean]
+        def downloaded? = downloaded
+
+        # @return [Boolean] whether the original has a +Message-ID+, by which
+        #   its stored copy is found and a reply names it.
+        def message_id? = !id.start_with?('gloda:')
+      end
+
+      # A +folderLocations+ row as Gloda stores it.
+      #
+      # @!attribute [r] uri
+      #   @return [String] its +folderURI+
+      # @!attribute [r] name
+      #   @return [String] possibly outdated, see {MailFolder}
+      # @!attribute [r] priority
+      #   @return [Integer] its +indexingPriority+
+      # @!attribute [r] messages
+      #   @return [Integer] how many a search can return
+      FolderRow = Data.define(:uri, :name, :priority, :messages)
+
+      # What the index holds.
+      #
+      # @!attribute [r] messages
+      #   @return [Integer] those a search can return, copies counted one by one
+      # @!attribute [r] downloaded
+      #   @return [Integer] how many of them Gloda saw the body of
+      # @!attribute [r] folders
+      #   @return [Integer]
+      # @!attribute [r] never_indexed
+      #   @return [Integer] how many of the folders Gloda skips
+      # @!attribute [r] newest
+      #   @return [Time, nil] the latest message's date
+      Stats = Data.define(:messages, :downloaded, :folders, :never_indexed, :newest)
+
       # @param gloda [Gloda] the index service whose snapshot this queries.
       # @return [Mail]
       def initialize(gloda:)
@@ -63,14 +138,13 @@ module ThunderbirdDesktop
       # @param before [Time, nil] only messages on/before this instant.
       # @param folder_uris [Array<String>, nil] only messages in one of these
       #   +folderURI+s; {MailFolder} turns a name into them.
-      # @return [Array<Hash>] +[{message_id:, date: Time, from:, to:,
-      #   subject:, folder:, snippet:}, …]+, best first, deduped; +folder:+ is
-      #   {MailFolder.path_of} its URI.
+      # @return [Array<Hit>] best first, deduped.
       def search(query:, limit:, from: nil, to: nil, subject: nil,
                  after: nil, before: nil, folder_uris: nil)
         fetch = [limit * OVERFETCH, MIN_FETCH].max
-        rows = @gloda.with_fresh_db do |db|
-          if query.to_s.strip.empty?
+        listing = query.to_s.strip.empty?
+        rows = @gloda.with_fresh_db(fts: !listing) do |db|
+          if listing
             filter_only(db, from:, to:, subject:, after:, before:, folder_uris:, fetch:)
           else
             fts_search(db, query:, from:, to:, subject:, after:, before:, folder_uris:, fetch:)
@@ -79,30 +153,16 @@ module ThunderbirdDesktop
         dedup(rows).first(limit)
       end
 
-      # Full decoded body + headers + attachments for one message.
+      # Full decoded body + headers + attachments for one message; of its
+      # copies, one Gloda saw the body of.
       #
-      # +folder_uris+ is every folder holding a copy, this row's own first —
-      # Gmail fans one message out over its labels, and any copy carries the
-      # same attachment bytes.
-      #
-      # +downloaded+ is whether Gloda saw the message's body. It parses the
-      # MIME only for a message in a local folder or one whose IMAP body is
-      # offline; any other it indexes from headers alone, leaving body and
-      # attachment names NULL — where a parsed message with no text or no
-      # attachments has an empty string (+IndexMsg.sys.mjs+, Thunderbird
-      # 159). So +attachments+ empty means "none" only when +downloaded+.
-      # Of a message's copies, one Gloda saw the body of is read first.
-      #
-      # @param message_id [String] the {#search} handle (an RFC +Message-ID+
-      #   or a +gloda:<id>+ fallback).
-      # @return [Hash, nil] +{message_id:, date:, from:, to:, subject:,
-      #   folder:, folder_uris: Array<String>, attachments: Array<Attachment>,
-      #   body:, downloaded: Boolean}+, or +nil+ if not found.
+      # @param id [String] a {Hit}'s.
+      # @return [Message, nil] +nil+ if not found.
       # @raise [NoMatchingPatternError] on an +attachmentInfos+ entry of a
       #   shape Gloda never wrote.
-      def read(message_id:)
-        gloda_id = message_id.to_s[/\Agloda:(\d+)\z/, 1]
-        where, bind = gloda_id ? ['m.id = ?', gloda_id.to_i] : ['m.headerMessageID = ?', message_id]
+      def read(id)
+        gloda_id = id.to_s[/\Agloda:(\d+)\z/, 1]
+        where, bind = gloda_id ? ['m.id = ?', gloda_id.to_i] : ['m.headerMessageID = ?', id]
         row, attr_id, uris = @gloda.with_fresh_db do |db|
           row = db.execute(<<~SQL, [bind]).first
             SELECT m.id, m.headerMessageID, m.date,
@@ -135,14 +195,13 @@ module ThunderbirdDesktop
         end
         return nil unless row
 
-        id, header_msgid, date_us, body, subj, author, recipients, folder_uri, json, downloaded = row
-        {
-          message_id: header_msgid && !header_msgid.empty? ? header_msgid : "gloda:#{id}",
-          date: to_time(date_us), from: Gloda.strip_undefined(author),
-          to: Gloda.strip_undefined(recipients), subject: subj,
-          folder: MailFolder.path_of(folder_uri), folder_uris: [folder_uri, *uris].compact.uniq,
-          attachments: attachments(json, attr_id), body: body.to_s, downloaded: downloaded == 1
-        }
+        row_id, header_msgid, date_us, body, subject, author, recipients, folder_uri, json, downloaded = row
+        Message.new(
+          id: handle(header_msgid, row_id), date: to_time(date_us), from: Gloda.strip_undefined(author),
+          to: Gloda.strip_undefined(recipients), subject:, folder: MailFolder.path_of(folder_uri),
+          folder_uris: [folder_uri, *uris].compact.uniq, attachments: attachments(json, attr_id), body: body.to_s,
+          downloaded: downloaded == 1
+        )
       end
 
       # The folders whose mail {#search} can't return, because Thunderbird
@@ -159,12 +218,10 @@ module ThunderbirdDesktop
 
       # Gloda's folders as it stores them; {MailFolder.all} makes sense of them.
       #
-      # @return [Array<Hash>] +[{uri:, name:, priority:, messages:}, …]+, in
-      #   the order they were first indexed: +priority:+ is
-      #   +indexingPriority+, +messages:+ how many a search can return.
+      # @return [Array<FolderRow>] in the order they were first indexed.
       def folders
         @gloda.with_fresh_db do |db|
-          db.execute(<<~SQL).map { |uri, name, priority, messages| { uri:, name:, priority:, messages: } }
+          db.execute(<<~SQL).map { |uri, name, priority, messages| FolderRow.new(uri:, name:, priority:, messages:) }
             SELECT fl.folderURI, fl.name, fl.indexingPriority, count(c.docid)
             FROM folderLocations fl
             LEFT JOIN messages m ON m.folderID = fl.id AND m.deleted = 0
@@ -174,13 +231,7 @@ module ThunderbirdDesktop
         end
       end
 
-      # What the index holds, for the log line of a search that found nothing.
-      #
-      # @return [Hash{Symbol => Object}] +messages:+, those a search can
-      #   return, copies counted one by one; +downloaded:+, how many of them
-      #   Gloda saw the body of (see {#read}); +folders:+; +never_indexed:+,
-      #   how many of those Gloda skips; +newest:+, the latest message's
-      #   +Time+, +nil+ without one.
+      # @return [Stats]
       def stats
         @gloda.with_fresh_db do |db|
           messages, downloaded, newest = db.execute(<<~SQL).first
@@ -191,7 +242,7 @@ module ThunderbirdDesktop
           folders, never_indexed = db.execute(<<~SQL, [NEVER_INDEXED]).first
             SELECT count(*), count(CASE WHEN indexingPriority = ? THEN 1 END) FROM folderLocations
           SQL
-          { messages:, downloaded:, folders:, never_indexed:, newest: to_time(newest) }
+          Stats.new(messages:, downloaded:, folders:, never_indexed:, newest: to_time(newest))
         end
       end
 
@@ -285,32 +336,34 @@ module ThunderbirdDesktop
       end
 
       # @param rows [Array<Array>] raw rows.
-      # @return [Array<Hash>] hit hashes, deduped by handle, in the order
-      #   each handle first appears; a hit is its first downloaded copy, or
+      # @return [Array<Hit>] deduped by id, in the order
+      #   each id first appears; a hit is its first downloaded copy, or
       #   its first copy when none is.
       def dedup(rows)
         seen = {}
         rows.each do |row|
           downloaded = row.last == 1
           hit = row_to_hit(row)
-          kept = seen[hit[:message_id]]
-          seen[hit[:message_id]] = [hit, downloaded] if kept.nil? || (downloaded && !kept.last)
+          kept = seen[hit.id]
+          seen[hit.id] = [hit, downloaded] if kept.nil? || (downloaded && !kept.last)
         end
         seen.values.map(&:first)
       end
 
       # @param row [Array] +[headerMessageID, id, date_us, subject, author,
       #   recipients, folder_uri, snippet, downloaded]+
-      # @return [Hash]
+      # @return [Hit]
       def row_to_hit(row)
-        header_msgid, id, date_us, subject, author, recipients, folder_uri, snippet, = row
-        {
-          message_id: header_msgid && !header_msgid.empty? ? header_msgid : "gloda:#{id}",
-          date: to_time(date_us), from: Gloda.strip_undefined(author),
-          to: Gloda.strip_undefined(recipients), subject: subject,
-          folder: MailFolder.path_of(folder_uri), snippet: snippet.to_s.strip
-        }
+        header_msgid, row_id, date_us, subject, author, recipients, folder_uri, snippet, = row
+        Hit.new(id: handle(header_msgid, row_id), date: to_time(date_us), from: Gloda.strip_undefined(author),
+                to: Gloda.strip_undefined(recipients), subject:, folder: MailFolder.path_of(folder_uri),
+                snippet: snippet.to_s.strip)
       end
+
+      # @param header_msgid [String, nil] the +Message-ID+.
+      # @param row_id [Integer] +messages.id+.
+      # @return [String] a {Hit}'s +id+.
+      def handle(header_msgid, row_id) = header_msgid.to_s.empty? ? "gloda:#{row_id}" : header_msgid
 
       # @param prtime_us [Integer, nil] PRTime microseconds since epoch.
       # @return [Time, nil]

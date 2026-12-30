@@ -280,7 +280,7 @@ is **mbox** (extensionless files, `file(1)` "Mailbox text"), under
   and no `attachmentInfos`, even with the server reachable (testbed, 159: 14
   attachment mails in a folder with its Offline flag cleared). A NULL
   `c2attachmentNames` is the tell — a parsed message with none has `""` — which
-  {ThunderbirdDesktop::Gloda::Mail#read} reports as `downloaded: false`. Downloading the folder
+  {ThunderbirdDesktop::Gloda::Mail::Message#downloaded?} tells. Downloading the folder
   later makes Gloda re-index them with body and attachment list. "Not stored" is left for a copy gone from the offline
   store after Gloda indexed it with a body.
 - **Read live, without a snapshot:** an mbox has no SQLite-style lock, and a

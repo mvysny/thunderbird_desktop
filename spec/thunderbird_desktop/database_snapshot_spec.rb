@@ -137,10 +137,10 @@ describe ThunderbirdDesktop::DatabaseSnapshot do
     end
   end
 
-  it 'raises TornError when the source cannot be copied' do
+  it 'raises Busy when the source cannot be copied' do
     Dir.mktmpdir do |dir|
       snap = DatabaseSnapshot.new(source: File.join(dir, 'ghost.sqlite'), dir: File.join(dir, 'cache'))
-      assert_raises(DatabaseSnapshot::TornError) { snap.refresh(attempts: 2, backoff: 0) }
+      assert_raises(ThunderbirdDesktop::Busy) { snap.refresh(attempts: 2, backoff: 0) }
     end
   end
 
@@ -151,8 +151,8 @@ describe ThunderbirdDesktop::DatabaseSnapshot do
       src = make_db(dir)
       File.write("#{src}-journal", '')
       snap = DatabaseSnapshot.new(source: src, dir: File.join(dir, 'cache'))
-      error = assert_raises(DatabaseSnapshot::TornError) { snap.refresh(attempts: 2, backoff: 0) }
-      assert_equal DatabaseSnapshot::BUSY, error.message
+      error = assert_raises(ThunderbirdDesktop::Busy) { snap.refresh(attempts: 2, backoff: 0) }
+      assert_match(/busy writing to its database/, error.message)
     end
   end
 

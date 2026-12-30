@@ -60,15 +60,19 @@ describe ThunderbirdDesktop::Gloda do
     Dir.mktmpdir do |dir|
       absent = Gloda.new(gloda_path: File.join(dir, 'nope.sqlite'), cache_dir: File.join(dir, 'c'))
       refute absent.available?
+      assert absent.empty?
+      assert_raises(ThunderbirdDesktop::EmptyIndex) { absent.with_fresh_db { |db| db } }
     end
   end
 
-  it 'yields a queryable, FTS-indexed connection through with_fresh_db' do
+  it 'yields a queryable connection, FTS-indexed when asked' do
     with_gloda(rows: 3) do |gloda|
       count = gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') }
       assert_equal 3, count
-      # the service built the FTS5 index the views rely on
-      hits = gloda.with_fresh_db { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'") }
+      assert_raises(ThunderbirdDesktop::UnsupportedSchema, 'not built before it is needed') do
+        gloda.with_fresh_db { |db| db.execute('SELECT * FROM fts') }
+      end
+      hits = gloda.with_fresh_db(fts: true) { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'") }
       assert_equal 3, hits
     end
   end
@@ -81,7 +85,7 @@ describe ThunderbirdDesktop::Gloda do
 
       # a fresh with_fresh_db sees it (re-snapshot + reindex fired)
       assert_equal 2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') }
-      assert_equal 1, gloda.with_fresh_db { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'zebra'") }
+      assert_equal 1, gloda.with_fresh_db(fts: true) { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'zebra'") }
     end
   end
 
@@ -136,7 +140,7 @@ describe ThunderbirdDesktop::Gloda do
 
   it "says so when Thunderbird's index has another shape than this gem knows" do
     with_gloda do |gloda|
-      err = assert_raises(Gloda::UnsupportedSchema) { gloda.with_fresh_db { |db| db.execute('SELECT gone FROM messages') } }
+      err = assert_raises(ThunderbirdDesktop::UnsupportedSchema) { gloda.with_fresh_db { |db| db.execute('SELECT gone FROM messages') } }
       assert_match(/can't read this version of Thunderbird's mail index \(.*gone/, err.message)
     end
   end
@@ -159,7 +163,7 @@ describe ThunderbirdDesktop::Gloda do
       assert_equal 2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') }
       gloda.close # what one user of it does while another still holds it
       assert_equal 2, gloda.with_fresh_db { |db| db.get_first_value('SELECT count(*) FROM messages') }
-      assert_equal 2, gloda.with_fresh_db { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'") }
+      assert_equal 2, gloda.with_fresh_db(fts: true) { |db| db.get_first_value("SELECT count(*) FROM fts WHERE fts MATCH 'body'") }
     end
   end
 end

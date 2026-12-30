@@ -3,7 +3,7 @@
 module ThunderbirdDesktop
   # Locates the active Thunderbird profile on disk and derives the paths
   # the mail/calendar backends read. Discovery *never guesses*: it either
-  # resolves one profile unambiguously, raises {DiscoveryError} with a
+  # resolves one profile unambiguously, raises a {ProfileError} with a
   # fix, or (when Thunderbird isn't installed) returns +nil+ so the
   # caller can go without.
   #
@@ -70,11 +70,6 @@ module ThunderbirdDesktop
     #   the order Fedora's build loads them, after the program's own.
     SYSTEM_PREF_DIRS = %w[/etc/thunderbird/pref /etc/thunderbird/defaults/pref].freeze
 
-    # Raised when discovery is ambiguous or an override is unusable — the
-    # message names the offending paths and the fix. It takes the
-    # user to fix.
-    class DiscoveryError < StandardError; end
-
     # @return [String] absolute path of the resolved profile directory.
     attr_reader :dir
 
@@ -93,9 +88,11 @@ module ThunderbirdDesktop
     # @param roots [Hash{Symbol => String}] install roots to probe, in
     #   preference order; the spec points it at temp dirs.
     # @return [Profile, nil] the resolved profile, or +nil+ if none found.
-    # @raise [DiscoveryError] if +profile_dir+ isn't a directory, if two
-    #   roots hold a profile with a mail account, or if a root's
-    #   +profiles.ini+ doesn't say which of its profiles is in use.
+    # @raise [AmbiguousProfile] if two roots hold a profile with a mail
+    #   account, or a root's +profiles.ini+ doesn't say which of its profiles
+    #   is in use.
+    # @raise [ProfileError] if +profile_dir+ isn't a directory, or a
+    #   +profiles.ini+ names no usable profile.
     def self.discover(profile_dir: nil, roots: default_roots)
       return from_override(profile_dir) if profile_dir
 
@@ -107,7 +104,7 @@ module ThunderbirdDesktop
       live = present.select(&:mail_account?)
       if live.size > 1
         paths = live.map(&:dir).join(' and ')
-        raise DiscoveryError,
+        raise AmbiguousProfile,
               "Found Thunderbird profiles with mail accounts under two roots (#{paths}). " \
               'This usually means a stale profile from an old install. Delete the ' \
               'obsolete root, or pass profile_dir: to pick one explicitly.'
@@ -219,6 +216,13 @@ module ThunderbirdDesktop
       end
     end
 
+    # @return [String, nil] the Thunderbird that last ran this profile, e.g.
+    #   +"162.0"+; +nil+ before its first start has finished.
+    def thunderbird_version
+      ini_path = File.join(@dir, 'compatibility.ini')
+      File.binread(ini_path)[/^LastVersion=([^_\r\n]+)/, 1] if File.file?(ini_path)
+    end
+
     # @return [String] the calendar stores directory.
     def calendar_dir = File.join(@dir, 'calendar-data')
 
@@ -237,11 +241,11 @@ module ThunderbirdDesktop
 
     # @param profile_dir [String]
     # @return [Profile]
-    # @raise [DiscoveryError] if it isn't a directory.
+    # @raise [ProfileError] if it isn't a directory.
     def self.from_override(profile_dir)
       dir = File.expand_path(profile_dir)
       unless File.directory?(dir)
-        raise DiscoveryError, "profile_dir #{dir.inspect} is not a directory."
+        raise ProfileError, "profile_dir #{dir.inspect} is not a directory."
       end
 
       new(dir: dir, variant: :override)
@@ -250,12 +254,12 @@ module ThunderbirdDesktop
 
     # @param root [String] an install root known to hold a profiles.ini.
     # @return [String] the resolved (absolute) profile directory.
-    # @raise [DiscoveryError] on an unresolvable / ambiguous ini.
+    # @raise [ProfileError] on an unresolvable / ambiguous ini.
     def self.resolve_within(root)
       ini_path = File.join(root, 'profiles.ini')
       sections = read_ini(ini_path)
       profiles = sections.select { |name, _| name.start_with?('Profile') }.values
-      raise DiscoveryError, "#{ini_path}: no [Profile…] sections." if profiles.empty?
+      raise ProfileError, "#{ini_path}: no [Profile…] sections." if profiles.empty?
 
       installs = sections.select { |name, _| name.start_with?('Install') }.values
       in_use = installs.filter_map { |s| s['Default'] }.uniq
@@ -271,12 +275,13 @@ module ThunderbirdDesktop
     #   +[Install…]+ sections, each written as its profile's +Path=+.
     # @param ini_path [String] resolves the paths, and for error messages.
     # @return [Hash{String => String}] the chosen +[ProfileN]+ section.
-    # @raise [DiscoveryError] when they name no listed profile, or several of
-    #   which not exactly one has a mail account.
+    # @raise [ProfileError] when they name no listed profile.
+    # @raise [AmbiguousProfile] when they name several, of which not exactly
+    #   one has a mail account.
     def self.install_section(profiles, in_use, ini_path)
       named = profiles.select { |s| in_use.include?(s['Path']) }
       if named.empty?
-        raise DiscoveryError,
+        raise ProfileError,
               "#{ini_path}: its [Install…] sections name #{in_use.join(', ')}, which no [Profile…] section " \
               'lists. Pass profile_dir: to pick a profile.'
       end
@@ -285,7 +290,7 @@ module ThunderbirdDesktop
       live = named.select { |s| new(dir: section_dir(s, ini_path), variant: :override).mail_account? }
       return live.first if live.size == 1
 
-      raise DiscoveryError,
+      raise AmbiguousProfile,
             "#{ini_path}: its [Install…] sections name several profiles (#{labels(named)}), and " \
             "#{live.empty? ? 'none' : 'more than one'} has a mail account. Pass profile_dir: to pick one."
     end
@@ -296,13 +301,13 @@ module ThunderbirdDesktop
     # @param profiles [Array<Hash{String => String}>] the +[ProfileN]+ sections.
     # @param ini_path [String] for error messages.
     # @return [Hash{String => String}] the chosen +[ProfileN]+ section.
-    # @raise [DiscoveryError] on several profiles with no default.
+    # @raise [AmbiguousProfile] on several profiles with no default.
     def self.default_section(profiles, ini_path)
       default = profiles.find { |s| s['Default'] == '1' }
       return default if default
       return profiles.first if profiles.size == 1
 
-      raise DiscoveryError,
+      raise AmbiguousProfile,
             "#{ini_path}: several profiles (#{labels(profiles)}) and none is Default=1. " \
             'Pass profile_dir: to pick one.'
     end
@@ -311,10 +316,10 @@ module ThunderbirdDesktop
     # @param section [Hash{String => String}] a +[ProfileN]+ section.
     # @param ini_path [String] the ini a relative +Path+ is resolved beside.
     # @return [String] the profile's absolute directory.
-    # @raise [DiscoveryError] when the section has no +Path=+.
+    # @raise [ProfileError] when the section has no +Path=+.
     def self.section_dir(section, ini_path)
       path = section['Path'] or
-        raise DiscoveryError, "#{ini_path}: chosen profile has no Path= key."
+        raise ProfileError, "#{ini_path}: chosen profile has no Path= key."
 
       # IsRelative defaults to relative; only an explicit 0 means absolute.
       section['IsRelative'] == '0' ? File.expand_path(path) : File.join(File.dirname(ini_path), path)

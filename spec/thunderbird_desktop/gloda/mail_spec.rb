@@ -93,7 +93,7 @@ describe ThunderbirdDesktop::Gloda::Mail do
   it 'dedups Gmail label duplicates by Message-ID' do
     with_mail do |mail|
       hits = mail.search(query: 'invoice', limit: 10)
-      ids = hits.map { |h| h[:message_id] }
+      ids = hits.map { |h| h.id }
       assert_equal 1, ids.count('<a@x>'), 'the All-Mail duplicate is collapsed'
       assert_includes ids, 'gloda:5', 'header-less message gets a gloda: handle'
     end
@@ -105,19 +105,19 @@ describe ThunderbirdDesktop::Gloda::Mail do
       # shorter document, outranks the other.
       hits = mail.search(query: 'quarterly', limit: 10)
 
-      assert_equal ['<e@x>'], hits.map { |h| h[:message_id] }
-      assert_equal '[Gmail]/All Mail', hits.first[:folder]
-      assert_includes hits.first[:snippet], 'attached'
+      assert_equal ['<e@x>'], hits.map { |h| h.id }
+      assert_equal '[Gmail]/All Mail', hits.first.folder
+      assert_includes hits.first.snippet, 'attached'
 
       listed = mail.search(query: '', limit: 10, subject: 'Quarterly').first
-      assert_equal '[Gmail]/All Mail', listed[:folder]
-      assert_equal 'the report is attached', listed[:snippet]
+      assert_equal '[Gmail]/All Mail', listed.folder
+      assert_equal 'the report is attached', listed.snippet
     end
   end
 
   it 'ORs query words (recall-first): any word can match' do
     with_mail do |mail|
-      ids = mail.search(query: 'invoice lunch', limit: 10).map { |h| h[:message_id] }
+      ids = mail.search(query: 'invoice lunch', limit: 10).map { |h| h.id }
       assert_includes ids, '<a@x>'
       assert_includes ids, '<b@x>', 'a message matching only the second word still appears'
     end
@@ -132,18 +132,18 @@ describe ThunderbirdDesktop::Gloda::Mail do
   it 'ranks the strongest match first' do
     with_mail do |mail|
       hits = mail.search(query: 'invoice', limit: 1)
-      assert_equal '<a@x>', hits.first[:message_id]
-      assert_equal 'Invoice 2024', hits.first[:subject]
+      assert_equal '<a@x>', hits.first.id
+      assert_equal 'Invoice 2024', hits.first.subject
     end
   end
 
   it 'applies structured filters' do
     with_mail do |mail|
-      assert_equal ['<b@x>'], mail.search(query: 'lunch', limit: 10, from: 'bob').map { |h| h[:message_id] }
+      assert_equal ['<b@x>'], mail.search(query: 'lunch', limit: 10, from: 'bob').map { |h| h.id }
       # date filter: only the D4 invoice survives after: D2
-      assert_equal ['gloda:5'], mail.search(query: 'invoice', limit: 10, after: D2).map { |h| h[:message_id] }
+      assert_equal ['gloda:5'], mail.search(query: 'invoice', limit: 10, after: D2).map { |h| h.id }
       # folder filter narrows to the All-Mail copy
-      folders = mail.search(query: 'invoice', limit: 10, folder_uris: ['imap://me@x/[Gmail]/All Mail']).map { |h| h[:folder] }
+      folders = mail.search(query: 'invoice', limit: 10, folder_uris: ['imap://me@x/[Gmail]/All Mail']).map { |h| h.folder }
       assert_equal ['[Gmail]/All Mail'], folders
     end
   end
@@ -158,7 +158,7 @@ describe ThunderbirdDesktop::Gloda::Mail do
         end
       db.close
       gloda = Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'), cache_dir: File.join(dir, 'cache2'))
-      ids = ->(**filter) { GlodaMail.new(gloda:).search(query: '', limit: 10, **filter).map { |h| h[:message_id] }.sort }
+      ids = ->(**filter) { GlodaMail.new(gloda:).search(query: '', limit: 10, **filter).map { |h| h.id }.sort }
       assert_equal ['n0@x'], ids[from: 'A_B@']
       assert_equal ['n0@x'], ids[subject: '100%']
       assert_equal ['n2@x'], ids[from: 'mäkinen', subject: 'árvíz']
@@ -171,64 +171,64 @@ describe ThunderbirdDesktop::Gloda::Mail do
   it "strips Gloda's literal undefined from author and recipients, in search and read" do
     with_mail do |mail|
       hit = mail.search(query: 'lunch', limit: 10, from: 'bob').first
-      rec = mail.read(message_id: '<b@x>')
+      rec = mail.read('<b@x>')
 
       [hit, rec].each do |h|
-        assert_equal 'Bob <bob@example.com>', h[:from]
-        assert_equal 'me@example.com, Undefined Smith <smith@example.com>', h[:to]
+        assert_equal 'Bob <bob@example.com>', h.from
+        assert_equal 'me@example.com, Undefined Smith <smith@example.com>', h.to
       end
     end
   end
 
   it 'reads a full message by Message-ID and by gloda: handle' do
     with_mail do |mail|
-      rec = mail.read(message_id: '<a@x>')
-      assert_includes rec[:body], 'invoice attached'
-      assert_equal 'INBOX', rec[:folder]
-      assert_kind_of Time, rec[:date]
+      rec = mail.read('<a@x>')
+      assert_includes rec.body, 'invoice attached'
+      assert_equal 'INBOX', rec.folder
+      assert_kind_of Time, rec.date
 
-      assert_includes mail.read(message_id: 'gloda:5')[:body], 'no header id'
-      assert_nil mail.read(message_id: '<does-not-exist@x>')
+      assert_includes mail.read('gloda:5').body, 'no header id'
+      assert_nil mail.read('<does-not-exist@x>')
     end
   end
 
   it "lists attachments in Gloda's order, the content type lowercased" do
     with_mail do |mail|
-      atts = mail.read(message_id: '<a@x>')[:attachments]
+      atts = mail.read('<a@x>').attachments
 
       assert_equal %w[invoice.pdf logo.png], atts.map(&:name)
       assert_equal 'application/pdf', atts.first.content_type
       assert_equal ['1.2', 84_000, false], [atts.first.part, atts.first.size, atts.first.external]
-      assert_empty mail.read(message_id: '<b@x>')[:attachments]
+      assert_empty mail.read('<b@x>').attachments
     end
   end
 
   it 'tells a message Gloda saw the body of from one indexed from headers alone' do
     with_mail do |mail|
-      assert mail.read(message_id: '<a@x>')[:downloaded]
-      assert mail.read(message_id: '<b@x>')[:downloaded], 'an empty attachment list is still a seen body'
+      assert mail.read('<a@x>').downloaded
+      assert mail.read('<b@x>').downloaded, 'an empty attachment list is still a seen body'
 
-      rec = mail.read(message_id: '<f@x>')
-      refute rec[:downloaded]
-      assert_equal '', rec[:body]
-      assert_empty rec[:attachments]
+      rec = mail.read('<f@x>')
+      refute rec.downloaded
+      assert_equal '', rec.body
+      assert_empty rec.attachments
     end
   end
 
   it 'reads the copy whose body was downloaded, over a headers-only one' do
     with_mail do |mail|
-      rec = mail.read(message_id: '<e@x>')
+      rec = mail.read('<e@x>')
 
-      assert rec[:downloaded]
-      assert_equal '[Gmail]/All Mail', rec[:folder]
-      assert_equal 'the report is attached', rec[:body]
-      assert_equal 'imap://me@x/[Gmail]/All Mail', rec[:folder_uris].first
+      assert rec.downloaded
+      assert_equal '[Gmail]/All Mail', rec.folder
+      assert_equal 'the report is attached', rec.body
+      assert_equal 'imap://me@x/[Gmail]/All Mail', rec.folder_uris.first
     end
   end
 
   it 'counts what the index holds, without the deleted' do
     with_mail do |mail|
-      assert_equal({ messages: 7, downloaded: 5, folders: 2, never_indexed: 0, newest: D4 }, mail.stats)
+      assert_equal GlodaMail::Stats.new(messages: 7, downloaded: 5, folders: 2, never_indexed: 0, newest: D4), mail.stats
     end
   end
 
@@ -236,11 +236,11 @@ describe ThunderbirdDesktop::Gloda::Mail do
     with_mail do |mail|
       # The read picks the newest row; both copies share a date, so the order
       # is whichever row came first, and the other folder must follow it.
-      uris = mail.read(message_id: '<a@x>')[:folder_uris]
+      uris = mail.read('<a@x>').folder_uris
 
       assert_equal ['imap://me@x/INBOX', 'imap://me@x/[Gmail]/All Mail'].sort, uris.sort
       assert_equal 2, uris.size
-      assert_equal ['imap://me@x/INBOX'], mail.read(message_id: 'gloda:5')[:folder_uris]
+      assert_equal ['imap://me@x/INBOX'], mail.read('gloda:5').folder_uris
     end
   end
 end

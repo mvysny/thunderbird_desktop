@@ -39,12 +39,13 @@ describe ThunderbirdDesktop::Reply do
       FileUtils.mkdir_p(store)
       stored = "From - x\nX-Mozilla-Status: 0001\nMessage-ID: <#{id}>\n#{headers}\nFrom: body@x.example\n".gsub("\n", "\r\n")
       File.binwrite(File.join(store, 'INBOX'), headers ? stored : '')
-      record = { message_id: id, subject:, folder_uris: [folder], downloaded: }
+      message = ThunderbirdDesktop::Gloda::Mail::Message.new(id:, date: nil, from: nil, to: nil, subject:, folder: 'INBOX',
+                                                             folder_uris: [folder], attachments: [], body: '', downloaded:)
       backend = Object.new
-      backend.define_singleton_method(:read) { |message_id:| record if message_id == id }
+      backend.define_singleton_method(:read) { |wanted| message if wanted == id }
       profile = ThunderbirdDesktop::Profile.new(dir:, variant: :override)
       yield backend, profile if block_given?
-      described_class.for(message_id: id, backend:, profile:, all:)
+      described_class.for(id, backend:, profile:, all:)
     end
   end
 
@@ -103,7 +104,7 @@ describe ThunderbirdDesktop::Reply do
       assert_kind_of ThunderbirdDesktop::Error, raised
       assert_match(/this message/, raised.message)
     end
-    reply_to(plan) { |backend, profile| assert_nil described_class.for(message_id: 'nope@x', backend:, profile:) }
+    reply_to(plan) { |backend, profile| assert_nil described_class.for('nope@x', backend:, profile:) }
   end
 
   it 'takes hostile headers for data: the draft made of them gets no header of its own' do

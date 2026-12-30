@@ -41,7 +41,7 @@ module ThunderbirdDesktop
   class Recurrence
     # Raised for a series this class won't expand: a rule part, zone or date
     # it can't read, or one past the guards. The message names the culprit.
-    class Unexpandable < StandardError; end
+    class Unexpandable < Error; end
 
     # @return [Array<String>] the +FREQ+ values that expand.
     FREQUENCIES = %w[DAILY WEEKLY MONTHLY YEARLY].freeze

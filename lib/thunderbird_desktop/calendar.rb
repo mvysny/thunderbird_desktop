@@ -14,7 +14,7 @@ module ThunderbirdDesktop
   #   cal = Calendar.new(calendar_dbs: profile.calendar_dbs, cache_dir: dir)
   #   cal.event_count     # 0 → nothing cached (prompt the user to enable Offline Support)
   #   cal.search(query: 'standup', limit: 10)
-  #   cal.read(event_id: hit[:event_id])
+  #   cal.read(hit.id)
   #
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
   # refreshed when the source generation moves.
@@ -58,6 +58,52 @@ module ThunderbirdDesktop
     #   for the master, same as {ALL_DAY_FLAG}.
     RECURRENCE_FLAG = 16
 
+    # One search result: a single event, or one occurrence of a series.
+    #
+    # @!attribute [r] id
+    #   @return [String] what {#read} takes, the event's UID; a series'
+    #     occurrences share it
+    # @!attribute [r] title
+    #   @return [String, nil]
+    # @!attribute [r] start
+    #   @return [Time, nil] in UTC, see "Time & all-day encoding" above
+    # @!attribute [r] finish
+    #   @return [Time, nil] in UTC; exclusive, so an all-day event's is the
+    #     midnight after its last day
+    # @!attribute [r] start_tz
+    #   @return [String, nil] the event's own zone
+    # @!attribute [r] finish_tz
+    #   @return [String, nil]
+    # @!attribute [r] all_day
+    #   @return [Boolean]
+    # @!attribute [r] recurring
+    #   @return [Boolean]
+    # @!attribute [r] location
+    #   @return [String, nil]
+    Hit = Data.define(:id, :title, :start, :finish, :start_tz, :finish_tz, :all_day, :recurring, :location) do
+      # @return [Boolean] whether it takes whole days, not hours.
+      def all_day? = all_day
+
+      # @return [Boolean] whether it belongs to a series.
+      def recurring? = recurring
+    end
+
+    # One event in full. +id+ to +location+ are {Hit}'s.
+    #
+    # @!attribute [r] description
+    #   @return [String, nil]
+    # @!attribute [r] status
+    #   @return [String, nil] iCalendar's, e.g. +"CONFIRMED"+
+    # @!attribute [r] attendees
+    #   @return [Array<IcalLine::Attendee>] the organizer first
+    Event = Data.define(*Hit.members, :description, :status, :attendees) do
+      # @return [Boolean] whether it takes whole days, not hours.
+      def all_day? = all_day
+
+      # @return [Boolean] whether it belongs to a series.
+      def recurring? = recurring
+    end
+
     # @param calendar_dbs [Array<String>] existing calendar store paths
     #   (see {Profile#calendar_dbs}); may be empty.
     # @param cache_dir [String] private 0700 dir for the snapshot copies.
@@ -74,11 +120,18 @@ module ThunderbirdDesktop
     # @return [Integer] total events cached to disk across all stores. Zero
     #   means every calendar is memory-only (Offline Support off), which a
     #   caller should tell apart from "no events".
+    # @raise [Busy] when Thunderbird is busy and a store has no copy yet.
+    # @raise [UnsupportedSchema]
     def event_count
-      @lock.synchronize do
-        ensure_fresh
-        @conns.values.sum { |db| db.get_first_value('SELECT count(*) FROM cal_events').to_i }
-      end
+      with_fresh_dbs { |dbs| dbs.sum { |db| db.get_first_value('SELECT count(*) FROM cal_events').to_i } }
+    end
+
+    # @return [Integer, nil] the version of the stores' schema, 23 in
+    #   Thunderbird 162; +nil+ without a store.
+    # @raise [Busy] as {#event_count}.
+    # @raise [UnsupportedSchema]
+    def schema_version
+      with_fresh_dbs { |dbs| dbs.filter_map { |db| db.get_first_value('SELECT version FROM cal_calendar_schema_version') }.max }
     end
 
     # Search events by title / description / location.
@@ -116,25 +169,23 @@ module ThunderbirdDesktop
     # @param recurring [Boolean, nil] +true+ → only recurring events, +false+
     #   → only single (non-recurring) events, +nil+ → both.
     # @param now [Time] the clock {#current_of} reads.
-    # @return [Array<Hash>] +[{event_id:, title:, start: Time, end: Time,
-    #   all_day: Boolean, recurring: Boolean, start_tz:, end_tz:, location:}, …]+
+    # @return [Array<Hit>]
+    # @raise [Busy] as {#event_count}.
+    # @raise [UnsupportedSchema]
     def search(query:, limit:, after: nil, before: nil, recurring: nil, now: Time.now)
       words = query.to_s.scan(/[[:alnum:]]+/).map { |w| fold(w) }
       ranged = !(after || before).nil?
       today = local_midnight(now)
       # Only the fetch is guarded — the folding and ranking below run on
       # materialized rows and touch no connection.
-      rows = @lock.synchronize do
-        ensure_fresh
-        @conns.values.flat_map { |db| search_db(db, words:, after:, before:, today:) }
-      end
+      rows = with_fresh_dbs { |dbs| dbs.flat_map { |db| search_db(db, words:, after:, before:, today:) } }
       series =
         if ranged
           rows.map { |h| h.merge(recurring: h[:recurring] || h[:occurrence]).except(:occurrence) }
         else
           # Group on the *base* UID (see #base_uid), not the raw id, so Google's
           # this-and-following splits fold into one series instead of 20+ hits.
-          rows.group_by { |h| base_uid(h[:event_id]) }.map { |_uid, group| fold_series(group, today) }
+          rows.group_by { |h| base_uid(h[:id]) }.map { |_uid, group| fold_series(group, today) }
         end
       # Phrase-first: once any event matches the words adjacently, drop the
       # OR-any-word matches — else a two-word query floods with events sharing
@@ -151,21 +202,21 @@ module ThunderbirdDesktop
       # From an +after+ the cap must cut the far end, not the days nearest it.
       order = after ? 1 : -1
       series.sort_by { |h| [-h[:score], order * (h[:start]&.to_i || 0)] }
-            .first(limit).map { |h| h.except(:score, :phrase) }
+            .first(limit).map { |h| Hit.new(**h.except(:score, :phrase)) }
     end
 
     # Full event detail for one event UID; for a recurring one, that of its
     # current occurrence (see {#current_of}), edits included. The guest list is
     # always the series'.
     #
-    # @param event_id [String] the {#search} handle (the event UID).
+    # @param event_id [String] a {Hit}'s +id+.
     # @param now [Time] the clock {#current_of} reads.
-    # @return [Hash, nil] the search shape plus +:description+, +:status+,
-    #   and +:attendees+ (see {#attendees}), or +nil+ if not found.
-    def read(event_id:, now: Time.now)
-      @lock.synchronize do
-        ensure_fresh
-        @conns.each_value do |db|
+    # @return [Event, nil] +nil+ if not found.
+    # @raise [Busy] as {#event_count}.
+    # @raise [UnsupportedSchema]
+    def read(event_id, now: Time.now)
+      with_fresh_dbs do |dbs|
+        dbs.each do |db|
           # A recurring UID has several rows (master + occurrence exceptions);
           # prefer the master (recurrence_id NULL sorts first) for a stable read.
           rows = db.execute(<<~SQL, [event_id])
@@ -183,8 +234,8 @@ module ThunderbirdDesktop
             event = pick_current([master, *edited], today).merge(recurring: true)
           end
           recurrence_id, status = event[:row].last(2)
-          return event.except(:row).merge(properties(db, cal_id, event_id, recurrence_id),
-                                          status:, attendees: attendees(db, cal_id, event_id))
+          return Event.new(**event.except(:row), **properties(db, cal_id, event_id, recurrence_id),
+                           status:, attendees: attendees(db, cal_id, event_id))
         end
       end
       nil
@@ -211,12 +262,23 @@ module ThunderbirdDesktop
 
     private
 
+    # @yieldparam dbs [Array<SQLite3::Database>] a current copy of each store.
+    # @return [Object] the block's value.
+    # @raise [UnsupportedSchema]
+    def with_fresh_dbs
+      @lock.synchronize do
+        ensure_fresh
+        yield @conns.values
+      end
+    rescue SQLite3::SQLException => e
+      raise UnsupportedSchema, "can't read this version of Thunderbird's calendar (#{e.message})."
+    end
+
     # (Re)snapshot + reopen each store whose source generation moved. While
     # Thunderbird is busy writing, the older copy keeps serving.
     #
     # @return [void]
-    # @raise [DatabaseSnapshot::TornError] Thunderbird is busy and a store
-    #   has no copy yet.
+    # @raise [Busy] when Thunderbird is busy and a store has no copy yet.
     def ensure_fresh
       @snapshots.each do |src, snap|
         next if @conns[src] && snap.current?
@@ -318,7 +380,7 @@ module ThunderbirdDesktop
       before = frame(hit, before)
       recurrence(hit, cal_id, series).starts(after:, before:).map { |start| starting_at(hit, start) }
     rescue Recurrence::Unexpandable => e
-      ThunderbirdDesktop.logger.warn("not expanding recurring event #{hit[:event_id]}: #{e.message}")
+      ThunderbirdDesktop.logger.warn("not expanding recurring event #{hit[:id]}: #{e.message}")
       stored = hit[:start].between?(after || hit[:start], before || hit[:start])
       stored ? [hit] : []
     end
@@ -346,7 +408,7 @@ module ThunderbirdDesktop
       start = rec.starts(after: today, before: nil).first || rec.starts(after: nil, before: today - 1).last
       start ? starting_at(hit, start) : hit
     rescue Recurrence::Unexpandable => e
-      ThunderbirdDesktop.logger.warn("not expanding recurring event #{hit[:event_id]}: #{e.message}")
+      ThunderbirdDesktop.logger.warn("not expanding recurring event #{hit[:id]}: #{e.message}")
       hit
     end
 
@@ -361,14 +423,14 @@ module ThunderbirdDesktop
     # @return [Recurrence] the series of a master's hit.
     # @raise [Recurrence::Unexpandable]
     def recurrence(hit, cal_id, series)
-      lines, overridden = series.map { |by_key| by_key.fetch([cal_id, hit[:event_id]], nil) }
+      lines, overridden = series.map { |by_key| by_key.fetch([cal_id, hit[:id]], nil) }
       Recurrence.new(start: hit[:start], tz: hit[:start_tz], lines: lines || [], overridden: overridden || Set.new)
     end
 
     # @return [Hash] +hit+ moved to +start+, keeping its duration.
     def starting_at(hit, start)
-      duration = hit[:end] - hit[:start] if hit[:end]
-      hit.merge(start: start, end: duration && (start + duration))
+      duration = hit[:finish] - hit[:start] if hit[:finish]
+      hit.merge(start: start, finish: duration && (start + duration))
     end
 
     # +time+'s local wall clock labelled UTC, the frame an all-day event is
@@ -486,15 +548,14 @@ module ThunderbirdDesktop
     end
 
     # @param row [Array] +[id, title, start_us, end_us, start_tz, end_tz, flags]+
-    # @return [Hash] see {#search} for the shape (incl. +all_day+/+recurring+).
+    # @return [Hash{Symbol => Object}] {Hit}'s fields but the location. A hash,
+    #   as the ranking hangs keys of its own on it.
     def build_event(row)
-      id, title, start_us, end_us, start_tz, end_tz, flags = row
+      id, title, start_us, end_us, start_tz, finish_tz, flags = row
       {
-        event_id: id, title: title,
-        start: to_time(start_us), end: to_time(end_us),
+        id:, title:, start: to_time(start_us), finish: to_time(end_us), start_tz:, finish_tz:,
         all_day: (flags.to_i & ALL_DAY_FLAG) != 0,
-        recurring: (flags.to_i & RECURRENCE_FLAG) != 0,
-        start_tz: start_tz, end_tz: end_tz
+        recurring: (flags.to_i & RECURRENCE_FLAG) != 0
       }
     end
 

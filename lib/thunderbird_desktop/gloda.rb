@@ -8,8 +8,8 @@ module ThunderbirdDesktop
   # MIME-decoded, HTML-stripped, and split every message into body / subject /
   # attachment-names / author / recipients, and keeps it fresh for free. This
   # is the *service*: it snapshots the locked live file, builds an ephemeral
-  # FTS5 index into the copy, tracks freshness, and hands out a current
-  # connection — but runs no queries itself. Two views do the querying:
+  # FTS5 index into the copy when a query first needs one, tracks freshness, and
+  # hands out a current connection. Two views do the querying:
   #
   #   gloda = Gloda.new(gloda_path: profile.gloda_path, cache_dir: dir)
   #   gloda.available?                       # is the Gloda file present?
@@ -32,8 +32,8 @@ module ThunderbirdDesktop
   #
   # Each {#with_fresh_db} first asks whether the {DatabaseSnapshot} the
   # copy+index were built from is still current; if not, a fresh one is
-  # taken and the FTS5 index rebuilt (~1 s). Between changes it's a header
-  # read and a no-op. The generation moves on any Gloda write, read/star/tag
+  # taken, and the next full-text query rebuilds the FTS5 index (~1 s).
+  # Between changes it's a header read and a no-op. The generation moves on any Gloda write, read/star/tag
   # flips during triage included, so a rebuild can fire mid-conversation.
   # Don't gate it on content (+max(id)+ / +count(*)+ / +sum(deleted)+):
   # Gloda rewrites a moved message's +folderID+ in place and re-indexes a
@@ -62,10 +62,6 @@ module ThunderbirdDesktop
   # The +cache_dir+ is what must stay unshared — two instances over one
   # snapshot path +cp -f+ under each other's open fd.
   class Gloda
-    # Thunderbird's index lacks a table or column a query needs: a version of
-    # Thunderbird this gem doesn't know.
-    class UnsupportedSchema < StandardError; end
-
     # How much of one body part Gloda keeps: it indexes with +saneBodySize+,
     # Thunderbird's +MAX_SANE_BODY_PART_SIZE+ (+MimeMessageEmitter.sys.mjs+). A
     # plain-text body this long was cut there; an HTML one is cut *before* its
@@ -109,30 +105,34 @@ module ThunderbirdDesktop
       @source = gloda_path
       @snapshot = DatabaseSnapshot.new(source: gloda_path, dir: cache_dir)
       @db = nil
+      @indexed = false
       @lock = Mutex.new
     end
 
     # @return [Boolean] whether the Gloda index file exists.
     def available? = File.file?(@source)
 
-    # Yield the snapshot connection, guaranteed current — a stale index is
-    # rebuilt first. The sole seam the {Gloda::Mail} / {Gloda::Contacts} views
+    # Yield the snapshot connection, guaranteed current. The sole seam the {Gloda::Mail} / {Gloda::Contacts} views
     # query through; they never cache the returned connection, because a
     # rebuild reopens it.
     #
     #   gloda.with_fresh_db { |db| db.execute('SELECT count(*) FROM messages') }
+    #   gloda.with_fresh_db(fts: true) { |db| db.execute("SELECT rowid FROM fts WHERE fts MATCH 'invoice'") }
     #
     # The lock spans the block, so the yielded connection cannot be swapped
     # mid-query and the block must not re-enter (see +== Sharing+).
     #
+    # @param fts [Boolean] whether the block queries the +fts+ table, which is
+    #   then built first if need be.
     # @yield [SQLite3::Database] the fresh snapshot connection.
     # @return [Object] the block's value.
-    # @raise [DatabaseSnapshot::TornError] Thunderbird is busy and no copy
-    #   exists yet.
+    # @raise [EmptyIndex] when there is no index file.
+    # @raise [Busy] when Thunderbird is busy and no copy exists yet.
     # @raise [UnsupportedSchema]
-    def with_fresh_db
+    def with_fresh_db(fts: false)
       @lock.synchronize do
         ensure_fresh
+        build_index if fts && !@indexed
         yield @db
       end
     rescue SQLite3::SQLException => e
@@ -142,14 +142,20 @@ module ThunderbirdDesktop
     # @return [Boolean] whether the index holds no message a search could
     #   return: Thunderbird is still to build it, or its search is off
     #   ({Profile#gloda_setting}).
-    # @raise [DatabaseSnapshot::TornError] as {#with_fresh_db}.
+    # @raise [Busy] as {#with_fresh_db}.
     def empty?
+      return true unless available?
+
       with_fresh_db do |db|
         db.get_first_value(<<~SQL).nil?
           SELECT 1 FROM messages m JOIN messagesText_content c ON c.docid = m.id WHERE m.deleted = 0 LIMIT 1
         SQL
       end
     end
+
+    # @return [Integer] the version of the index's schema, 30 in Thunderbird 162.
+    # @raise [Busy] as {#with_fresh_db}.
+    def schema_version = with_fresh_db { |db| db.get_first_value('PRAGMA user_version') }
 
     # Close the snapshot connection (the snapshot dir itself is
     # {#delete_snapshot}'s to remove). Idempotent, and safe while another thread shares this
@@ -181,32 +187,32 @@ module ThunderbirdDesktop
     def close!
       @db&.close
       @db = nil
+      @indexed = false
     end
 
-    # (Re)take the snapshot + rebuild the FTS5 index iff the live Gloda
-    # generation differs from what the current index was built from. While
-    # Thunderbird is busy writing, the older copy and its index keep serving.
-    # Callers hold the lock.
+    # (Re)take the snapshot iff the live Gloda generation differs from the
+    # copy's. While Thunderbird is busy writing, the older copy and its index
+    # keep serving. Callers hold the lock.
     #
     # @return [void]
-    # @raise [DatabaseSnapshot::TornError] Thunderbird is busy and no copy
-    #   exists yet.
+    # @raise [EmptyIndex] when there is no index file.
+    # @raise [Busy] when Thunderbird is busy and no copy exists yet.
     def ensure_fresh
       return if @db && @snapshot.current?
+      raise EmptyIndex unless @db || available?
       return unless @snapshot.refresh || @db.nil?
 
       close!
-      open_and_index
-    end
-
-    # Open the fresh snapshot copy read-write and build an external-content
-    # FTS5 index over Gloda's decoded columns (stores only the index, no
-    # second text copy; hits map back by rowid = +messages.id+).
-    #
-    # @return [void]
-    def open_and_index
       @db = SQLite3::Database.new(@snapshot.path)
       @db.create_function('casefold', 1) { |func, text| func.result = text && Gloda.casefold(text.to_s) }
+    end
+
+    # Build an external-content FTS5 index over Gloda's decoded columns into
+    # the copy (stores only the index, no second text copy; hits map back by
+    # rowid = +messages.id+).
+    #
+    # @return [void]
+    def build_index
       @db.execute(<<~SQL)
         CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
           c0body, c1subject, c2attachmentNames, c3author, c4recipients,
@@ -214,6 +220,7 @@ module ThunderbirdDesktop
         )
       SQL
       @db.execute("INSERT INTO fts(fts) VALUES('rebuild')")
+      @indexed = true
     end
   end
 end

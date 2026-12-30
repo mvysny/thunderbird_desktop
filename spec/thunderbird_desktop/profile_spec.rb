@@ -18,7 +18,7 @@ describe ThunderbirdDesktop::Profile do
     end
 
     it 'raises when the override is not a directory' do
-      assert_raises(Profile::DiscoveryError) do
+      assert_raises(ThunderbirdDesktop::ProfileError) do
         Profile.discover(profile_dir: '/no/such/dir/here')
       end
     end
@@ -81,7 +81,7 @@ describe ThunderbirdDesktop::Profile do
     it 'raises when ~/.thunderbird and the xdg root both hold a mail account' do
       make_root(roots[:apt])
       make_root(roots[:xdg])
-      error = assert_raises(Profile::DiscoveryError) { Profile.discover(roots: roots) }
+      error = assert_raises(ThunderbirdDesktop::AmbiguousProfile) { Profile.discover(roots: roots) }
       assert_includes error.message, roots[:xdg]
     end
 
@@ -119,7 +119,7 @@ describe ThunderbirdDesktop::Profile do
     it 'raises when two roots hold a profile with a mail account' do
       make_root(roots[:snap])
       make_root(roots[:apt], account_type: 'pop3')
-      error = assert_raises(Profile::DiscoveryError) { Profile.discover(roots: roots) }
+      error = assert_raises(ThunderbirdDesktop::AmbiguousProfile) { Profile.discover(roots: roots) }
       assert_includes error.message, roots[:apt]
     end
   end
@@ -322,7 +322,7 @@ describe ThunderbirdDesktop::Profile do
           Name=two
           Path=two.default
         INI
-        assert_raises(Profile::DiscoveryError) { Profile.send(:resolve_within, root) }
+        assert_raises(ThunderbirdDesktop::AmbiguousProfile) { Profile.send(:resolve_within, root) }
       end
     end
 
@@ -371,7 +371,7 @@ describe ThunderbirdDesktop::Profile do
     it 'raises when [Install…] names a profile that is not listed' do
       Dir.mktmpdir do |root|
         write_ini(root, "[InstallA]\nDefault=gone\n[Profile0]\nPath=other\nDefault=1\n")
-        error = assert_raises(Profile::DiscoveryError) { Profile.send(:resolve_within, root) }
+        error = assert_raises(ThunderbirdDesktop::ProfileError) { Profile.send(:resolve_within, root) }
         assert_includes error.message, 'gone'
       end
     end
@@ -412,12 +412,12 @@ describe ThunderbirdDesktop::Profile do
       end
 
       it 'raises when several of theirs have a mail account' do
-        error = assert_raises(Profile::DiscoveryError) { resolve(installs: %w[one two], accounts: %w[one two]) }
+        error = assert_raises(ThunderbirdDesktop::AmbiguousProfile) { resolve(installs: %w[one two], accounts: %w[one two]) }
         assert_includes error.message, 'one, two'
       end
 
       it 'raises when none of theirs has a mail account' do
-        assert_raises(Profile::DiscoveryError) { resolve(installs: %w[one two], accounts: %w[unused]) }
+        assert_raises(ThunderbirdDesktop::AmbiguousProfile) { resolve(installs: %w[one two], accounts: %w[unused]) }
       end
     end
   end

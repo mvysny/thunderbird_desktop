@@ -35,8 +35,7 @@ module ThunderbirdDesktop
 
     # @return [Array<String>] the accounts, as Thunderbird's folder pane
     #   names them.
-    # @raise [DatabaseSnapshot::TornError] when Thunderbird is busy and no
-    #   copy of its index exists yet.
+    # @raise [Busy] when Thunderbird is busy and no copy of its index exists yet.
     def account_names
       accounts = Accounts.read(@profile)
       uris = @backend.never_indexed_folder_uris.select { accounts.trash?(_1) }

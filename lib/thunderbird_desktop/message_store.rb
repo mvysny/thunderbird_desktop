@@ -7,8 +7,8 @@ module ThunderbirdDesktop
   # an attachment can only be read from here:
   #
   #   store = MessageStore.new(profile: profile)
-  #   rec   = gloda_mail.read(message_id: id)
-  #   store.raw_message(message_id: rec[:message_id], folder_uris: rec[:folder_uris])
+  #   message = gloda_mail.read(id)
+  #   store.raw_message(message_id: message.id, folder_uris: message.folder_uris)
   #   # => "Received: …\r\nMessage-ID: <…>\r\n…" (binary), or nil if no copy is stored
   #
   # +nil+ is the "not stored on this computer" answer: a copy gone from the
@@ -39,9 +39,9 @@ module ThunderbirdDesktop
   # Stateless, so safe to share between threads: every call reads +prefs.js+ and
   # the mbox afresh.
   class MessageStore
-    # Raised when a folder can't be mapped to a readable mbox, or the message
-    # is too large to open. Its message can be shown to the user.
-    Error = Class.new(StandardError)
+    # A folder can't be mapped to a readable mbox, or the message is too large
+    # to open.
+    class Error < ThunderbirdDesktop::Error; end
 
     # @return [Integer] largest raw message read into memory. A 25 MB
     #   attachment (a typical provider's limit) is ~34 MB as base64.
@@ -83,6 +83,19 @@ module ThunderbirdDesktop
         return raw if raw
       end
       nil
+    end
+
+    # The stored copy of a message from the index.
+    #
+    # @param message [Gloda::Mail::Message]
+    # @return [String] as {#raw_message}.
+    # @raise [NoMessageId]
+    # @raise [NotStored]
+    # @raise [Error] as {#raw_message}.
+    def message(message)
+      raise NoMessageId unless message.message_id?
+
+      raw_message(message_id: message.id, folder_uris: message.folder_uris) or raise NotStored
     end
 
     # Whether a folder's mbox is missing or has no bytes in it. For an IMAP

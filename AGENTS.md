@@ -34,11 +34,12 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 - **Every value that joins a URI, an `.eml` or an `.ics` is escaped by its builder.** The text is hostile, and an unescaped line break adds a recipient.
 - **Marionette is for tests only.** It gives any local program full control of the user's mail.
 - **A log line carries no query, address, subject or body.**
+- **Results are `Data`, failures a `ThunderbirdDesktop::Error`** whose message a user can be shown. "Nothing found" is never the answer about mail that couldn't be searched.
 - **No dependency on a pikuri gem**, in `lib/` or the specs.
 
 ## Module map
 
-- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things; `DatabaseSnapshot` copies; `Gloda` (mail, contacts), `MessageStore` (raw messages) and `Calendar` read; `Reply` works out whom a reply goes to; `MailtoUri`, `ReplyDraft` and `IcsEvent` build a draft, which `Outbox` and `Launcher` open.
+- `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things. `Reader` reads, through `Mailbox` (over `Gloda::Mail`, `MailFolder`, `MessageStore`, `Reply`), `Gloda::Contacts` and `Calendar`; `DatabaseSnapshot` copies for them. `Drafts` opens what `MailtoUri`, `ReplyDraft` and `IcsEvent` build, through `Outbox` and `Launcher`.
 - `spec/thunderbird_desktop/` — on fixtures; needs no Thunderbird.
 - `spec/live/` — against this machine's Thunderbird.
 

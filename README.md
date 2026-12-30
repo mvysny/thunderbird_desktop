@@ -17,19 +17,22 @@ gem 'thunderbird_desktop', git: 'https://github.com/mvysny/thunderbird_desktop.g
 
 ```ruby
 require 'thunderbird_desktop'
-require 'tmpdir'
 
 profile = ThunderbirdDesktop::Profile.discover or abort 'no Thunderbird here'
-abort "turn its search on: #{ThunderbirdDesktop::Profile::INDEXING_SETTING}" unless profile.gloda_indexing?
 
-Dir.mktmpdir do |dir|
-  gloda = ThunderbirdDesktop::Gloda.new(gloda_path: profile.gloda_path, cache_dir: dir)
-  mail  = ThunderbirdDesktop::Gloda::Mail.new(gloda:)
-  mail.search(query: 'invoice', limit: 5).each { |hit| puts "#{hit[:date]}  #{hit[:from]}  #{hit[:subject]}" }
-  gloda.close
+reader = ThunderbirdDesktop.open(profile:, cache_dir: '~/.cache/my-app')
+begin
+  page = reader.mail.search(query: 'invoice', limit: 5)
+  page.hits.each { |hit| puts "#{hit.date}  #{hit.from}  #{hit.subject}" }
+  puts "The Trash of #{page.unsearched_trash.join(', ')} was not searched." if page.unsearched_trash.any?
+rescue ThunderbirdDesktop::Error => e
+  abort e.message # e.g. that its search is off
+ensure
+  reader.close # deletes its copy of the index
 end
 
-ThunderbirdDesktop::Launcher.new.launch(ThunderbirdDesktop::MailtoUri.build(to: ['a@example.com'], subject: 'Hi'))
+drafts = ThunderbirdDesktop::Drafts.new(profile:, outbox: 'my-app-outbox')
+drafts.mail(to: ['a@example.com'], subject: 'Hi') # opens a window; sending is yours
 ```
 
 ## What you need

@@ -69,54 +69,54 @@ describe ThunderbirdDesktop::Gloda::Contacts do
 
   it 'ranks the real contact above a same-name spoofer, with the Sent signal' do
     with_contacts do |contacts|
-      cands = contacts.resolve(query: 'martin', limit: 10)
-      addrs = cands.map { |c| c[:address] }
+      cands = contacts.resolve('martin', limit: 10)
+      addrs = cands.map { |c| c.address }
       assert_equal 'martin@vysny.me', addrs.first, 'the mailed contact ranks first'
       assert_includes addrs, 'evil@phish.example', 'the spoofer still surfaces (honest)'
       assert_operator addrs.index('martin@vysny.me'), :<, addrs.index('evil@phish.example')
 
-      real = cands.find { |c| c[:address] == 'martin@vysny.me' }
-      assert_equal 1, real[:sent], 'the Sent message counts as mailed-to'
-      assert_equal 'Martin Vysny', real[:name], 'the most-seen display name wins'
-      spoof = cands.find { |c| c[:address] == 'evil@phish.example' }
-      assert_equal 0, spoof[:sent], 'a spoofer is never in Sent'
+      real = cands.find { |c| c.address == 'martin@vysny.me' }
+      assert_equal 1, real.sent, 'the Sent message counts as mailed-to'
+      assert_equal 'Martin Vysny', real.name, 'the most-seen display name wins'
+      spoof = cands.find { |c| c.address == 'evil@phish.example' }
+      assert_equal 0, spoof.sent, 'a spoofer is never in Sent'
     end
   end
 
   it 'never surfaces my own address or a co-recipient for a name query' do
     with_contacts do |contacts|
-      addrs = contacts.resolve(query: 'martin', limit: 10).map { |c| c[:address] }
+      addrs = contacts.resolve('martin', limit: 10).map { |c| c.address }
       refute_includes addrs, 'me@example.com', 'own address on the Sent message is filtered out'
     end
   end
 
   it 'extracts a bare address and drops the "undefined" name noise' do
     with_contacts do |contacts|
-      cand = contacts.resolve(query: 'synergi', limit: 10).first
-      assert_equal 'support@synergi.so', cand[:address]
-      assert_nil cand[:name], 'a literal "undefined" is not a display name'
+      cand = contacts.resolve('synergi', limit: 10).first
+      assert_equal 'support@synergi.so', cand.address
+      assert_nil cand.name, 'a literal "undefined" is not a display name'
     end
   end
 
   it 'returns every matching recipient in a multi-recipient cell (domain query)' do
     with_contacts do |contacts|
-      addrs = contacts.resolve(query: 'acme', limit: 10).map { |c| c[:address] }
+      addrs = contacts.resolve('acme', limit: 10).map { |c| c.address }
       assert_equal %w[alice@acme.com bob@acme.com], addrs.sort
     end
   end
 
   it 'reverse-resolves an address to its display name' do
     with_contacts do |contacts|
-      cand = contacts.resolve(query: 'evil@phish.example', limit: 10).first
-      assert_equal 'evil@phish.example', cand[:address]
-      assert_equal 'Martin Vysny', cand[:name]
+      cand = contacts.resolve('evil@phish.example', limit: 10).first
+      assert_equal 'evil@phish.example', cand.address
+      assert_equal 'Martin Vysny', cand.name
     end
   end
 
   it 'returns nothing for an empty or unmatched query' do
     with_contacts do |contacts|
-      assert_empty contacts.resolve(query: '', limit: 10)
-      assert_empty contacts.resolve(query: 'nobodyhere', limit: 10)
+      assert_empty contacts.resolve('', limit: 10)
+      assert_empty contacts.resolve('nobodyhere', limit: 10)
     end
   end
 

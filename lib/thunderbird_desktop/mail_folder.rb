@@ -20,6 +20,8 @@ module ThunderbirdDesktop
   # * +also+ — +Array<String>+, its other names: its role in any language
   #   (+"sent"+, +"trash"+; an inbox's path is its role already), then
   #   Gloda's own name for it.
+  # * +role+ — +:inbox+, +:sent+, +:trash+ or +nil+. Not junk: nothing in Gloda
+  #   says which folder that is.
   # * +messages+ — +Integer+, how many a search can return, copies in other
   #   folders not deduped.
   # * +searched+ — +Boolean+, false when Thunderbird keeps it out of Gloda.
@@ -33,27 +35,28 @@ module ThunderbirdDesktop
   #
   # Sent goes by +prefs.js+ as well as by Gloda's priority, which a Sent
   # folder the user took out of the index has lost.
-  MailFolder = Data.define(:uri, :account, :path, :also, :messages, :searched) do
+  MailFolder = Data.define(:uri, :account, :path, :also, :role, :messages, :searched) do
     # Every folder Gloda knows, by account, in the order Thunderbird first
     # indexed them.
     #
     # @param backend [Gloda::Mail]
     # @param profile [Profile] whose +prefs.js+ names the accounts and their Trash.
     # @return [Array<MailFolder>]
-    # @raise [DatabaseSnapshot::TornError] when Thunderbird is busy and no
-    #   copy of its index exists yet.
+    # @raise [Busy] when Thunderbird is busy and no copy of its index exists yet.
+    # @raise [EmptyIndex] when there is no index file.
     def self.all(backend:, profile:)
       accounts = Accounts.read(profile)
       # A renamed folder has a second row under the same URI; Thunderbird
       # goes by the newer one, and the older keeps its old priority.
-      folders = backend.folders.group_by { _1[:uri] }.map do |uri, rows|
-        priority = rows.last[:priority]
-        role = if accounts.trash?(uri) then 'trash'
-               elsif priority == Gloda::Contacts::SENT_PRIORITY || accounts.sent?(uri) then 'sent'
-               end
+      folders = backend.folders.group_by(&:uri).map do |uri, rows|
+        priority = rows.last.priority
         path = path_of(uri)
-        new(uri:, account: account_of(uri, accounts), path:, also: other_names(uri, path, role, rows),
-            messages: rows.sum { _1[:messages] }, searched: priority != Gloda::Mail::NEVER_INDEXED)
+        role = if accounts.trash?(uri) then :trash
+               elsif priority == Gloda::Contacts::SENT_PRIORITY || accounts.sent?(uri) then :sent
+               elsif path.casecmp?('inbox') then :inbox
+               end
+        new(uri:, account: account_of(uri, accounts), path:, also: other_names(uri, path, role, rows), role:,
+            messages: rows.sum(&:messages), searched: priority != Gloda::Mail::NEVER_INDEXED)
       end
       folders.group_by(&:account).values.flatten
     end
@@ -108,7 +111,7 @@ module ThunderbirdDesktop
     #   sometimes does.
     def self.other_names(uri, path, role, rows)
       known = [path, leaf(path), leaf(raw_path(uri))].map { fold(_1) }
-      [role, *rows.map { _1[:name] }].compact.uniq { fold(_1) }.reject { known.include?(fold(_1)) }
+      [role&.to_s, *rows.map(&:name)].compact.uniq { fold(_1) }.reject { known.include?(fold(_1)) }
     end
     private_class_method :other_names
 

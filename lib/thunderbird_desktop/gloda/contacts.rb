@@ -10,7 +10,7 @@ module ThunderbirdDesktop
     # together and away from mail search/read.
     #
     #   contacts = Gloda::Contacts.new(gloda: gloda)
-    #   contacts.resolve(query: 'jon', limit: 5)  # name → ranked addresses
+    #   contacts.resolve('jon', limit: 5)         # name → ranked addresses
     #   contacts.domains_sent_to(['acme.com', 'paypa1.com'])  # => ['acme.com']
     #
     # It owns no resources: it queries {Gloda}'s live snapshot through
@@ -44,6 +44,20 @@ module ThunderbirdDesktop
       # it too, so it never swallows the next recipient or a nickname quote.
       EMAIL_RE = /[^\s<>,;"']+@[^\s<>,;"']+/
 
+      # One candidate of {#resolve}.
+      #
+      # @!attribute [r] address
+      #   @return [String] lowercased
+      # @!attribute [r] name
+      #   @return [String, nil] the display name seen most
+      # @!attribute [r] count
+      #   @return [Integer] how often it appears
+      # @!attribute [r] sent
+      #   @return [Integer] how many of those the user sent
+      # @!attribute [r] score
+      #   @return [Integer] what they are ranked by
+      Contact = Data.define(:address, :name, :count, :sent, :score)
+
       # @param gloda [Gloda] the mail store whose snapshot this queries.
       # @return [Contacts]
       def initialize(gloda:)
@@ -55,9 +69,9 @@ module ThunderbirdDesktop
       # recipient columns: from the name a user gives to the address a mail
       # needs.
       #
-      #   contacts.resolve(query: 'martin', limit: 5)
-      #   # => [{address: 'martin@vysny.me', name: 'Martin Vysny',
-      #   #      count: 42, sent: 12, score: 78}, …]
+      #   contacts.resolve('martin', limit: 5)
+      #   # => [#<data Contact address="martin@vysny.me", name="Martin Vysny",
+      #   #      count=42, sent=12, score=78>, …]
       #
       # +query+ terms match (recall-first OR, token-wise) against the author
       # and recipient columns only, via {Gloda}'s shared FTS5 index; every
@@ -71,14 +85,14 @@ module ThunderbirdDesktop
       #
       # @param query [String] a name or partial address, e.g. "Jon Snow".
       # @param limit [Integer] max candidates returned.
-      # @return [Array<Hash>] +[{address:, name: (String, nil), count:,
-      #   sent:, score:}, …]+, best first, deduped by lower-cased address;
-      #   empty when the query has no alphanumeric terms or nothing matches.
-      def resolve(query:, limit:)
+      # @return [Array<Contact>] best first, one per address; empty when the
+      #   query has no alphanumeric terms or nothing matches.
+      # @raise [EmptyIndex] when nothing matches because there is no mail.
+      def resolve(query, limit:)
         terms = query.to_s.scan(/[[:alnum:]]+/)
         return [] if terms.empty?
 
-        rows = @gloda.with_fresh_db do |db|
+        rows = @gloda.with_fresh_db(fts: true) do |db|
           db.execute(<<~SQL, [match_expr(terms), SCAN])
             SELECT c.c3author, c.c4recipients, fl.indexingPriority
             FROM fts
@@ -89,12 +103,11 @@ module ThunderbirdDesktop
             LIMIT ?
           SQL
         end
-        tally(rows, terms).first(limit)
-      end
+        found = tally(rows, terms).first(limit)
+        raise EmptyIndex if found.empty? && @gloda.empty?
 
-      # @return [Boolean] whether there is no mail to draw contacts from, so
-      #   an empty {#resolve} says nothing about the person. See {Gloda#empty?}.
-      def empty? = @gloda.empty?
+        found
+      end
 
       # Which of +domains+ the user has *sent* mail to: a recipient of a
       # message in a Sent folder. For a warning before
@@ -162,7 +175,7 @@ module ThunderbirdDesktop
       # @param rows [Array<Array>] +[author_cell, recipients_cell, priority]+.
       # @param terms [Array<String>] the query terms, to keep only the
       #   entries that actually match (see {#extract}).
-      # @return [Array<Hash>] ranked contact hashes (see {#resolve}).
+      # @return [Array<Contact>] ranked.
       def tally(rows, terms)
         needles = terms.map(&:downcase)
         agg = Hash.new { |h, k| h[k] = { address: k, names: Hash.new(0), count: 0, sent: 0 } }
@@ -178,7 +191,7 @@ module ThunderbirdDesktop
           end
         end
         agg.values.map { |rec| finalize(rec) }
-           .sort_by { |c| [-c[:score], -c[:count], c[:address]] }
+           .sort_by { |c| [-c.score, -c.count, c.address] }
       end
 
       # Split a cell into comma/semicolon entries and pull the address + a
@@ -231,14 +244,11 @@ module ThunderbirdDesktop
       # Pick the most-seen non-empty display name and compute the final score.
       #
       # @param rec [Hash]
-      # @return [Hash] +{address:, name: (String, nil), count:, sent:, score:}+.
+      # @return [Contact]
       def finalize(rec)
         name = rec[:names].max_by { |n, count| [count, n.length] }&.first
-        {
-          address: rec[:address], name: name,
-          count: rec[:count], sent: rec[:sent],
-          score: rec[:count] + (SENT_WEIGHT * rec[:sent])
-        }
+        Contact.new(address: rec[:address], name:, count: rec[:count], sent: rec[:sent],
+                    score: rec[:count] + (SENT_WEIGHT * rec[:sent]))
       end
     end
   end

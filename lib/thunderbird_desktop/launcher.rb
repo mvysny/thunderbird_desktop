@@ -21,9 +21,8 @@ module ThunderbirdDesktop
   # does it get our Bundler environment, which it would pass to everything it
   # starts.
   class Launcher
-    # Thunderbird isn't there or can't be started. Its message can be shown to
-    # the user.
-    class Error < StandardError; end
+    # Thunderbird isn't there or can't be started.
+    class Error < ThunderbirdDesktop::Error; end
 
     # @return [Regexp] the variables Bundler changes for its own program.
     BUNDLER_VARIABLES = /\A(?:BUNDLE|GEM_|RUBYOPT\z|RUBYLIB\z|RB_USER_INSTALL\z|MANPATH\z|PATH\z)/

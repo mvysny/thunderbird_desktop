@@ -34,8 +34,7 @@ module ThunderbirdDesktop
   #
   # When the tries run out, the older settled copy keeps serving, so a
   # query during a big sync answers one poll stale. Only with no older copy
-  # does {#refresh} raise {TornError}, whose message is the user-facing
-  # "Thunderbird is busy" text. Gloda holds its +-journal+ about 11 ms per
+  # does {#refresh} raise {Busy}. Gloda holds its +-journal+ about 11 ms per
   # new message (4 s for 400), so no budget outlasts every poll, and a
   # crash leaves a hot +-journal+ until Thunderbird next starts.
   #
@@ -74,14 +73,6 @@ module ThunderbirdDesktop
   # +--reflink=auto+ degrades to a full copy elsewhere). {#delete} removes
   # it; a crash can strand it (re-derivable data).
   class DatabaseSnapshot
-      # Raised when no settled copy can be taken and there is no older one to
-    # serve. Its message can be shown to the user as it is.
-    class TornError < StandardError; end
-
-    # @return [String] what {TornError} says.
-    BUSY = 'Thunderbird is busy writing to its database; please wait for Thunderbird to settle down ' \
-           'and try again, or restart Thunderbird if this is taking too much time.'
-
     # @return [String] absolute path of the current snapshot copy. It moves
     #   to the other slot on each successful {#refresh}.
     attr_reader :path
@@ -141,7 +132,7 @@ module ThunderbirdDesktop
     # @return [Boolean] +true+ if a fresh copy was taken this call; +false+
     #   when the copy is current, or when Thunderbird kept writing through
     #   every try and the older copy keeps serving.
-    # @raise [TornError] if no settled copy could be taken and none exists yet.
+    # @raise [Busy] if no settled copy could be taken and none exists yet.
     def refresh(attempts: 4, backoff: 0.25)
       return false if current?
 
@@ -150,7 +141,7 @@ module ThunderbirdDesktop
 
       ThunderbirdDesktop.logger.warn("no settled snapshot of #{@source} after #{attempts} tries (#{detail})" \
                   "#{', serving the older copy' if @generation}")
-      raise TornError, BUSY unless @generation
+      raise Busy unless @generation
 
       false
     end

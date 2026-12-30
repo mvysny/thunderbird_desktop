@@ -1,0 +1,258 @@
+# frozen_string_literal: true
+
+require 'tmpdir'
+require 'fileutils'
+require 'sqlite3'
+require 'json'
+
+# End to end over a synthetic profile: a Gloda index, prefs.js mapping the
+# account, and the mbox holding one message's bytes.
+describe ThunderbirdDesktop::Mailbox do
+  def account = 'imap://me%40example.com@imap.example.com'
+
+  # Gloda's attachmentInfos for <att@x>, in listing order.
+  def infos
+    [['notes.txt', 'text/plain', 24, '1.2', nil, false],
+     ['secret.p7m', 'application/pkcs7-mime', 4, '1.3', nil, false],
+     ['Deleted: old.pdf', 'text/x-moz-deleted', 90, '1.4', nil, false],
+     ['ForwardedMessage.eml', 'message/rfc822', 0, '1.5', nil, false],
+     ['cloud.pdf', 'application/pdf', 0, '1.6', 'https://files.example.com/x', true],
+     ['invite.ics', 'application/ics', 40, '1.6', nil, false],
+     ['gone.bin', 'application/octet-stream', 40, '1.9', nil, false]]
+  end
+
+  def stored_message
+    <<~MSG.gsub("\n", "\r\n")
+      From - Sat Oct 10 09:11:07 2026
+      X-Mozilla-Status: 0001
+      Message-ID: <att@x>
+      From: Alice <a@example.com>
+      Content-Type: multipart/mixed; boundary="B"
+
+      --B
+      Content-Type: text/plain; charset=utf-8
+
+      See attached.
+      --B
+      Content-Type: text/plain; charset=iso-8859-1; name="notes.txt"
+      Content-Transfer-Encoding: base64
+
+      #{["line one\ncaf\xE9 two".b].pack('m0')}
+      --B
+      Content-Type: application/pkcs7-mime; name="secret.p7m"
+
+      xxxx
+      --B
+      Content-Type: text/x-moz-deleted; name="Deleted: old.pdf"
+
+      You deleted an attachment from this message.
+      --B
+      Content-Type: message/rfc822
+      Content-Disposition: attachment; filename="ForwardedMessage.eml"
+
+      From: Lea <lea@example.com>
+      Subject: Hakemus
+      Content-Type: multipart/mixed; boundary="C"
+
+      --C
+      Content-Type: text/plain
+
+      My CV is attached.
+      --C
+      Content-Type: text/plain; name="references.txt"
+      Content-Disposition: attachment; filename="references.txt"
+
+      Ask Mira at Lumo.
+      --C
+      Content-Type: message/rfc822
+      Content-Disposition: attachment; filename="Earlier.eml"
+
+      Subject: Portfolio
+      Content-Type: multipart/mixed; boundary="F"
+
+      --F
+      Content-Type: text/plain
+
+      My portfolio.
+      --F
+      Content-Type: text/plain; name="portfolio.txt"
+      Content-Disposition: attachment; filename="portfolio.txt"
+
+      Two shop sites.
+      --F
+      Content-Type: application/pgp-encrypted; name="key.asc"
+      Content-Disposition: attachment; filename="key.asc"
+
+      xxxx
+      --F--
+      --C--
+      --B
+      Content-Type: application/ics; name="invite.ics"
+
+      BEGIN:VCALENDAR
+      --B--
+    MSG
+  end
+
+  # @param messages [Boolean] whether the index holds any.
+  # @param stored [Boolean] whether the offline store holds <att@x>.
+  def with_mailbox(messages: true, stored: true)
+    Dir.mktmpdir do |dir|
+      db = SQLite3::Database.new(File.join(dir, 'global-messages-db.sqlite'))
+      db.execute_batch(<<~SQL)
+        CREATE TABLE messagesText_content(docid INTEGER PRIMARY KEY, c0body, c1subject, c2attachmentNames, c3author, c4recipients);
+        CREATE TABLE messages(id INTEGER PRIMARY KEY, folderID INTEGER, date INTEGER, headerMessageID TEXT, deleted INTEGER, jsonAttributes TEXT);
+        CREATE TABLE folderLocations(id INTEGER PRIMARY KEY, folderURI TEXT, dirtyStatus INTEGER, name TEXT, indexingPriority INTEGER);
+        CREATE TABLE attributeDefinitions(id INTEGER PRIMARY KEY, attributeType INTEGER, extensionName TEXT, name TEXT, parameter BLOB);
+        INSERT INTO attributeDefinitions VALUES (51,0,'built-in','attachmentInfos',NULL);
+        INSERT INTO folderLocations VALUES (1,'#{account}/INBOX',0,'Posteingang',50);
+        INSERT INTO folderLocations VALUES (2,'#{account}/Trash',0,'Papierkorb',-1);
+        INSERT INTO folderLocations VALUES (3,'#{account}/Work/Old',0,'Old',20);
+        INSERT INTO folderLocations VALUES (4,'#{account}/Home/Old',0,'Old',-1);
+      SQL
+      if messages
+        db.execute_batch(<<~SQL)
+          INSERT INTO messagesText_content VALUES (1,'See attached.','Files','notes.txt','Alice <a@example.com>','me@example.com');
+          INSERT INTO messagesText_content VALUES (2,'No id here.','Files again','','Bob','me@example.com');
+          INSERT INTO messagesText_content VALUES (3,NULL,'Photos',NULL,'Carol','me@example.com');
+          INSERT INTO messagesText_content VALUES (4,'Hi','Plain','','Dan','me@example.com');
+        SQL
+        [['att@x', infos], ['', infos], ['hdr@x', []], ['bare@x', []]].each_with_index do |(id, atts), i|
+          db.execute('INSERT INTO messages VALUES (?,?,?,?,0,?)',
+                     [i + 1, i == 3 ? 3 : 1, 1_600_000_000_000_000 + i, id, JSON.generate('51' => atts)])
+        end
+      end
+      db.close
+      File.write(File.join(dir, 'prefs.js'), <<~JS)
+        user_pref("mail.server.server1.directory-rel", "[ProfD]ImapMail/imap.example.com");
+        user_pref("mail.server.server1.hostname", "imap.example.com");
+        user_pref("mail.server.server1.type", "imap");
+        user_pref("mail.server.server1.userName", "me@example.com");
+      JS
+      FileUtils.mkdir_p(File.join(dir, 'ImapMail', 'imap.example.com'))
+      File.binwrite(File.join(dir, 'ImapMail', 'imap.example.com', 'INBOX'), stored_message) if stored
+      gloda = ThunderbirdDesktop::Gloda.new(gloda_path: File.join(dir, 'global-messages-db.sqlite'), cache_dir: File.join(dir, 'c'))
+      yield described_class.new(backend: ThunderbirdDesktop::Gloda::Mail.new(gloda:),
+                                profile: ThunderbirdDesktop::Profile.new(dir:, variant: :override))
+    ensure
+      gloda&.close
+    end
+  end
+
+  describe '#search' do
+    it 'says whether there is more, and whose Trash was not searched' do
+      with_mailbox do |mailbox|
+        page = mailbox.search(query: 'files', limit: 1)
+        assert_equal 1, page.hits.size
+        assert page.more?
+        assert_equal ['me@example.com'], page.unsearched_trash
+        assert_empty page.excluded_folders
+
+        page = mailbox.search(query: 'files', limit: 2)
+        assert_equal 2, page.hits.size
+        refute page.more?
+        assert_empty mailbox.search(query: 'zzznope', limit: 2).hits
+      end
+    end
+
+    it 'finds a folder by any of its names, and tells which of them it could not search' do
+      with_mailbox do |mailbox|
+        assert_equal %w[hdr@x gloda:2 att@x], mailbox.search(folder: 'posteingang', limit: 9).hits.map(&:id)
+
+        page = mailbox.search(folder: 'Old', limit: 9)
+        assert_equal ['bare@x'], page.hits.map(&:id)
+        assert_equal ['Home/Old'], page.excluded_folders.map(&:path)
+      end
+    end
+
+    it 'raises where a search could find nothing' do
+      with_mailbox do |mailbox|
+        error = assert_raises(ThunderbirdDesktop::UnknownFolder) { mailbox.search(folder: 'Nope', limit: 9) }
+        assert_equal %w[INBOX Trash Work/Old Home/Old], error.folders.map(&:path)
+
+        error = assert_raises(ThunderbirdDesktop::FolderNotIndexed) { mailbox.search(folder: 'trash', limit: 9) }
+        assert_equal [:trash], error.folders.map(&:role)
+        assert_match(/keeps Trash \(me@example.com\) out/, error.message)
+      end
+    end
+
+    it 'raises for an empty index, whatever the folder' do
+      with_mailbox(messages: false) do |mailbox|
+        [{ query: 'files' }, { folder: 'inbox' }, { folder: 'trash' }, { folder: 'Nope' }].each do |search|
+          assert_raises(ThunderbirdDesktop::EmptyIndex, search.inspect) { mailbox.search(limit: 9, **search) }
+        end
+        assert_equal [:inbox, :trash, nil, nil], mailbox.folders.map(&:role)
+      end
+    end
+  end
+
+  describe '#attachment' do
+    it 'decodes one, by its number in the listing' do
+      with_mailbox do |mailbox|
+        assert_equal ThunderbirdDesktop::Attachment.new(handle: '1', name: 'notes.txt', content_type: 'text/plain',
+                                                        bytes: "line one\ncafé two"),
+                     mailbox.attachment('att@x', '1')
+        assert_nil mailbox.attachment('nope@x', '1')
+      end
+    end
+
+    it 'walks into a forwarded mail, and one a forward deeper' do
+      with_mailbox do |mailbox|
+        forward = mailbox.attachment('att@x', '4')
+        assert_equal 'Hakemus', ThunderbirdDesktop::ForwardedMail.parse(forward.bytes).mail.subject
+        assert_equal ['4.1', 'references.txt', 'Ask Mira at Lumo.'],
+                     mailbox.attachment('att@x', '4.1').then { [_1.handle, _1.name, _1.bytes.strip] }
+        assert_equal ['4.2.1', 'portfolio.txt', 'Two shop sites.'],
+                     mailbox.attachment('att@x', '4.2.1').then { [_1.handle, _1.name, _1.bytes.strip] }
+      end
+    end
+
+    it 'says why a listed one is not there to read' do
+      with_mailbox do |mailbox|
+        { '2' => :encrypted, '3' => :detached, '5' => :online, '4.2.2' => :encrypted }.each do |handle, reason|
+          error = assert_raises(ThunderbirdDesktop::UnreadableAttachment, handle) { mailbox.attachment('att@x', handle) }
+          assert_equal [handle, reason], [error.handle, error.reason]
+          assert error.message.start_with?("attachment #{handle} "), error.message
+        end
+      end
+    end
+
+    it 'answers a wrong number with those there are' do
+      with_mailbox do |mailbox|
+        missing = ->(handle, id: 'att@x') { assert_raises(ThunderbirdDesktop::NoSuchAttachment) { mailbox.attachment(id, handle) } }
+        error = missing.('9')
+        assert_nil error.within
+        assert_equal infos.map(&:first), error.attachments.map(&:name)
+        error = missing.('4.9')
+        assert_equal '4', error.within
+        assert_equal %w[references.txt Earlier.eml], error.attachments.map(&:name)
+        error = missing.('1.1')
+        assert_equal ['1', []], [error.within, error.attachments]
+        assert_match(/attachment 1 is not a forwarded email/, error.message)
+        assert_match(/has no attachments/, missing.('1', id: 'bare@x').message)
+        ['first', '0', '1.', '1.0', "1\n", ''].each do |handle|
+          assert_raises(ArgumentError, handle) { mailbox.attachment('att@x', handle) }
+        end
+      end
+    end
+
+    it 'says so when the message has no copy to read it from' do
+      with_mailbox do |mailbox|
+        assert_raises(ThunderbirdDesktop::NotDownloaded) { mailbox.attachment('hdr@x', '1') }
+        assert_raises(ThunderbirdDesktop::NoMessageId) { mailbox.attachment('gloda:2', '1') }
+        error = assert_raises(ThunderbirdDesktop::NotStored) { mailbox.attachment('att@x', '7') }
+        assert_match(/doesn't match/, error.message)
+      end
+      with_mailbox(stored: false) do |mailbox|
+        assert_raises(ThunderbirdDesktop::NotStored) { mailbox.attachment('att@x', '1') }
+      end
+    end
+  end
+
+  it 'works out a reply to a message' do
+    with_mailbox do |mailbox|
+      assert_equal ['a@example.com'], mailbox.reply_to('att@x').to
+      assert_nil mailbox.reply_to('nope@x')
+    end
+  end
+end
