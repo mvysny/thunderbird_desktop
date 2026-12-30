@@ -13,17 +13,13 @@ strangers counted as correspondents).
 
 Each is a mail in `spec/live/mail/` or an option of `Testbed`, and one `it`:
 
-1. **A bug the network calendar found: a series in a Windows time zone isn't expanded.** Outlook's feeds name
-   theirs `Central Europe Standard Time`, which `Recurrence#zone` doesn't know, so a search finds a weekly
-   meeting only at its first date, and only the log says so. It needs a table from Windows names to Olson's, as
-   Unicode CLDR's `windowsZones.xml`. To test, give `spec/live/calendars/work.ics`'s "Budget review" an `RRULE`.
-2. **The contacts.** `Contacts` reads the index's own author and recipient columns, so they need no address
+1. **The contacts.** `Contacts` reads the index's own author and recipient columns, so they need no address
    book, only mail: a Sent folder (`special_use`), whose people rank first and make `domains_sent_to`; a
    stranger who writes under a friend's name; a name with a comma, and an address without a name.
-3. **The rest of the mail**, one per fact in `design/thunderbird.md`: the Outlook, Apple Mail and odd-leaf
+2. **The rest of the mail**, one per fact in `design/thunderbird.md`: the Outlook, Apple Mail and odd-leaf
    samples, with `compare-forwards`; a forward of a forward; a Gmail-like All Mail holding headers only; a
    mail in two folders; a dropped offline copy; a body over 20 KB; a second account on the same host.
-4. **The hand-offs to a running Thunderbird** (`spec/live/drafts_spec.rb` has the ones that start it), through
+3. **The hand-offs to a running Thunderbird** (`spec/live/drafts_spec.rb` has the ones that start it), through
    the real `Launcher`, the compose window read back with pikuri's `js/` scripts.
    A probe did it in 0.4 s. It needs `Xvfb` and a D-Bus session (`dbus-run-session`): without the bus a
    second Thunderbird starts and no window opens. Headless, only Thunderbird's own handler works. CI has to

@@ -154,10 +154,11 @@ describe 'a mailbox the installed Thunderbird wrote',
   end
 
   it 'finds the events of a network calendar with Offline Support' do
-    hits = @reader.calendar.search(query: 'budget', limit: 5).hits
-    # Outlook's name for the zone, which the feed defines itself.
-    found = hits.map { [_1.calendar, _1.location, _1.start, _1.start_tz] }
-    assert_equal [['Work', 'Teams', Time.utc(2026, 10, 20, 12), 'Central Europe Standard Time']], found
+    # At 14:00 in Outlook's name for the zone, which the feed defines itself. The third one was deleted.
+    hits = @reader.calendar.search(query: 'budget', after: Time.utc(2026, 10, 1), limit: 5).hits
+    assert_equal [Time.utc(2026, 10, 20, 12), Time.utc(2026, 10, 27, 13)], hits.map(&:start)
+    assert_equal [%w[Work Teams] + ['Central Europe Standard Time']],
+                 hits.map { |hit| [hit.calendar, hit.location, hit.start_tz] }.uniq
 
     # At 10:00 in Helsinki, but for the one moved by a day; the clocks went back on 25 October.
     hits = @reader.calendar.search(query: 'one-to-one', after: Time.utc(2026, 10, 1), limit: 9).hits

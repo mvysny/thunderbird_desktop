@@ -28,7 +28,7 @@ Gem::Specification.new do |spec|
     'rubygems_mfa_required' => 'true'
   }
 
-  spec.files = Dir['lib/**/*.rb', 'sig/**/*.rbs', 'LICENSE', 'README.md', 'design/thunderbird.md']
+  spec.files = Dir['lib/**/*.rb', 'sig/**/*.rbs', 'LICENSE*', 'README.md', 'design/thunderbird.md']
   spec.require_paths = ['lib']
 
   spec.add_dependency 'zeitwerk', '~> 2.7'

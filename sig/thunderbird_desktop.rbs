@@ -1650,7 +1650,8 @@ module ThunderbirdDesktop
   # 
   # +event_start+/+event_end+ are PRTime microseconds of the **UTC**
   # instant; the event's own zone is in +event_start_tz+/+event_end_tz+
-  # (an Olson name, +floating+, +UTC+, or a fixed +GMT±HHMM+). All-day
+  # (an Olson name, +floating+, +UTC+, a fixed +GMT±HHMM+, or what Outlook calls
+  # it, see {WindowsZones}). All-day
   # events are +flags & 8+ (airtight — correlates 1:1 with a +floating+
   # zone and a midnight-aligned start) with an iCal *exclusive* DTEND
   # (a 1-day event spans exactly one day). {#search}/{#read} return the raw
@@ -2901,7 +2902,7 @@ module ThunderbirdDesktop
 
     # _@param_ `start` — the master row's start instant (DTSTART).
     # 
-    # _@param_ `tz` — its +event_start_tz+: an Olson name, +floating+, +UTC+ or +GMT+0300+.
+    # _@param_ `tz` — its +event_start_tz+: an Olson name, one of {WindowsZones}, +floating+, +UTC+ or +GMT+0300+.
     # 
     # _@param_ `lines` — its +cal_recurrence.icalString+ rows.
     # 
@@ -3442,6 +3443,27 @@ module ThunderbirdDesktop
   # Thunderbird's profile can't be used, or not told: the message names the
   # paths and the fix, which is the user's to make.
   class ProfileError < ThunderbirdDesktop::Error
+  end
+
+  # Windows's names for the time zones, which Outlook and Exchange write into a
+  # calendar and Thunderbird stores as they are:
+  # 
+  #   WindowsZones::OLSON['Central Europe Standard Time'] # => "Europe/Budapest"
+  #   WindowsZones::OLSON['Europe/Budapest']              # => nil
+  # 
+  # "Standard Time" is part of the name, not a season: the zone has its summer time.
+  # 
+  # == Implementation details
+  # 
+  # From Unicode CLDR 49.1, under the license in +LICENSE-UNICODE+: each zone's
+  # +territory="001"+ in +common/supplemental/windowsZones.xml+, by its +iana+ name in
+  # +common/bcp47/timezone.xml+ if it has one. Without that it is +Asia/Calcutta+ for
+  # India, which Debian and Ubuntu leave out of +tzdata+. To add a zone Windows has
+  # gained, take it from there.
+  # 
+  # @api private
+  module WindowsZones
+    OLSON: ::Hash[String, String]
   end
 
   # A forwarded email (a +message/rfc822+ attachment), taken apart. Gloda

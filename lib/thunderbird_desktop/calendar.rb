@@ -23,7 +23,8 @@ module ThunderbirdDesktop
   #
   # +event_start+/+event_end+ are PRTime microseconds of the **UTC**
   # instant; the event's own zone is in +event_start_tz+/+event_end_tz+
-  # (an Olson name, +floating+, +UTC+, or a fixed +GMT±HHMM+). All-day
+  # (an Olson name, +floating+, +UTC+, a fixed +GMT±HHMM+, or what Outlook calls
+  # it, see {WindowsZones}). All-day
   # events are +flags & 8+ (airtight — correlates 1:1 with a +floating+
   # zone and a midnight-aligned start) with an iCal *exclusive* DTEND
   # (a 1-day event spans exactly one day). {#search}/{#read} return the raw

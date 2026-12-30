@@ -92,8 +92,8 @@ module ThunderbirdDesktop
     SLACK = 86_400
 
     # @param start [Time] the master row's start instant (DTSTART).
-    # @param tz [String] its +event_start_tz+: an Olson name, +floating+,
-    #   +UTC+ or +GMT+0300+.
+    # @param tz [String] its +event_start_tz+: an Olson name, one of {WindowsZones},
+    #   +floating+, +UTC+ or +GMT+0300+.
     # @param lines [Array<String>] its +cal_recurrence.icalString+ rows.
     # @param overridden [Set<Integer>] epoch seconds of the occurrences
     #   stored as their own rows (their +recurrence_id+).
@@ -345,7 +345,7 @@ module ThunderbirdDesktop
       when '', 'floating', 'UTC', 'Z' then nil
       when /\AGMT([+-])(\d{2})(\d{2})\z/ then (Regexp.last_match(1) == '-' ? -1 : 1) *
         ((Regexp.last_match(2).to_i * 3600) + (Regexp.last_match(3).to_i * 60))
-      else TZInfo::Timezone.get(name)
+      else TZInfo::Timezone.get(WindowsZones::OLSON.fetch(name, name))
       end
     rescue TZInfo::InvalidTimezoneIdentifier
       raise Unexpandable, 'unknown time zone'

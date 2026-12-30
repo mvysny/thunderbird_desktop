@@ -394,8 +394,8 @@ start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search na
   defensively even though no null was observed. An imported `DTSTART` without
   a `TZID` is stored `floating`; an Olson `TZID` with no `VTIMEZONE` block is
   resolved by name (Thunderbird 159). A `TZID` that the file's own `VTIMEZONE` defines is stored as it
-  is, and the definition is not: Outlook's `Central Europe Standard Time`, say, of which only Windows
-  zone names tell the rules (162.0-1.fc45, 2026-12-30).
+  is, and the definition is not: Outlook's `Central Europe Standard Time`, say, which
+  {ThunderbirdDesktop::WindowsZones} translates (162.0-1.fc45, 2026-12-30).
 - `flags` = calStorageCalendar's `CAL_ITEM_FLAG` bitfield (verify against
   comm-central before relying on a bit): 2=attendees, 4=properties, **8=all-day**,
   16=recurrence, 32=exceptions, 64=attachments, 128=relations, 256=alarms,

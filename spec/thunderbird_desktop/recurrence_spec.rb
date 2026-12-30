@@ -22,6 +22,14 @@ describe ThunderbirdDesktop::Recurrence do
     assert_equal [Time.utc(2026, 10, 19, 6), Time.utc(2026, 10, 26, 7)], got
   end
 
+  it "expands a series in a zone that goes by Outlook's name, across a DST change" do
+    # 14:00 in Budapest: 12:00 UTC in summer time, 13:00 UTC after 25 Oct 2026.
+    got = starts(start: Time.utc(2026, 10, 20, 12), tz: 'Central Europe Standard Time',
+                 lines: ['RRULE:FREQ=WEEKLY;COUNT=4', 'EXDATE;TZID=W. Europe Standard Time:20261103T140000'],
+                 after: Time.utc(2026, 10, 1), before: Time.utc(2026, 12, 1))
+    assert_equal [Time.utc(2026, 10, 20, 12), Time.utc(2026, 10, 27, 13), Time.utc(2026, 11, 10, 13)], got
+  end
+
   it 'drops EXDATEs and occurrences stored as their own rows' do
     got = starts(start: Time.utc(2026, 6, 1, 6), tz: 'Europe/Helsinki',
                  lines: ['RRULE:FREQ=WEEKLY;BYDAY=MO', 'EXDATE;TZID=Europe/Helsinki:20261019T090000'],
