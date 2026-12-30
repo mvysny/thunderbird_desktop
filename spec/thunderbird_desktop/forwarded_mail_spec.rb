@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # The attachment list against what Gloda's attachmentInfos listed for the same
-# trees at top level, measured on the testbed (Thunderbird 159): the Apple
-# Mail, Outlook and odd-leaf shapes of dev/testbed/mail/*.eml, cut down.
+# trees at top level: the Apple Mail, Outlook and odd-leaf shapes of
+# spec/live/mail/*.eml, cut down. spec/live/mailbox_spec.rb asks a real Gloda.
 describe ThunderbirdDesktop::ForwardedMail do
   # @param tree [String] the forwarded mail's MIME entity, boundaries "A", "B", "C".
   # @return [String] the whole mail.
@@ -126,6 +126,29 @@ describe ThunderbirdDesktop::ForwardedMail do
     assert_equal ['Part 1.2', 'statement.csv', 'notes.txt', 'Part 1.5'], listed(tree)
     body_parts = described_class.parse(mail(tree)).body_parts
     assert_equal(['your statement', 'Do not reply.'], body_parts.map { _1.decoded.strip })
+  end
+
+  it 'names a forward without a file name as Gloda does' do
+    tree = <<~MIME
+      Content-Type: multipart/mixed; boundary="A"
+
+      --A
+      Content-Type: message/rfc822
+      Content-Disposition: attachment
+
+      Subject: Inner
+
+      hi
+      --A
+      Content-Type: message/rfc822; name="terms.eml"
+
+      Subject: Terms
+
+      hi
+      --A--
+    MIME
+
+    assert_equal %w[ForwardedMessage.eml terms.eml], listed(tree)
   end
 
   it "doesn't list an invitation's unnamed text/calendar alternative" do

@@ -183,11 +183,13 @@ So search only when the file exists *and* the setting isn't known to be off
 - **A comma inside a name isn't always quoted there.** `"Koskinen, Mira" <…>` keeps its quotes, but the same
   name sent as an encoded word (`=?UTF-8?Q?Koskinen=2C_Mira?=`) is stored as `Koskinen, Mira <…>`, so the
   columns can't be split at commas alone (162.0-1.fc45, over IMAP, 2026-12-30).
-- **Gloda keeps at most ~20 KB of each body part.** It indexes with
-  `saneBodySize` (`MAX_SANE_BODY_PART_SIZE = 20 * 1024`,
-  `MimeMessageEmitter.sys.mjs`), so a longer body is cut mid-sentence
-  (testbed's `house-rules`: 20632 bytes kept), and an HTML part is cut
-  before its markup is stripped. The cap is
+- **Gloda keeps about 20,000 characters of each body part.** It indexes with
+  `saneBodySize` (`MAX_SANE_BODY_PART_SIZE = 20 * 1024`, `MimeMessageEmitter.sys.mjs`) and takes
+  no more once a part is that long, so a plain text ends with the line that got it there. The source's comment
+  says bytes, but it counts a JavaScript string's length: a text of 21 KB is kept whole when its letters take
+  two bytes and so it has fewer characters. An HTML part is cut
+  before its markup is stripped, so less of its text is left
+  (162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-30). The cap is
   {ThunderbirdDesktop::Gloda::PART_CAP}, which {ThunderbirdDesktop::Mailbox::Message#cut?} goes by.
 - **The FTS subject drops `Re:`** — a reply's `c1subject` is the bare subject,
   so a search by subject can't tell a thread's replies from its opener.
@@ -208,25 +210,26 @@ So search only when the file exists *and* the setting isn't known to be off
   size for every binary part, but `-1` when unknown, a few percent off for
   text, and noise for a `message/rfc822`: `0` for every one on the Gmail
   account, an unrelated non-zero number on the testbed's dovecot account (526
-  to 6941, Thunderbird 159). `isExternal` marks a part
+  to 6941, Thunderbird 159; 162.0 and 153.7.0 differ on one mail). `isExternal` marks a part
   whose bytes are at a remote URL — never set on IMAP, and **not** the flag
   for a detached attachment (that is a `text/x-moz-deleted` part). The FTS
   column `c2attachmentNames` **omits forwarded mails**, so a
   listing should number this list instead — yet it *carries* the names of the
   attachments inside a forward, at any depth, which this list omits
-  (testbed, 159: a forward of a forward still indexes the CV two levels
-  down), so a search can find a mail by an attachment name its listing
+  (159; a forward of a forward on 162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-30),
+  so a search can find a mail by an attachment name its listing
   never shows. {ThunderbirdDesktop::ForwardedMail}
   lists it.
-- **What `attachmentInfos` lists** (testbed, 159). Thunderbird's C++
-  MIME code decides this, so the rule is measured, not read off source;
-  {ThunderbirdDesktop::ForwardedMail} follows it, and `dev/testbed/mail/*.eml` holds the
-  Apple Mail, Outlook and odd-leaf trees it was measured on;
-  `dev/testbed/compare-forwards` re-checks the two agree.
+- **What `attachmentInfos` lists** (159; the same on 162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-30).
+  Thunderbird's C++ MIME code decides this, so the rule is measured, not read off source;
+  {ThunderbirdDesktop::ForwardedMail} follows it. `spec/live/mail/` holds the
+  Apple Mail, Outlook and odd-leaf trees it was measured on, and
+  `spec/live/mailbox_spec.rb` checks that the two agree and that each number opens the right part.
   - A **file name, or `Content-Disposition: attachment` alone**, lists a
     leaf at any depth: Apple Mail's PDF inside
     `alternative > mixed > [html, pdf, html]` too. A leaf with no name
-    is listed as `Part 1.2`, after its part path.
+    is listed as `Part 1.2`, after its part path, a forward with none as `ForwardedMessage.eml`.
+    "Part" is translated (`mime.properties`; no other language tried).
   - **Inside `multipart/related`, nothing** is listed, named or not: an
     image an HTML part shows by `cid:` (Outlook's `image001.png`). The
     same image `inline` under `mixed` is listed.
@@ -236,7 +239,7 @@ So search only when the file exists *and* the setting isn't known to be off
     `text/calendar`. So the HTML half of a newsletter's `alternative` is
     never listed.
   - A forward's text body is appended to the outer message's `c0body`
-    with no separator, at any depth.
+    with no separator, at any depth, as is any further text part of a mail.
 - Ignore: `imConversations*`, `ext_mimeTypes`.
 
 **The mozporter sharp edge.** Both FTS tables use Mozilla's custom `mozporter`
@@ -295,7 +298,8 @@ indexed, with `setJunkScoreForMessages`, **stayed in the index**, though the sou
 delete it; why is open.
 
 **Gmail label fan-out (why dedup is mandatory).** Gmail exposes each label as
-an IMAP folder, so a message with N labels yields N Gloda rows.
+an IMAP folder, so a message with N labels yields N Gloda rows, as does one that is in N folders of any
+other IMAP server (162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-30).
 **`[Gmail]/All Mail` is indexed** (`indexingPriority` 20, **5974 messages** —
 the largest folder, vs. 8239 distinct Message-IDs / 9654 total rows → ~1415
 duplicate rows). Search dedups by `headerMessageID` before the top-N cap. The

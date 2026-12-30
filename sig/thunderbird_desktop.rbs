@@ -1091,8 +1091,8 @@ module ThunderbirdDesktop
     #   @return [Array<AttachmentInfo>] in the order {Mailbox#attachment} numbers
     #     them; empty means "none" only when {#downloaded?}
     # @!attribute [r] body
-    #   @return [String] decoded to plain text; Thunderbird keeps about 20 KB of
-    #     each part, see {#cut?}
+    #   @return [String] decoded to plain text; Thunderbird keeps about 20,000
+    #     characters of each part, see {#cut?}
     # @!attribute [r] downloaded
     #   @return [Boolean] see {#downloaded?}
     class Message < ::Data
@@ -1143,8 +1143,8 @@ module ThunderbirdDesktop
       # them; empty means "none" only when {#downloaded?}
       attr_reader attachments: ::Array[AttachmentInfo]
 
-      # _@return_ — decoded to plain text; Thunderbird keeps about 20 KB of
-      # each part, see {#cut?}
+      # _@return_ — decoded to plain text; Thunderbird keeps about 20,000
+      # characters of each part, see {#cut?}
       attr_reader body: String
 
       # _@return_ — see {#downloaded?}
@@ -3510,10 +3510,9 @@ module ThunderbirdDesktop
   # 
   # The attachment list is what Gloda lists for the same mail at top level, so
   # the two levels agree. Thunderbird's C++ MIME code decides that, so the rule
-  # in {.kind} is measured, not ported: the testbed holds Apple Mail, Outlook
-  # and odd-leaf shapes each top-level and forwarded (+design/thunderbird.md+
-  # § "Mail: the Gloda index"), and pikuri's
-  # +dev/testbed/compare-forwards+ re-checks them.
+  # in {.kind} is measured, not ported (+design/thunderbird.md+ § "Mail: the
+  # Gloda index"): +spec/live/mailbox_spec.rb+ has Apple Mail's, Outlook's and
+  # odd trees, each in a folder and forwarded, and compares the two lists.
   # 
   # @!attribute [r] mail
   #   @return [::Mail::Message] for its headers
@@ -3603,7 +3602,8 @@ module ThunderbirdDesktop
     #   @return [::Mail::Part] its bytes via +part.decoded+
     # @!attribute [r] name
     #   @return [String] sender-authored; a nameless part is Gloda's
-    #     +"Part 1.5"+, after its part path
+    #     +"Part 1.5"+, after its part path, and a nameless mail its
+    #     +"ForwardedMessage.eml"+
     # @!attribute [r] content_type
     #   @return [String] lowercased, from the part's own header
     class Attachment < ::Data
@@ -3616,7 +3616,8 @@ module ThunderbirdDesktop
       attr_reader part: ::Mail::Part
 
       # _@return_ — sender-authored; a nameless part is Gloda's
-      # +"Part 1.5"+, after its part path
+      # +"Part 1.5"+, after its part path, and a nameless mail its
+      # +"ForwardedMessage.eml"+
       attr_reader name: String
 
       # _@return_ — lowercased, from the part's own header
@@ -4433,7 +4434,7 @@ module ThunderbirdDesktop
 
       # _@param_ `body`
       # 
-      # _@return_ — as much of it as Gloda keeps, in whole characters.
+      # _@return_ — as much of it as Gloda keeps.
       def cut: (String body) -> String
 
       # _@param_ `address` — this and the rest as in {#event}.

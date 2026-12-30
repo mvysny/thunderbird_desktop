@@ -63,8 +63,8 @@ module ThunderbirdDesktop
     #   @return [Array<AttachmentInfo>] in the order {Mailbox#attachment} numbers
     #     them; empty means "none" only when {#downloaded?}
     # @!attribute [r] body
-    #   @return [String] decoded to plain text; Thunderbird keeps about 20 KB of
-    #     each part, see {#cut?}
+    #   @return [String] decoded to plain text; Thunderbird keeps about 20,000
+    #     characters of each part, see {#cut?}
     # @!attribute [r] downloaded
     #   @return [Boolean] see {#downloaded?}
     class Message < Data.define(:id, :date, :from, :to, :subject, :folder, :folder_uris, :attachments, :body,

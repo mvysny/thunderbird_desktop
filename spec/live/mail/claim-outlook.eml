@@ -1,0 +1,89 @@
+From: Claims Team <claims@revontuli.example>
+To: Alex Novak <alex@novak.example>
+Subject: Your claim: water damage
+Message-ID: <claim@revontuli.example>
+Date: Mon, 07 Dec 2026 08:14:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed;
+	boundary="_004_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_"
+
+--_004_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_
+Content-Type: multipart/related;
+	boundary="_003_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_";
+	type="multipart/alternative"
+
+--_003_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_
+Content-Type: multipart/alternative;
+	boundary="_000_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_"
+
+--_000_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_
+Content-Type: text/plain; charset="iso-8859-1"
+Content-Transfer-Encoding: quoted-printable
+
+Dear Alex Novak,
+
+thank you for reporting the water damage. As the policyholder, please fill in
+the attached claim form and return it within 14 days.
+
+Kind regards,
+Claims Team
+[cid:image001.png@01DB3A4C.5E6F7080]
+Revontuli Mutual
+
+--_000_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_
+Content-Type: text/html; charset="iso-8859-1"
+Content-Transfer-Encoding: quoted-printable
+
+<html xmlns:v=3D"urn:schemas-microsoft-com:vml" xmlns:o=3D"urn:schemas-micr=
+osoft-com:office:office"><head><meta http-equiv=3D"Content-Type" content=3D=
+"text/html; charset=3Diso-8859-1"></head><body lang=3D"EN-US"><div class=3D=
+"WordSection1"><p class=3D"MsoNormal">Dear Alex Novak,<o:p></o:p></p><p cla=
+ss=3D"MsoNormal">thank you for reporting the water damage. As the policyhol=
+der, please fill in the attached claim form and return it within 14 days.<o=
+:p></o:p></p><p class=3D"MsoNormal">Kind regards,<br>Claims Team<o:p></o:p>=
+</p><p class=3D"MsoNormal"><img width=3D"1" height=3D"1" id=3D"Picture_x002=
+0_1" src=3D"cid:image001.png@01DB3A4C.5E6F7080" alt=3D"Revontuli Mutual"><o=
+:p></o:p></p></div></body></html>
+
+--_000_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_--
+
+--_003_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_
+Content-Type: image/png; name="image001.png"
+Content-Description: image001.png
+Content-Disposition: inline; filename="image001.png"; size=12;
+	creation-date="Mon, 09 Nov 2026 08:14:02 GMT";
+	modification-date="Mon, 09 Nov 2026 08:14:02 GMT"
+Content-ID: <image001.png@01DB3A4C.5E6F7080>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgpsb2dv
+
+--_003_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_--
+
+--_004_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_
+Content-Type: application/pdf; name="claim-form.pdf"
+Content-Description: claim-form.pdf
+Content-Disposition: attachment; filename="claim-form.pdf"; size=20;
+	creation-date="Mon, 09 Nov 2026 08:14:02 GMT";
+	modification-date="Mon, 09 Nov 2026 08:14:02 GMT"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKY2xhaW0gZm9ybQo=
+
+--_004_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_
+Content-Type: image/png; name="image002.png"
+Content-Description: image002.png
+Content-Disposition: inline; filename="image002.png"; size=13
+Content-ID: <image002.png@01DB3A4C.5E6F7080>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgpzdGFtcA==
+
+--_004_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_
+Content-Type: application/ms-tnef; name="winmail.dat"
+Content-Disposition: attachment; filename="winmail.dat"
+Content-Transfer-Encoding: base64
+
+eJ8+IgEAAQaQCAAEAAAAAAABAAEAAQeQBgAIAAAA5AQAAAAAAADoAA==
+
+--_004_AM9PR07MB71234ABCDEF0123456789AM9PR07MB7123eurp_--

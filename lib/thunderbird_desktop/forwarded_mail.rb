@@ -16,10 +16,9 @@ module ThunderbirdDesktop
   #
   # The attachment list is what Gloda lists for the same mail at top level, so
   # the two levels agree. Thunderbird's C++ MIME code decides that, so the rule
-  # in {.kind} is measured, not ported: the testbed holds Apple Mail, Outlook
-  # and odd-leaf shapes each top-level and forwarded (+design/thunderbird.md+
-  # § "Mail: the Gloda index"), and pikuri's
-  # +dev/testbed/compare-forwards+ re-checks them.
+  # in {.kind} is measured, not ported (+design/thunderbird.md+ § "Mail: the
+  # Gloda index"): +spec/live/mailbox_spec.rb+ has Apple Mail's, Outlook's and
+  # odd trees, each in a folder and forwarded, and compares the two lists.
   #
   # @!attribute [r] mail
   #   @return [::Mail::Message] for its headers
@@ -41,7 +40,8 @@ module ThunderbirdDesktop
     #   @return [::Mail::Part] its bytes via +part.decoded+
     # @!attribute [r] name
     #   @return [String] sender-authored; a nameless part is Gloda's
-    #     +"Part 1.5"+, after its part path
+    #     +"Part 1.5"+, after its part path, and a nameless mail its
+    #     +"ForwardedMessage.eml"+
     # @!attribute [r] content_type
     #   @return [String] lowercased, from the part's own header
     class Attachment < Data.define(:part, :name, :content_type); end
@@ -72,8 +72,9 @@ module ThunderbirdDesktop
     # @param path [String]
     # @return [ForwardedMail::Attachment]
     def self.attachment(part, path)
-      Attachment.new(part:, name: part.filename || "Part #{path}",
-                     content_type: (part.mime_type || 'text/plain').downcase)
+      content_type = (part.mime_type || 'text/plain').downcase
+      nameless = content_type == 'message/rfc822' ? 'ForwardedMessage.eml' : "Part #{path}"
+      Attachment.new(part:, name: part.filename || nameless, content_type:)
     end
     private_class_method :attachment
 

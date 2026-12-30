@@ -51,7 +51,7 @@ reader.mail.folders.map(&:path)
 ```ruby
 message = reader.mail.read(page.hits.first.id)
 puts message.subject, message.body         # plain text, also of an HTML mail
-message.cut?                               # whether the end is probably missing: Thunderbird keeps some 20 KB
+message.cut?                               # whether the end is probably missing: Thunderbird keeps some 20,000 characters
 message.attachments.map(&:name)            # => ["invoice-4471.pdf", "terms.pdf"]
 reader.mail.attachment(message.id, '1').bytes # the first one's content
 ```
@@ -167,7 +167,7 @@ change in any release; most of it is marked `@api private`.
 - **Only its headers are on this computer.** Then it is found by its subject and addresses, not its text.
   *Keep messages in all folders for this account on this computer*, in the account's *Synchronization &
   Storage*, changes that.
-- **It is long.** Thunderbird indexes about the first 20 KB of each part.
+- **It is long.** Thunderbird indexes about the first 20,000 characters of each part.
 - **The search was switched off for a while.** The index then stays as it was that day.
 
 More, each fact with the version it was seen on: [`design/thunderbird.md`](design/thunderbird.md).

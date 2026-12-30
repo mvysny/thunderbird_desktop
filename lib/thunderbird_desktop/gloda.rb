@@ -68,12 +68,13 @@ module ThunderbirdDesktop
     # plain-text body this long was cut there; an HTML one is cut *before* its
     # markup is stripped, so its shorter text slips under this test.
     #
-    # @return [Integer] bytes
+    # @return [Integer] UTF-16 code units, as JavaScript counts a text's length;
+    #   Thunderbird's comment says bytes.
     PART_CAP = 20 * 1024
 
     # @param text [String] a mail's body, as Gloda keeps it.
     # @return [Boolean] whether it looks cut at {PART_CAP}.
-    def self.cut?(text) = text.bytesize >= PART_CAP
+    def self.cut?(text) = Utf8.of(text).encode(Encoding::UTF_16LE).bytesize / 2 >= PART_CAP
 
     # An address's end: its closing +>+, or a bare one from its +@+ on.
     #
