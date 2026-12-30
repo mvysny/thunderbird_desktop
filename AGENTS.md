@@ -57,7 +57,7 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 ## Commands
 
 - `bundle exec rake` — specs on fixtures, then `design/verify_design_tripwires.sh`; CI runs it on Ruby 3.3, 3.4 and 4.0 (`.github/workflows/ci.yml`).
-- `bundle exec rake live` — starts the installed Thunderbird headless in a throwaway home and stops it; fails at once if a program it needs is missing (`spec/live/live_helper.rb`, `CONTRIBUTING.md` § "Developing"); CI runs it in a Fedora container.
+- `bundle exec rake live` — starts the installed Thunderbird headless in a throwaway home and stops it; fails at once if a program it needs is missing (`spec/live/live_helper.rb`, `CONTRIBUTING.md` § "Developing"); CI runs it in a Fedora container and on the snap's three channels. Never on your own snap (`CONTRIBUTING.md` § "On Ubuntu's snap").
 - `bundle exec rspec spec/thunderbird_desktop/profile_spec.rb:42` — one test.
 
 ## Skills this project follows

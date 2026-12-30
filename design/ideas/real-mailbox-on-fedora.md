@@ -46,5 +46,5 @@ a maildir store, which `MessageStore` refuses today.
 
 - `Q_runtime`: the engine takes some 10 s for 200 mails on the VM. Is it still fast enough for every push
   once each packaging runs it?
-- `Q_handoffs`: does CI also open drafts and read the compose window back over Marionette? Headless works,
-  but through Thunderbird's own handler, not through `Launcher`.
+- `Q_handoffs`: CI opens a mail, a reply and an event through `Launcher` and reads the windows back
+  (`spec/live/drafts_spec.rb`). Do the `js/` hand-off scripts still add anything to that?

@@ -21,7 +21,8 @@ first three already.
 | 162.0 | Debian experimental | podman |
 | 153.9.0 ESR, the latest ESR | Debian unstable (testing has 153.7.0) | podman |
 | 140.12.0 ESR, the one before | Debian 13, stable | podman |
-| 163.0 beta | the snap's `beta` channel | a VM |
+| 163.0 beta | the snap's `latest/beta` channel | GitHub's Ubuntu runner: in CI now |
+| 153.9.0 ESR | the snap's `esr/stable` channel | GitHub's Ubuntu runner: in CI now |
 
 So Debian brings the ESR from a distro's own repo, and Mozilla's tarballs aren't needed. It is also a
 second packager, with its own default preferences: what its search setting starts as is not known yet, and
@@ -38,4 +39,6 @@ A `debian:testing` job in CI running `rake live`, then `debian:stable`. The mail
   while, but Debian stable is still on 140, so its users are.
 - `Q_nightly`: every push tests what Fedora has. A nightly run on Rawhide, or on the beta, would find the
   next surprise before a user does. Who reads a red nightly?
+- `Q_calendar_schema`: 163.0b4's calendar has schema 24, where 162.0 has 23. An empty one reads fine; what
+  changed isn't known.
 - `Q_images`: Debian unstable changes daily, so a red run may be Debian's fault. Pin images by date?

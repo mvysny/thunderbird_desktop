@@ -31,13 +31,27 @@ attachments are still checked only on that one install.
   ever used, and otherwise creates a new one; with an `[Install…]` naming an
   unlisted profile it opens none, so discovery raises there too. An absolute
   profile's `[Install…]` `Default=` is the absolute path.
-- Roots: **snap** `~/snap/thunderbird/common/.thunderbird/`, **apt** (any
+- Roots: **snap** `~/snap/thunderbird/common/.thunderbird/`, **snap_xdg**
+  `~/snap/thunderbird/current/.config/thunderbird/`, **apt** (any
   distro's package) `~/.thunderbird/`, **xdg** `$XDG_CONFIG_HOME/thunderbird/`.
   Flatpak (`~/.var/app/org.mozilla.Thunderbird/…`) is out of scope.
 - **`~/.thunderbird` wins whenever it exists**, even empty, even beside a
   profile already in the xdg root; only without it does 162.0 use the xdg root.
   It follows an absolute `XDG_CONFIG_HOME` and takes `~/.config` for a relative
-  one. Not tried: whether a newer snap moved its root likewise.
+  one.
+- **The snap moved its root likewise** (2026-12-30, Ubuntu 26.04, first starts):
+  153.9.0 ESR creates the snap root; 162.0 and 163.0b4 the snap_xdg one, unless
+  the snap root exists, even empty, which then wins. So a snap updated since
+  before the move keeps the old root.
+- **The snap_xdg root is a folder of the snap's revision**,
+  `~/snap/thunderbird/1359/.config/thunderbird/`. An update copies the profile
+  into the new revision's folder and leaves the older copy, which goes stale;
+  the link `~/snap/thunderbird/current` names the revision last *started*, so it
+  still points at the live profile between an update and the next start (162.0 to
+  163.0b4).
+- **snapd ignores the caller's `HOME`** and `XDG_CONFIG_HOME`: it takes the home from the user
+  database and sets both to the snap's own folders (`SNAP_REAL_HOME` has the
+  real one). A snap can't be pointed at a throwaway home.
 - In a host's own Flatpak `XDG_CONFIG_HOME` is the app's folder, but
   `--filesystem=xdg-config/thunderbird:ro` mounts the user's folder there as
   well as at its real path (Flatpak 1.18.6), so discovery needs no special case.
@@ -385,10 +399,16 @@ non-hidden `$HOME` files, not dotfiles. **Sharp UX edge:** a blocked path does
 detection. Consequence: a snapshot may live in hidden `~/.cache`, as only we
 read it, but a draft must be staged where the
 confined TB reads (snap-owned area, or a non-hidden `$HOME` dir); the two dirs
-can't be shared on snap.
+can't be shared on snap. Re-checked on 162.0 (2026-12-30): an `.eml` in
+`~/.cache` opens no compose window at all, and one in the snap-owned area does.
 
 ## Hand-off mechanics: opening a draft
 
+- **Without a mail account no draft opens**, not even a `mailto:`, and nothing
+  says so (snap 153.9.0, headless, 2026-12-30).
+- **A headless Thunderbird can't be reached by a second launch:** that one waits
+  some 5 s and exits, and nothing opens (Fedora's 162.0, 2026-12-30). On a
+  display it is.
 - **Compose → `mailto:` URI (built).** `thunderbird 'mailto:to@…?cc=…&bcc=…&subject=…&body=First%0ASecond'`
   opens a pre-filled compose window, percent-decoding cleanly (`%0A`→newline,
   `%20`→space), populating subject + cc + **bcc**, reusing the running
