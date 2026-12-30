@@ -223,18 +223,12 @@ describe ThunderbirdDesktop::Profile do
   end
 
   describe 'derived presence probes' do
-    it 'reports gloda? and calendar_dbs from disk' do
+    it 'reports gloda? from disk' do
       Dir.mktmpdir do |dir|
         profile = Profile.discover(profile_dir: dir)
         refute profile.gloda?, 'no Gloda file yet'
-        assert_empty profile.calendar_dbs
-
         File.write(profile.gloda_path, '')
-        FileUtils.mkdir_p(profile.calendar_dir)
-        File.write(profile.calendar_cache_db, '')
-
         assert profile.gloda?
-        assert_equal [profile.calendar_cache_db], profile.calendar_dbs
       end
     end
 

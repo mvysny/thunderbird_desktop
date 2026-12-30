@@ -1429,11 +1429,6 @@ module ThunderbirdDesktop
     # _@return_ — local ("storage") calendar store.
     def calendar_local_db: () -> String
 
-    # _@return_ — existing calendar DBs (cache first — it holds
-    # the CalDAV events; local holds storage calendars). Empty when the
-    # calendar-data dir has neither.
-    def calendar_dbs: () -> ::Array[String]
-
     # _@param_ `profile_dir`
     def self.from_override: (String profile_dir) -> Profile
 
@@ -1640,10 +1635,10 @@ module ThunderbirdDesktop
   # series' recurrence ({Recurrence}), which Thunderbird keeps as raw
   # content lines.
   # 
-  #   cal = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db], cache_dir: dir)
-  #   cal.event_count     # 0 → nothing cached (prompt the user to enable Offline Support)
-  #   cal.search(query: 'standup', limit: 10).hits
-  #   cal.read(hit.id)
+  #   cal = Calendar.new(profile:, cache_dir: dir)
+  #   page = cal.search(query: 'standup', limit: 10)
+  #   page.unsearched_calendars   # => ["Family"], for which the user can turn Offline Support on
+  #   cal.read(page.hits.first.id)
   # 
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
   # refreshed when the source generation moves.
@@ -1680,15 +1675,16 @@ module ThunderbirdDesktop
   class Calendar
     ALL_DAY_FLAG: Integer
     RECURRENCE_FLAG: Integer
+    ID: Regexp
 
-    # _@param_ `calendar_dbs` — calendar store paths. One that isn't there is left out until it is, as Thunderbird can create it at any time.
+    # _@param_ `profile` — a store it doesn't have is left out until it does, as Thunderbird can create one at any time.
     # 
     # _@param_ `cache_dir` — private 0700 dir for the snapshot copies.
-    def initialize: (calendar_dbs: ::Array[String], cache_dir: String) -> void
+    def initialize: (profile: Profile, cache_dir: String) -> void
 
     # _@return_ — total events cached to disk across all stores. Zero
-    # means every calendar is memory-only (Offline Support off), which a
-    # caller should tell apart from "no events".
+    # can mean that every calendar is memory-only; {Page#unsearched_calendars}
+    # names those that are.
     def event_count: () -> Integer
 
     # _@return_ — the version of the stores' schema, 23 in
@@ -1711,8 +1707,8 @@ module ThunderbirdDesktop
     # 
     # A recurring series is stored as a master row dated at its first
     # occurrence, plus one row per modified occurrence. With a date range,
-    # {Recurrence} expands it and each occurrence in the range is a hit of
-    # its own, earliest first from an +after+:
+    # {Recurrence} expands it and each occurrence that overlaps the range is a hit
+    # of its own, earliest first from an +after+:
     # 
     #   cal.search(after: monday, before: friday_night, limit: 15).hits
     #   # => standup Mon, standup Wed, planning Thu, standup Fri
@@ -1727,7 +1723,7 @@ module ThunderbirdDesktop
     # 
     # _@param_ `limit` — max events.
     # 
-    # _@param_ `after` — only events starting on/after this instant.
+    # _@param_ `after` — only events that end after this instant, or start at it. So those already under way are found, such as a vacation begun last week.
     # 
     # _@param_ `before` — only events starting on/before this instant. With only one of the two, a series is listed for two years from it, as most have no end ({Recurrence::MAX_SPAN}).
     # 
@@ -1743,15 +1739,15 @@ module ThunderbirdDesktop
                   ?now: Time
                 ) -> Page
 
-    # Full event detail for one event; for a recurring one, that of its
-    # current occurrence (see {#current_of}), edits included. The guest list is
-    # always the series'.
+    # Full event detail for one event; of a series, for the occurrence the id
+    # names, edits included, also when it was moved since. The guest list is always
+    # the series'.
     # 
-    # _@param_ `event_id` — a {Hit}'s +id+.
+    # _@param_ `event_id` — a {Hit}'s +id+. One that names a series but no occurrence, as {Testing::FakeProfile#event} returns, gives the current one (see {#current_of}).
     # 
     # _@param_ `now` — the clock {#current_of} reads.
     # 
-    # _@return_ — +nil+ if not found.
+    # _@return_ — +nil+ if not found, also for an occurrence deleted since.
     def read: (String event_id, ?now: Time) -> Event?
 
     # Idempotent, and safe while another thread shares this instance — the
@@ -1819,9 +1815,9 @@ module ThunderbirdDesktop
                      limit: Integer
                    ) -> ::Array[::Hash[untyped, untyped]]
 
-    # A master's hit repeated once per occurrence in the range, each with
-    # its own start and end. A series {Recurrence} won't expand keeps its
-    # one stored row, as long as that falls in the range.
+    # A master's hit repeated once per occurrence that overlaps the range, each
+    # with its own start and end. A series {Recurrence} won't expand keeps its
+    # one stored row, as long as that overlaps it.
     # 
     # _@param_ `hit` — the master's hit (see {#search_db}).
     # 
@@ -1842,6 +1838,28 @@ module ThunderbirdDesktop
                        before: Time?,
                        limit: Integer
                      ) -> ::Array[::Hash[untyped, untyped]]
+
+    # A series' event at the occurrence that would start at +original+ if it weren't
+    # edited.
+    # 
+    # _@param_ `original`
+    # 
+    # _@param_ `events` — every row of one UID, with its +:row+ (see {#read}).
+    # 
+    # _@param_ `series` — from {#series_data}.
+    # 
+    # _@return_ — +nil+ when the series no longer has it.
+    def occurrence_at: (Time original, ::Array[::Hash[untyped, untyped]] events, [::Hash[untyped, untyped], ::Hash[untyped, untyped]] series) -> ::Hash[untyped, untyped]?
+
+    # _@param_ `hit` — the hit of a master that {Recurrence} won't expand.
+    # 
+    # _@param_ `cal_id`
+    # 
+    # _@param_ `series` — from {#series_data}.
+    # 
+    # _@return_ — it at its one stored date; marked +gone+ when that date was
+    # edited, as then it has a row of its own.
+    def at_stored_date: (::Hash[untyped, untyped] hit, String cal_id, [::Hash[untyped, untyped], ::Hash[untyped, untyped]] series) -> ::Hash[untyped, untyped]
 
     # A master's hit dated at the series' current occurrence: the first on
     # or after +today+, else the last before it, so an ended series shows
@@ -1892,12 +1910,21 @@ module ThunderbirdDesktop
     # _@return_ — the series of a master's hit.
     def recurrence: (::Hash[untyped, untyped] hit, String cal_id, [::Hash[untyped, untyped], ::Hash[untyped, untyped]] series) -> Recurrence
 
-    # _@param_ `hit`
+    # _@param_ `hit` — a master's.
     # 
     # _@param_ `start`
     # 
-    # _@return_ — +hit+ moved to +start+, keeping its duration.
+    # _@return_ — its occurrence at +start+: with that one's id, and as long.
     def starting_at: (::Hash[untyped, untyped] hit, Time start) -> ::Hash[untyped, untyped]
+
+    # _@param_ `cal_id`
+    # 
+    # _@param_ `uid`
+    # 
+    # _@param_ `original` — when an occurrence starts unless edited, so that its id stays the same when it is; +nil+ for a single event, or a whole series.
+    # 
+    # _@return_ — {Hit#id}, which {ID} reads.
+    def id_of: (String cal_id, String uid, ?Time? original) -> String
 
     # +time+'s local wall clock labelled UTC, the frame an all-day event is
     # stored in:
@@ -1986,9 +2013,9 @@ module ThunderbirdDesktop
 
     # _@param_ `row` — +[id, title, start_us, end_us, start_tz, end_tz, flags, recurrence_id, cal_id]+
     # 
-    # _@return_ — {Hit}'s fields but the location, with the
-    # +:cal_id+ and +:uid+ its id is made of. A hash, as the ranking hangs keys
-    # of its own on it.
+    # _@return_ — {Hit}'s fields but the location and the
+    # calendar's name, with the +:cal_id+ and +:uid+ its id is made of. A hash, as
+    # the ranking hangs keys of its own on it.
     def build_event: (::Array[untyped] row) -> ::Hash[Symbol, Object]
 
     # The event's attendees + organizer, over the raw +ATTENDEE+/+ORGANIZER+
@@ -2033,8 +2060,11 @@ module ThunderbirdDesktop
     # One search result: a single event, or one occurrence of a series.
     # 
     # @!attribute [r] id
-    #   @return [String] what {#read} takes: +"<calendar's id>/<event's UID>"+, as
-    #     an event can be in several calendars; a series' occurrences share it
+    #   @return [String] what {Calendar#read} takes. It names the calendar, as an
+    #     event can be in several, and of a series the one occurrence
+    # @!attribute [r] calendar
+    #   @return [String, nil] the calendar's name in Thunderbird, e.g. +"Work"+;
+    #     +nil+ for one the user has removed
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -2053,8 +2083,8 @@ module ThunderbirdDesktop
     # @!attribute [r] location
     #   @return [String, nil]
     class Hit < ::Data
-      def self.new: (id: String, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?) -> instance
-                  | (String id, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location) -> instance
+      def self.new: (id: String, calendar: String?, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?) -> instance
+                  | (String id, String? calendar, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location) -> instance
       alias self.[] self.new
       def self.members: () -> ::Array[Symbol]
 
@@ -2064,9 +2094,13 @@ module ThunderbirdDesktop
       # _@return_ — whether it belongs to a series.
       def recurring?: () -> bool
 
-      # _@return_ — what {#read} takes: +"<calendar's id>/<event's UID>"+, as
-      # an event can be in several calendars; a series' occurrences share it
+      # _@return_ — what {Calendar#read} takes. It names the calendar, as an
+      # event can be in several, and of a series the one occurrence
       attr_reader id: String
+
+      # _@return_ — the calendar's name in Thunderbird, e.g. +"Work"+;
+      # +nil+ for one the user has removed
+      attr_reader calendar: String?
 
       attr_reader title: String?
 
@@ -2095,9 +2129,13 @@ module ThunderbirdDesktop
     #   @return [Array<Hit>] in the order {Calendar#search} tells
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
+    # @!attribute [r] unsearched_calendars
+    #   @return [Array<String>] the calendars, by name, that no search sees: Thunderbird
+    #     keeps their events in memory until the user turns on their Offline Support.
+    #     On every page, so that a caller doesn't take "nothing found" for a free day
     class Page < ::Data
-      def self.new: (hits: ::Array[Hit], more: bool) -> instance
-                  | (::Array[Hit] hits, bool more) -> instance
+      def self.new: (hits: ::Array[Hit], more: bool, unsearched_calendars: ::Array[String]) -> instance
+                  | (::Array[Hit] hits, bool more, ::Array[String] unsearched_calendars) -> instance
       alias self.[] self.new
       def self.members: () -> ::Array[Symbol]
 
@@ -2109,12 +2147,19 @@ module ThunderbirdDesktop
 
       # _@return_ — see {#more?}
       attr_reader more: bool
+
+      # _@return_ — the calendars, by name, that no search sees: Thunderbird
+      # keeps their events in memory until the user turns on their Offline Support.
+      # On every page, so that a caller doesn't take "nothing found" for a free day
+      attr_reader unsearched_calendars: ::Array[String]
     end
 
     # One event in full.
     # 
     # @!attribute [r] id
     #   @return [String] {Hit#id}
+    # @!attribute [r] calendar
+    #   @return [String, nil] {Hit#calendar}
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -2138,8 +2183,8 @@ module ThunderbirdDesktop
     # @!attribute [r] attendees
     #   @return [Array<IcalLine::Attendee>] the organizer first
     class Event < ::Data
-      def self.new: (id: String, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?, description: String?, status: String?, attendees: ::Array[IcalLine::Attendee]) -> instance
-                  | (String id, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location, String? description, String? status, ::Array[IcalLine::Attendee] attendees) -> instance
+      def self.new: (id: String, calendar: String?, title: String?, start: Time?, finish: Time?, start_tz: String?, finish_tz: String?, all_day: bool, recurring: bool, location: String?, description: String?, status: String?, attendees: ::Array[IcalLine::Attendee]) -> instance
+                  | (String id, String? calendar, String? title, Time? start, Time? finish, String? start_tz, String? finish_tz, bool all_day, bool recurring, String? location, String? description, String? status, ::Array[IcalLine::Attendee] attendees) -> instance
       alias self.[] self.new
       def self.members: () -> ::Array[Symbol]
 
@@ -2151,6 +2196,9 @@ module ThunderbirdDesktop
 
       # _@return_ — {Hit#id}
       attr_reader id: String
+
+      # _@return_ — {Hit#calendar}
+      attr_reader calendar: String?
 
       attr_reader title: String?
 
@@ -3571,6 +3619,49 @@ module ThunderbirdDesktop
   class AmbiguousProfile < ThunderbirdDesktop::ProfileError
   end
 
+  # The calendars the user has in Thunderbird, by +prefs.js+: what each is called,
+  # and whether its events are on disk.
+  # 
+  #   registry = CalendarRegistry.read(profile)
+  #   registry.name('5e0c1bd0-…')          # => "Work"
+  #   registry.unsearched(['5e0c1bd0-…'])  # => ["Family"], a CalDAV one without Offline Support
+  # 
+  # A fresh read per call, so a calendar added while the program runs is seen.
+  # Reads only the +calendar.registry.*+ lines.
+  # 
+  # Immutable.
+  # 
+  # @api private
+  class CalendarRegistry
+    PREF: Regexp
+
+    # _@param_ `profile`
+    def self.read: (Profile profile) -> CalendarRegistry
+
+    # _@param_ `calendars` — a calendar's id → its prefs.
+    def initialize: (calendars: ::Hash[String, ::Hash[String, Object]]) -> void
+
+    # _@param_ `id` — a store's +cal_id+.
+    # 
+    # _@return_ — +nil+ for a calendar that was removed.
+    def name: (String id) -> String?
+
+    # The calendars whose events Thunderbird keeps in memory only, so that no search
+    # sees them. One the user switched off is left out, as Thunderbird doesn't show
+    # its events either.
+    # 
+    # _@param_ `stored` — the ids of those with events in a store. They are searched whatever +prefs.js+ says: an add-on's calendar can be one that is always cached, which only the add-on's code tells.
+    # 
+    # _@return_ — their names.
+    def unsearched: (::Array[String] stored) -> ::Array[String]
+
+    # _@param_ `prefs`
+    def on_disk?: (::Hash[String, Object] prefs) -> bool
+
+    # _@param_ `prefs`
+    def switched_off?: (::Hash[String, Object] prefs) -> bool
+  end
+
   # A consistent, lock-free, on-disk copy of a live Thunderbird SQLite DB
   # (Gloda or a calendar store), so that nothing queries the file
   # Thunderbird holds open. Thunderbird keeps its DBs locked
@@ -4005,6 +4096,7 @@ module ThunderbirdDesktop
       GLODA_SCHEMA: String
       CALENDAR_SCHEMA: String
       CALENDAR: String
+      CALENDAR_NAME: String
 
       # _@param_ `dir` — a folder that is empty or not there yet.
       def self.create: (String dir) { (FakeProfile fake) -> void } -> Profile
@@ -4108,6 +4200,15 @@ module ThunderbirdDesktop
                    ?id: String?
                  ) -> String
 
+      # Adds a network calendar without Offline Support. Thunderbird keeps the events
+      # of such a one in memory, so a search only names it:
+      # 
+      #   fake.unsearched_calendar('Family')
+      #   reader.calendar.search(limit: 5).unsearched_calendars  # => ["Family"]
+      # 
+      # _@param_ `name`
+      def unsearched_calendar: (String name) -> void
+
       # Opened anew for each write: an open connection could hold a lock that the
       # reader's copy then has to wait for.
       # 
@@ -4116,6 +4217,9 @@ module ThunderbirdDesktop
 
       # The accounts, the search setting and the version, in Thunderbird's own files.
       def write_settings: () -> void
+
+      # _@param_ `prefs`
+      def append_prefs: (::Hash[String, Object] prefs) -> void
 
       # _@param_ `name`
       # 

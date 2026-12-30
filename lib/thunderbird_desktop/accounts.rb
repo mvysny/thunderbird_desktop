@@ -71,7 +71,6 @@ module ThunderbirdDesktop
       # signature pasted with a tab lands raw, and JSON refuses a raw control.
       JSON.parse(literal.gsub(/[\x00-\x1f]/) { format('\u%04x', _1.ord) })
     end
-    private_class_method :pref_value
 
     # Decodes the +%XX+ of a folder URI and keeps any other +%+, which a
     # folder's name may hold.

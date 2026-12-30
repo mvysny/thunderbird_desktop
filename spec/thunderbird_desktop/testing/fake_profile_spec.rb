@@ -172,6 +172,17 @@ describe ThunderbirdDesktop::Testing::FakeProfile do
     end
   end
 
+  it 'names a calendar that no search sees' do
+    with_fake do |fake, reader|
+      fake.event(title: 'Standup', start: Time.utc(2026, 10, 21))
+      search = -> { reader.calendar.search(limit: 5).then { [_1.hits.map(&:calendar), _1.unsearched_calendars] } }
+      assert_equal [['Home'], []], search.call
+      fake.unsearched_calendar('Family')
+      fake.unsearched_calendar('Holidays')
+      assert_equal [['Home'], %w[Family Holidays]], search.call
+    end
+  end
+
   it 'gives the profile it was told to make' do
     Dir.mktmpdir do |dir|
       profile = described_class.create(dir) { |fake| fake.mail(from: 'a@x.example', subject: 'Hi') }

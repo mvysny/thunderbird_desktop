@@ -369,8 +369,14 @@ it mirrors `local.sqlite`'s schema exactly (`cal_calendar_schema_version=23`;
 162.0, and 24 in 163.0b4, where an empty one reads fine; what changed isn't known (first
 starts, 2026-12-30). A missing column raises {ThunderbirdDesktop::UnsupportedSchema}, but one that keeps
 its name and changes its meaning, say a date in milliseconds, is read wrong in silence: only a test with
-real events on that version finds it, and CI meets 24 when Fedora ships 163. So a caller should
-tell "no events" from "nothing cached" ({ThunderbirdDesktop::Calendar#event_count}).
+real events on that version finds it, and CI meets 24 when Fedora ships 163.
+
+**Which calendars are on disk** (source of 162.0, `CalCalendarManager.sys.mjs`, 2026-12-30): a `storage` one, and
+one with `cache.enabled`. So is any whose provider sets `cache.always`, an add-on's say, which `prefs.js` doesn't
+tell; its events in the store do. Turning Offline Support on or off gives the calendar a new id, so no rows of
+before count for it. A `disabled` one shows no events in Thunderbird; the pref is `true`, or the string `"true"`
+when Thunderbird switched it off after a failure. Without a `type` and a `uri` a calendar is dropped at the next
+start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search names what it didn't see.
 
 `cal_events` is normalized columns, not opaque ICS:
 
@@ -407,10 +413,11 @@ tell "no events" from "nothing cached" ({ThunderbirdDesktop::Calendar#event_coun
 - The master's `event_start` is the series' **first** occurrence; no row holds
   any later one that wasn't edited. So a date range can't select a master:
   `Calendar#search` fetches every master alongside the range's rows and
-  `Recurrence` expands it; a search without a range, and a read, date it at
+  `Recurrence` expands it; a search without a range dates it at
   its current occurrence instead. An edited occurrence's `recurrence_id` is the
   instant it replaces, so the expansion drops that date and the row reports it
-  (`D_recurrence_expansion`).
+  (`D_recurrence_expansion`). It stays the same however often the occurrence is
+  moved, so a hit's id names the occurrence by it.
 
 Companions: `cal_todos` (VTODO, same shape); `cal_properties(item_id, key,
 value, recurrence_id, recurrence_id_tz, cal_id)` (DESCRIPTION, LOCATION, …), where an
@@ -564,7 +571,8 @@ copies), discovery reads `profiles.ini`, `compatibility.ini` and `prefs.js` (its
 `logins.json`, not there), and the attachment reader and the reply read its
 account graph — the `mail.server.*`, `mail.account.*`, `mail.identity.*` and
 `mail.accountmanager.defaultaccount` lines ({ThunderbirdDesktop::Accounts}) —
-and the mbox files under `ImapMail/` and `Mail/`. Nothing else in
+and the mbox files under `ImapMail/` and `Mail/`. The calendar search reads its `calendar.registry.*` lines
+({ThunderbirdDesktop::CalendarRegistry}). Nothing else in
 the profile directory is ever opened, and outside it only the default preferences: the program's
 own `defaults/pref/*.js` and an admin's under `/etc/thunderbird/` — so no enumeration of what-to-avoid is load-bearing,
 and a wrong name below changes nothing.
