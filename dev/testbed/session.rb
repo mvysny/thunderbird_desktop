@@ -55,20 +55,18 @@ class Testbed
       marionette&.close
     end
 
-    # Returns once it is gone. It doesn't get to tidy up, and nothing reads the
-    # profile afterwards.
+    # Returns once all its processes are gone. It doesn't get to tidy up, and
+    # nothing reads the profile afterwards.
     #
     # @return [void]
     def stop
       return unless @pid
 
       Process.kill('TERM', -@pid)
-      200.times do
-        return if exited?
-
-        sleep 0.05
-      end
+      200.times { running? ? sleep(0.05) : break }
+      # Reaped only at the end: until then the group exists, and its number can't be reused.
       Process.kill('KILL', -@pid)
+      sleep 0.05 while running?
       Process.wait(@pid)
     ensure
       @pid = nil
@@ -78,6 +76,20 @@ class Testbed
 
     # @return [String]
     def log = File.join(@home, 'thunderbird.log')
+
+    # Whether any process of the group is, as a Flatpak's first one exits before
+    # Thunderbird does. Zombies don't count: in a container nothing may reap them.
+    #
+    # @return [Boolean]
+    def running?
+      Dir.glob('/proc/[0-9]*/stat').any? do |file|
+        # "42 (name, may have spaces) S <parent> <group> …"
+        state, _parent, group = File.read(file).rpartition(')').last.split
+        group.to_i == @pid && !%w[Z X].include?(state)
+      rescue Errno::ENOENT, Errno::ESRCH
+        false # It exited meanwhile.
+      end
+    end
 
     # @return [Boolean]
     def exited? = !Process.wait(@pid, Process::WNOHANG).nil?
