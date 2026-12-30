@@ -59,6 +59,9 @@ module ThunderbirdDesktop
       # @return [Integer] the +attachmentInfos+ attribute's id.
       ATTACHMENT_INFOS = 51
 
+      # @return [Integer] the +involves+ attribute's id, of the people in a mail.
+      INVOLVES = 52
+
       # @return [String] the index's tables, as far as the gem reads them.
       GLODA_SCHEMA = <<~SQL.freeze
         PRAGMA user_version = 30;
@@ -66,7 +69,11 @@ module ThunderbirdDesktop
         CREATE TABLE messages(id INTEGER PRIMARY KEY, folderID INTEGER, date INTEGER, headerMessageID TEXT, deleted INTEGER, jsonAttributes TEXT);
         CREATE TABLE folderLocations(id INTEGER PRIMARY KEY, folderURI TEXT, name TEXT, indexingPriority INTEGER);
         CREATE TABLE attributeDefinitions(id INTEGER PRIMARY KEY, extensionName TEXT, name TEXT);
-        INSERT INTO attributeDefinitions VALUES (#{ATTACHMENT_INFOS}, 'built-in', 'attachmentInfos');
+        INSERT INTO attributeDefinitions VALUES (#{ATTACHMENT_INFOS}, 'built-in', 'attachmentInfos'), (#{INVOLVES}, 'built-in', 'involves');
+        CREATE TABLE contacts(id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE identities(id INTEGER PRIMARY KEY, contactID INTEGER, kind TEXT, value TEXT UNIQUE);
+        CREATE TABLE messageAttributes(messageID INTEGER, attributeID INTEGER, value NUMERIC);
+        CREATE INDEX attribQuery ON messageAttributes(attributeID, value, messageID);
       SQL
 
       # @return [String] a calendar store's tables, as far as the gem reads them.
@@ -175,7 +182,7 @@ module ThunderbirdDesktop
         return id unless @searched[path]
 
         index(path, id, date, downloaded ? attachments : nil,
-              body: (cut(body) if downloaded), subject:, author: from, recipients: to + cc)
+              body: (cut(body) if downloaded), subject:, author: from, to:, cc:)
         id
       end
 
@@ -364,9 +371,10 @@ module ThunderbirdDesktop
       # @param body [String, nil]
       # @param subject [String]
       # @param author [String]
-      # @param recipients [Array<String>]
+      # @param to [Array<String>]
+      # @param cc [Array<String>]
       # @return [void]
-      def index(path, id, date, attachments, body:, subject:, author:, recipients:)
+      def index(path, id, date, attachments, body:, subject:, author:, to:, cc:)
         infos = attachments.to_h.each_with_index.map do |(name, bytes), i|
           type = type_of(name)
           [name, type, type == 'message/rfc822' ? 0 : bytes.bytesize, "1.#{i + 2}", nil, false]
@@ -374,16 +382,35 @@ module ThunderbirdDesktop
         # A forwarded mail's own name isn't among the searched ones.
         names = infos.filter_map { |name, type| name unless type == 'message/rfc822' }.join("\n") if attachments
         json = JSON.generate(attachments ? { ATTACHMENT_INFOS => infos } : {})
-        author = "#{author} undefined" unless author.include?(ADDRESS)
+        from = author.include?(ADDRESS) ? author : "#{author} undefined"
         on(@profile.gloda_path) do |db|
           db.execute(<<~SQL, [prtime(date), id, json, folder_uri(path)])
             INSERT INTO messages(folderID, date, headerMessageID, deleted, jsonAttributes)
             SELECT id, ?, ?, 0, ? FROM folderLocations WHERE folderURI = ?
           SQL
           db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
-                     [db.last_insert_row_id, body, subject.sub(/\A(?:Re:\s*)+/i, ''), names, author,
-                      recipients.join(', ') + (' undefined' * recipients.size)])
+                     [message = db.last_insert_row_id, body, subject.sub(/\A(?:Re:\s*)+/i, ''), names, from,
+                      to.join(', ') + (' undefined' * (to + cc).size)])
+          [author, *to, *cc].map { |person| identity(db, person) }.uniq.each do |identity|
+            db.execute('INSERT INTO messageAttributes VALUES (?,?,?)', [message, INVOLVES, identity])
+          end
         end
+      end
+
+      # @param db [SQLite3::Database]
+      # @param person [String]
+      # @return [Integer] the id of Gloda's row for their address, which keeps the first name it had.
+      def identity(db, person)
+        name, address = person.match(/\A(.*)<([^<>]*)>\s*\z/m)&.captures || ['', person]
+        address = address.strip.downcase
+        known = db.get_first_value('SELECT id FROM identities WHERE value = ?', [address])
+        return known if known
+
+        name = name.delete('"').strip
+        db.execute('INSERT INTO contacts(name) VALUES (?)', [name.empty? ? address : name])
+        db.execute("INSERT INTO identities(contactID, kind, value) VALUES (?, 'email', ?)",
+                   [db.last_insert_row_id, address])
+        db.last_insert_row_id
       end
 
       # @param body [String]

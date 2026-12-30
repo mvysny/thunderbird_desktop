@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'json'
 require 'sqlite3'
 
 module ThunderbirdDesktop
@@ -16,10 +17,10 @@ module ThunderbirdDesktop
   # == Implementation details
   #
   # Both read the decoded +c3author+ / +c4recipients+ columns, where display
-  # name and address sit together, never Gloda's own graph tables: +contacts+
-  # is dead (frecency/popularity unpopulated, +name+ unreliable), and
-  # +identities+ holds every author, so a domain that only ever wrote to
-  # the user would count as known.
+  # name and address sit together as each mail wrote them. Those lack the +Cc+ and
+  # +Bcc+ people, who come from {Gloda}'s +recipients+ view, with one name for all
+  # their mails. Never from +identities+ alone: it holds every author, so a domain
+  # that only ever wrote to the user would count as known.
   class Contacts
     # @return [Integer] max matched messages scanned when tallying contact
     #   frequency in {#search} — bounds work on a very common name. The best
@@ -97,7 +98,8 @@ module ThunderbirdDesktop
     #   #      count=42, sent=12, score=78>, …]
     #
     # +query+ terms match (recall-first OR, token-wise) against the author
-    # and recipient columns only, via {Gloda}'s shared FTS5 index; every
+    # and recipient columns only, via {Gloda}'s shared FTS5 index, and against
+    # those in a +Cc+ or +Bcc+ ({#copied}); every
     # email token in a matching *entry* is extracted {EMAIL_RE
     # bracket-agnostically}, grouped by lower-cased address, and ranked by
     # appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
@@ -116,8 +118,9 @@ module ThunderbirdDesktop
       terms = Utf8.of(query).unicode_normalize(:nfc).scan(/[[:alnum:]]+/)
       return Page.new(hits: [], more: false) if terms.empty?
 
-      rows = @gloda.with_fresh_db(fts: true) do |db|
-        db.execute(<<~SQL, [match_expr(terms), SCAN])
+      needles = terms.map { |term| fold(term) }
+      rows, copied = @gloda.with_fresh_db(fts: true) do |db|
+        found = db.execute(<<~SQL, [match_expr(terms), SCAN])
           SELECT c.c3author, c.c4recipients, fl.indexingPriority
           FROM fts
           JOIN messages m ON m.id = fts.rowid
@@ -127,15 +130,16 @@ module ThunderbirdDesktop
           ORDER BY bm25(fts), m.date DESC
           LIMIT ?
         SQL
+        [found, copied(db, needles)]
       end
-      found = tally(rows, terms)
+      found = tally(rows, copied, needles)
       raise EmptyIndex if found.empty? && @gloda.empty?
 
       Page.new(hits: found.first(limit), more: found.size > limit)
     end
 
     # Which of +domains+ the user has *sent* mail to: a recipient of a
-    # message in a Sent folder. For a warning before
+    # message in a Sent folder, be it in +To+, +Cc+ or +Bcc+. For a warning before
     # the first mail to a domain.
     #
     #   contacts.domains_sent_to(['acme.com', 'paypa1.com'])  # => ['acme.com']
@@ -177,8 +181,50 @@ module ThunderbirdDesktop
         WHERE fl.indexingPriority = ? AND m.deleted = 0
           AND instr(lower(c.c4recipients), ?) > 0
       SQL
-      cells.any? do |(cell)|
+      in_to = cells.any? do |(cell)|
         cell.to_s.scan(EMAIL_RE).any? { |email| email.downcase.split('@', 2).last == domain }
+      end
+      in_to || !db.get_first_value(<<~SQL, ["@#{domain}", "@#{domain}", SENT_PRIORITY]).nil?
+        SELECT 1 FROM recipients r
+        JOIN messages m ON m.id = r.messageID
+        JOIN folderLocations fl ON fl.id = m.folderID
+        WHERE substr(r.address, -length(?)) = ? AND fl.indexingPriority = ? AND m.deleted = 0 LIMIT 1
+      SQL
+    end
+
+    # Who is in a mail but in neither of its columns, so in its +Cc+ or +Bcc+, once per mail:
+    #
+    #   copied(db, %w[ilse])  # => [["ilse@berg.example", "Ilse Berg", 60]]
+    #
+    # @param db [SQLite3::Database]
+    # @param needles [Array<String>] {#fold}ed query terms, which match as in {#extract},
+    #   one of them a whole word, as FTS5 has it for the columns.
+    # @return [Array<Array(String, String, Integer)>] address, name (+""+ if none), and
+    #   the folder's priority, of the {SCAN} newest.
+    def copied(db, needles)
+      people = db.execute(<<~SQL).to_h { |id, address, name| [id, [address, name]] }
+        SELECT i.id, i.value, p.name FROM identities i LEFT JOIN contacts p ON p.id = i.contactID WHERE i.kind = 'email'
+      SQL
+      people.select! do |_, (address, name)|
+        folded = fold("#{name} #{address}")
+        needles.all? { |n| folded.include?(n) } && folded.scan(/[[:alnum:]]+/).intersect?(needles)
+      end
+      return [] if people.empty?
+
+      rows = db.execute(<<~SQL, [JSON.generate(people.keys), SCAN])
+        SELECT r.identityID, c.c4recipients, fl.indexingPriority
+        FROM recipients r
+        JOIN messages m ON m.id = r.messageID
+        JOIN messagesText_content c ON c.docid = m.id
+        LEFT JOIN folderLocations fl ON fl.id = m.folderID
+        WHERE r.identityID IN (SELECT value FROM json_each(?)) AND m.deleted = 0
+        ORDER BY m.date DESC LIMIT ?
+      SQL
+      rows.filter_map do |id, recipients, priority|
+        address, name = people[id]
+        next if recipients.to_s.scan(EMAIL_RE).any? { |email| email.casecmp?(address) }
+
+        [address, name == address ? '' : clean_name(name), priority]
       end
     end
 
@@ -198,22 +244,22 @@ module ThunderbirdDesktop
     # cells, tally appearances + Sent-folder appearances, and rank.
     #
     # @param rows [Array<Array>] +[author_cell, recipients_cell, priority]+.
-    # @param terms [Array<String>] the query terms, to keep only the
+    # @param copied [Array<Array(String, String, Integer)>] {#copied}.
+    # @param needles [Array<String>] {#fold}ed query terms, to keep only the
     #   entries that actually match (see {#extract}).
     # @return [Array<Contact>] ranked.
-    def tally(rows, terms)
-      needles = terms.map { |term| fold(term) }
+    def tally(rows, copied, needles)
       agg = Hash.new { |h, k| h[k] = { address: k, names: Hash.new(0), count: 0, sent: 0 } }
-      rows.each do |author, recipients, priority|
-        sent = (priority == SENT_PRIORITY)
-        [author, recipients].each do |cell|
-          extract(Gloda.strip_undefined(cell), needles).each do |address, name|
-            rec = agg[address]
-            rec[:count] += 1
-            rec[:sent] += 1 if sent
-            rec[:names][name] += 1 unless name.empty?
-          end
+      found = rows.flat_map do |author, recipients, priority|
+        [author, recipients].flat_map do |cell|
+          extract(Gloda.strip_undefined(cell), needles).map { |address, name| [address, name, priority] }
         end
+      end
+      (found + copied).each do |address, name, priority|
+        rec = agg[address]
+        rec[:count] += 1
+        rec[:sent] += 1 if priority == SENT_PRIORITY
+        rec[:names][name] += 1 unless name.empty?
       end
       agg.values.map { |rec| finalize(rec) }
          .sort_by { |c| [-c.score, -c.count, c.address] }

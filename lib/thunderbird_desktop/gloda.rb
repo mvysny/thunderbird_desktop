@@ -81,6 +81,34 @@ module ThunderbirdDesktop
     ADDRESS_END = />|@[^\s<>,;"']+/
     private_constant :ADDRESS_END
 
+    # Whom each mail went to, by +To+, +Cc+ and +Bcc+ alike, where +c4recipients+
+    # has the +To+ ones only. {#with_fresh_db}'s connection has it as a view:
+    #
+    #   db.execute('SELECT address, name FROM recipients WHERE messageID = 7')
+    #   # => [["mira@lumo.example", "Mira Koskinen"], ["bob@x.example", "bob@x.example"]]
+    #
+    # The address is lowercased. The name is the one in the first mail that had
+    # the address, or the address. A user who sent a mail to themselves too isn't in it, as
+    # Gloda doesn't tell the author from the others.
+    #
+    # The CROSS JOIN has SQLite pick the people first, so that a condition on them
+    # isn't tried again on each of their mails.
+    #
+    # @return [String]
+    RECIPIENTS = <<~SQL
+      CREATE TEMP VIEW recipients AS
+      SELECT a.messageID, i.id AS identityID, i.value AS address, p.name
+      FROM identities i
+      LEFT JOIN contacts p ON p.id = i.contactID
+      CROSS JOIN messageAttributes a ON a.value = i.id AND a.attributeID =
+        (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'involves')
+      JOIN messagesText_content c ON c.docid = a.messageID
+      WHERE i.kind = 'email' AND instr(
+        ' ' || replace(replace(replace(lower(coalesce(c.c3author, '')), '<', ' '), '>', ' '), ',', ' ') || ' ',
+        ' ' || i.value || ' ') = 0
+    SQL
+    private_constant :RECIPIENTS
+
     # Removes the literal +undefined+ that Gloda writes at the end of
     # +c3author+ / +c4recipients+, once for each person without a name in the
     # address book:
@@ -261,6 +289,7 @@ module ThunderbirdDesktop
       close!
       @db = SQLite3::Database.new(@snapshot.path)
       @db.create_function('casefold', 1) { |func, text| func.result = text && Gloda.casefold(text.to_s) }
+      @db.execute(RECIPIENTS)
     end
 
     # Build an external-content FTS5 index over Gloda's decoded columns into

@@ -84,7 +84,7 @@ module ThunderbirdDesktop
       # @param limit [Integer] max hits after dedup.
       # @param from [String, nil] substring match on the author, in any case;
       #   no character is a wildcard.
-      # @param to [String, nil] the same on the +To+ recipients.
+      # @param to [String, nil] the same on the recipients, +Cc+ and +Bcc+ included.
       # @param subject [String, nil] the same on the subject.
       # @param after [Time, nil] only messages on/after this instant.
       # @param before [Time, nil] only messages on/before this instant.
@@ -299,7 +299,7 @@ module ThunderbirdDesktop
       # @return [void]
       def append_filters(clauses, binds, from:, to:, subject:, after:, before:, folder_uris:)
         add_substring(clauses, binds, 'c.c3author', from)
-        add_substring(clauses, binds, 'c.c4recipients', to)
+        add_recipient(clauses, binds, to)
         add_substring(clauses, binds, 'c.c1subject', subject)
         if after
           clauses << 'm.date >= ?'
@@ -325,6 +325,21 @@ module ThunderbirdDesktop
 
         clauses << "instr(casefold(#{column}), ?) > 0"
         binds << Gloda.casefold(needle.to_s)
+      end
+
+      # @param clauses [Array<String>]
+      # @param binds [Array<String, Integer>]
+      # @param needle [String, nil]
+      # @return [void]
+      def add_recipient(clauses, binds, needle)
+        return if needle.nil? || needle.to_s.empty?
+
+        # The column has a name as this mail wrote it, the view the +Cc+ and +Bcc+ ones.
+        clauses << <<~SQL
+          (instr(casefold(c.c4recipients), ?) > 0 OR m.id IN
+            (SELECT messageID FROM recipients WHERE instr(casefold(coalesce(name, '') || ' <' || address || '>'), ?) > 0))
+        SQL
+        binds.push(*[Gloda.casefold(needle.to_s)] * 2)
       end
 
       # Build the FTS5 MATCH expression: OR of the query's terms, each

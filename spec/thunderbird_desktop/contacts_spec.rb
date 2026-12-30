@@ -130,6 +130,36 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  it 'sees the people in a Cc, once per mail' do
+    with_fake do |fake, contacts|
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      ilse = 'Ilse Bergström <Ilse@berg.example>'
+      fake.mail(from: me, to: ['Jon <jon@acme.example>'], cc: [ilse, 'bob@x.example'], subject: 'a', folder: 'Sent')
+      fake.mail(from: 'Jon <jon@acme.example>', to: [me, ilse], cc: [ilse], subject: 'b')
+      fake.mail(from: ilse, to: [me], cc: ['eve@ilse.example.com'], subject: 'c')
+
+      found = ->(query) { contacts.search(query:, limit: 9).hits.map { [_1.address, _1.name, _1.count, _1.sent] } }
+      assert_equal [['ilse@berg.example', 'Ilse Bergström', 3, 1]], found['ilse bergstrom']
+      assert_equal [['bob@x.example', nil, 1, 1]], found['bob']
+      assert_empty found['bergst'], 'a part of a word finds nobody, in a Cc as in a To'
+
+      # The user wrote to Ilse and Bob; Eve is in a mail they received, and their own address is an author's.
+      assert_equal %w[berg.example x.example],
+                   contacts.domains_sent_to(%w[berg.example ilse.example.com x.example rg.example example.com])
+      # An author is none of the mail's recipients.
+      assert_equal 2, contacts.search(query: 'jon', limit: 9).hits.first.count
+    end
+  end
+
+  it "sees somebody in a Cc whose address is the end of the author's" do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'Hanna <hanna@acme.example>', cc: ['Anna Berg <anna@acme.example>'], subject: 'a',
+                folder: 'Sent')
+      assert_equal ['anna@acme.example'], contacts.search(query: 'anna', limit: 9).hits.map(&:address)
+      assert_equal ['acme.example'], contacts.domains_sent_to(['acme.example'])
+    end
+  end
+
   # Yields the contacts over mail with these author cells, oldest first.
   def with_authors(*authors)
     with_fake do |fake, contacts|

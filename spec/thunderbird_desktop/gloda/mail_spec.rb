@@ -122,6 +122,19 @@ describe ThunderbirdDesktop::Gloda::Mail do
     end
   end
 
+  it 'filters by a recipient in a Cc, by name or address, but not by the author' do
+    with_mail do |mail, fake|
+      fake.mail(id: 'cc@x', from: 'Gina <gina@example.com>', to: ['me@example.com'], cc: ['Žofia <zofia@lumo.example>'],
+                subject: 'Kiln', body: 'the kiln is hot')
+      ['žofia', 'ZOFIA@lumo', 'Žofia <zofia@'].each do |to|
+        assert_equal ['cc@x'], mail.search(query: '', limit: 9, to:).map(&:id), to
+        assert_equal ['cc@x'], mail.search(query: 'kiln', limit: 9, to:).map(&:id), to
+      end
+      assert_empty mail.search(query: '', limit: 9, to: 'gina')
+      assert_empty mail.search(query: '', limit: 9, to: 'zofia%')
+    end
+  end
+
   it "strips Gloda's literal undefined from author and recipients, in search and read" do
     with_mail do |mail|
       hit = mail.search(query: 'lunch', limit: 10, from: 'bob').first

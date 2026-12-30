@@ -123,6 +123,7 @@ module ThunderbirdDesktop
   class Gloda
     PART_CAP: Integer
     ADDRESS_END: Regexp
+    RECIPIENTS: String
 
     # _@param_ `text` — a mail's body, as Gloda keeps it.
     # 
@@ -278,7 +279,7 @@ module ThunderbirdDesktop
       # 
       # _@param_ `from` — substring match on the author, in any case; no character is a wildcard.
       # 
-      # _@param_ `to` — the same on the +To+ recipients.
+      # _@param_ `to` — the same on the recipients, +Cc+ and +Bcc+ included.
       # 
       # _@param_ `subject` — the same on the subject.
       # 
@@ -442,6 +443,13 @@ module ThunderbirdDesktop
                            String column,
                            String? needle
                          ) -> void
+
+      # _@param_ `clauses`
+      # 
+      # _@param_ `binds`
+      # 
+      # _@param_ `needle`
+      def add_recipient: (::Array[String] clauses, ::Array[(String | Integer)] binds, String? needle) -> void
 
       # Build the FTS5 MATCH expression: OR of the query's terms, each
       # phrase-quoted (internal +"+ doubled) so FTS5 syntax in user input is
@@ -916,7 +924,7 @@ module ThunderbirdDesktop
     # 
     # _@param_ `from` — a part of the author, in any case; no character is a wildcard.
     # 
-    # _@param_ `to` — the same of the +To+ recipients, not the +Cc+ ones.
+    # _@param_ `to` — the same of the recipients, +Cc+ and +Bcc+ included.
     # 
     # _@param_ `subject` — the same of the subject.
     # 
@@ -1026,7 +1034,7 @@ module ThunderbirdDesktop
     # @!attribute [r] from
     #   @return [String, nil] the author, name and address
     # @!attribute [r] to
-    #   @return [String, nil] the +To+ recipients; Thunderbird's index has the +Cc+ ones elsewhere
+    #   @return [String, nil] the +To+ recipients, without the +Cc+ ones
     # @!attribute [r] subject
     #   @return [String, nil] without its +Re:+, which Gloda drops
     # @!attribute [r] folder
@@ -1049,7 +1057,7 @@ module ThunderbirdDesktop
       # _@return_ — the author, name and address
       attr_reader from: String?
 
-      # _@return_ — the +To+ recipients; Thunderbird's index has the +Cc+ ones elsewhere
+      # _@return_ — the +To+ recipients, without the +Cc+ ones
       attr_reader to: String?
 
       # _@return_ — without its +Re:+, which Gloda drops
@@ -2262,10 +2270,10 @@ module ThunderbirdDesktop
   # == Implementation details
   # 
   # Both read the decoded +c3author+ / +c4recipients+ columns, where display
-  # name and address sit together, never Gloda's own graph tables: +contacts+
-  # is dead (frecency/popularity unpopulated, +name+ unreliable), and
-  # +identities+ holds every author, so a domain that only ever wrote to
-  # the user would count as known.
+  # name and address sit together as each mail wrote them. Those lack the +Cc+ and
+  # +Bcc+ people, who come from {Gloda}'s +recipients+ view, with one name for all
+  # their mails. Never from +identities+ alone: it holds every author, so a domain
+  # that only ever wrote to the user would count as known.
   class Contacts
     SCAN: Integer
     SENT_WEIGHT: Integer
@@ -2287,7 +2295,8 @@ module ThunderbirdDesktop
     #   #      count=42, sent=12, score=78>, …]
     # 
     # +query+ terms match (recall-first OR, token-wise) against the author
-    # and recipient columns only, via {Gloda}'s shared FTS5 index; every
+    # and recipient columns only, via {Gloda}'s shared FTS5 index, and against
+    # those in a +Cc+ or +Bcc+ ({#copied}); every
     # email token in a matching *entry* is extracted {EMAIL_RE
     # bracket-agnostically}, grouped by lower-cased address, and ranked by
     # appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
@@ -2305,7 +2314,7 @@ module ThunderbirdDesktop
     def search: (query: String, limit: Integer) -> Page
 
     # Which of +domains+ the user has *sent* mail to: a recipient of a
-    # message in a Sent folder. For a warning before
+    # message in a Sent folder, be it in +To+, +Cc+ or +Bcc+. For a warning before
     # the first mail to a domain.
     # 
     #   contacts.domains_sent_to(['acme.com', 'paypa1.com'])  # => ['acme.com']
@@ -2330,6 +2339,18 @@ module ThunderbirdDesktop
     # inside +@acme.com.evil.example+).
     def sent_to?: (SQLite3::Database db, String domain) -> bool
 
+    # Who is in a mail but in neither of its columns, so in its +Cc+ or +Bcc+, once per mail:
+    # 
+    #   copied(db, %w[ilse])  # => [["ilse@berg.example", "Ilse Berg", 60]]
+    # 
+    # _@param_ `db`
+    # 
+    # _@param_ `needles` — {#fold}ed query terms, which match as in {#extract}, one of them a whole word, as FTS5 has it for the columns.
+    # 
+    # _@return_ — address, name (+""+ if none), and
+    # the folder's priority, of the {SCAN} newest.
+    def copied: (SQLite3::Database db, ::Array[String] needles) -> ::Array[[String, String, Integer]]
+
     # FTS5 expression matching any query term, restricted to the author /
     # recipient columns (each term phrase-quoted so punctuation in the name
     # is inert). A partial address like +vysny+ matches the tokenized
@@ -2343,10 +2364,12 @@ module ThunderbirdDesktop
     # 
     # _@param_ `rows` — +[author_cell, recipients_cell, priority]+.
     # 
-    # _@param_ `terms` — the query terms, to keep only the entries that actually match (see {#extract}).
+    # _@param_ `copied` — {#copied}.
+    # 
+    # _@param_ `needles` — {#fold}ed query terms, to keep only the entries that actually match (see {#extract}).
     # 
     # _@return_ — ranked.
-    def tally: (::Array[::Array[untyped]] rows, ::Array[String] terms) -> ::Array[Contact]
+    def tally: (::Array[::Array[untyped]] rows, ::Array[[String, String, Integer]] copied, ::Array[String] needles) -> ::Array[Contact]
 
     # Take a cell's {#entries} and pull the address + a
     # cleaned display name from each entry that matches *all* query terms.
@@ -4174,6 +4197,7 @@ module ThunderbirdDesktop
       FIRST_DATE: Time
       PRIORITIES: ::Hash[String, Integer]
       ATTACHMENT_INFOS: Integer
+      INVOLVES: Integer
       GLODA_SCHEMA: String
       CALENDAR_SCHEMA: String
       CALENDAR: String
@@ -4385,7 +4409,9 @@ module ThunderbirdDesktop
       # 
       # _@param_ `author`
       # 
-      # _@param_ `recipients`
+      # _@param_ `to`
+      # 
+      # _@param_ `cc`
       def index: (
                    String path,
                    String id,
@@ -4394,8 +4420,16 @@ module ThunderbirdDesktop
                    body: String?,
                    subject: String,
                    author: String,
-                   recipients: ::Array[String]
+                   to: ::Array[String],
+                   cc: ::Array[String]
                  ) -> void
+
+      # _@param_ `db`
+      # 
+      # _@param_ `person`
+      # 
+      # _@return_ — the id of Gloda's row for their address, which keeps the first name it had.
+      def identity: (SQLite3::Database db, String person) -> Integer
 
       # _@param_ `body`
       # 

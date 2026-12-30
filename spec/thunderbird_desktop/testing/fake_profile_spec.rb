@@ -34,7 +34,7 @@ describe ThunderbirdDesktop::Testing::FakeProfile do
       first = fake.mail(from: 'Mira Köskinen <mira@lumo.example>', subject: 'Re: Účet', body: 'The kettle.',
                         cc: ['jon@acme.example'])
       hit = reader.mail.search(query: 'kettle', limit: 5).hits.first
-      assert_equal [first, 'Mira Köskinen <mira@lumo.example>', 'Me <me@example.com>, jon@acme.example', 'Účet',
+      assert_equal [first, 'Mira Köskinen <mira@lumo.example>', 'Me <me@example.com>', 'Účet',
                     'INBOX'],
                    [hit.id, hit.from, hit.to, hit.subject, hit.folder]
       assert_equal 'The kettle.', reader.mail.read(first).body

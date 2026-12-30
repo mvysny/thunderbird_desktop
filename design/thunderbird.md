@@ -161,11 +161,11 @@ So search only when the file exists *and* the setting isn't known to be off
   `popularity` are 0 for every row and `name` is unreliable (often a bare
   address or junk), so {ThunderbirdDesktop::Contacts#search} reads the
   *decoded* `c3author` / `c4recipients` columns instead (name + address
-  together, with a natural per-message frequency). `identities(kind, value)` is
-  unused too: it holds **every author**, so a domain that only ever wrote *to*
+  together, with a natural per-message frequency), and takes a name from here only for the `Cc` and `Bcc`
+  people, whom those lack. `identities(kind, value)` alone tells little: it holds **every author**, so a domain that only ever wrote *to*
   the user would count as known the moment its mail is indexed, and an attacker
   earns that by writing first. {Contacts#domains_sent_to}, the
-  recipient-novelty check, reads `c4recipients` of Sent-folder messages instead
+  recipient-novelty check, reads the recipients of Sent-folder messages instead
   (on the testbed the look-alike `northwlnd-bank.example` and the attacker's
   `kettle-co-payments.example` now warn, `lumo-studio.example` doesn't).
 - **A literal `undefined` in the author/recipient text.** Gloda writes
@@ -179,6 +179,7 @@ So search only when the file exists *and* the setting isn't known to be off
   `GlodaFundAttr.sys.mjs`; of those Gloda adds a display name from the address book, if there is one). Their
   addresses are in `messageAttributes`: the attribute `involves` has a row per person of a message, whose `value`
   is an `identities.id`, the author's and the `Bcc` ones included (162.0-1.fc45, over IMAP, 2026-12-30).
+  It doesn't tell who was in which header. {ThunderbirdDesktop::Gloda} has a view of it, `recipients`.
 - **A comma inside a name isn't always quoted there.** `"Koskinen, Mira" <…>` keeps its quotes, but the same
   name sent as an encoded word (`=?UTF-8?Q?Koskinen=2C_Mira?=`) is stored as `Koskinen, Mira <…>`, so the
   columns can't be split at commas alone (162.0-1.fc45, over IMAP, 2026-12-30).

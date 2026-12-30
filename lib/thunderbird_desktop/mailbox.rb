@@ -33,7 +33,7 @@ module ThunderbirdDesktop
     # @!attribute [r] from
     #   @return [String, nil] the author, name and address
     # @!attribute [r] to
-    #   @return [String, nil] the +To+ recipients; Thunderbird's index has the +Cc+ ones elsewhere
+    #   @return [String, nil] the +To+ recipients, without the +Cc+ ones
     # @!attribute [r] subject
     #   @return [String, nil] without its +Re:+, which Gloda drops
     # @!attribute [r] folder
@@ -158,7 +158,7 @@ module ThunderbirdDesktop
     # @param query [String]
     # @param from [String, nil] a part of the author, in any case; no
     #   character is a wildcard.
-    # @param to [String, nil] the same of the +To+ recipients, not the +Cc+ ones.
+    # @param to [String, nil] the same of the recipients, +Cc+ and +Bcc+ included.
     # @param subject [String, nil] the same of the subject.
     # @param after [Time, nil] inclusive.
     # @param before [Time, nil] inclusive.

@@ -114,6 +114,10 @@ describe 'a mailbox the installed Thunderbird wrote',
     assert_equal '"Koskinen, Mira" <mira@lumo-studio.example>, Virtánen, Jana <jana@pottery.example>, ' \
                  'tomas@garden.example', hit.to
     assert_equal hit.to, @reader.mail.read(hit.id).to
+    # Ilse is in its Cc, Noor in its Bcc.
+    %w[jana ilse noor@haddad].each do |to|
+      assert_equal [hit.id], @reader.mail.search(to:, limit: 5).hits.map(&:id), to
+    end
   end
 
   it "finds a person's address, and puts whom the user wrote to before a stranger of the same name" do
@@ -124,11 +128,15 @@ describe 'a mailbox the installed Thunderbird wrote',
     assert_equal [['mira@lumo-studio.example', 'Mira Koskinen', 3, 1]], people('koskinen')
     # An address without a name.
     assert_equal [['tomas@garden.example', nil, 1, 1]], people('tomas')
+    # In a Cc and a Bcc.
+    assert_equal [['ilse@berg.example', 'Ilse Berg', 1, 1]], people('ilse')
+    assert_equal [['noor@haddad.example', 'Noor Haddad', 1, 1]], people('noor')
   end
 
   it 'tells the domains the user has sent mail to from those that only wrote' do
-    domains = %w[prizes.example garden.example lumo-studio.example kettle.example]
-    assert_equal %w[garden.example lumo-studio.example], @reader.contacts.domains_sent_to(domains)
+    domains = %w[prizes.example garden.example lumo-studio.example kettle.example berg.example haddad.example]
+    assert_equal %w[garden.example lumo-studio.example berg.example haddad.example],
+                 @reader.contacts.domains_sent_to(domains)
   end
 
   it 'finds and reads an event, its guests included' do
