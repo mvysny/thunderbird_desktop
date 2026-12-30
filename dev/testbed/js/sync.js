@@ -79,5 +79,7 @@ const [password, counts, included, resolve] = arguments;
     50,
     () => GlodaIndexer.indexing || GlodaIndexer.observe(null, "idle", null)
   );
+  // Thunderbird writes a changed preference, as the Trash's name, to prefs.js only half a second later.
+  Services.prefs.savePrefFile(null);
   return {};
 })().then(resolve, (e) => resolve({ error: String(e) }));

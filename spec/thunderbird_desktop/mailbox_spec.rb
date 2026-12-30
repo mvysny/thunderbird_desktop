@@ -249,10 +249,39 @@ describe ThunderbirdDesktop::Mailbox do
       end
     end
 
+    it 'opens the right one after an empty part, which Thunderbird counts' do
+      # The index has the 6th as part 1.6, which is the forward once an empty part is before it.
+      empty = "--B\r\n\r\n--B\r\nContent-Type: text/plain; charset=iso"
+      bytes = bytes_with("--B\r\nContent-Type: text/plain; charset=iso", empty, handle: '6')
+      assert_includes bytes, 'Subject: Hakemus'
+    end
+
     it 'gives a multipart whole where the index lists an attachment' do
-      part = "Content-Type: multipart/mixed; boundary=\"D\"\r\n\r\n--D\r\nContent-Type: text/plain\r\n\r\nHi\r\n--D--"
       invite = "Content-Type: application/ics; name=\"invite.ics\"\r\n\r\nBEGIN:VCALENDAR"
-      assert_includes bytes_with(invite, part, handle: '6'), "Hi\n--D--"
+      %w[D é].each do |boundary|
+        part = "Content-Type: multipart/mixed; boundary=\"#{boundary}\"\r\n\r\n--#{boundary}\r\n" \
+               "Content-Type: text/plain\r\n\r\nHi\r\n--#{boundary}--"
+        assert_includes bytes_with(invite, part, handle: '6'), "Hi\n--#{boundary}--".b
+      end
+    end
+
+    it "opens a Mac's file where the index lists its multipart/appledouble, never that itself" do
+      invite = "Content-Type: application/ics; name=\"invite.ics\"\r\n\r\nBEGIN:VCALENDAR"
+      double = "Content-Type: Multipart/AppleDouble; boundary=D\r\n\r\n" \
+               "--D\r\nContent-Type: application/applefile\r\n\r\nfork"
+      file = "\r\n--D\r\nContent-Type: application/ics\r\nContent-Transfer-Encoding: base64\r\n\r\n" \
+             "#{['the file'].pack('m0')}"
+      assert_equal 'the file', bytes_with(invite, "#{double}#{file}\r\n--D--", handle: '6')
+      # One without its file, which Thunderbird wouldn't list as this part.
+      assert_raises(ThunderbirdDesktop::NotStored) { bytes_with(invite, "#{double}\r\n--D--", handle: '6') }
+    end
+
+    it 'opens one of a mail whose boundary is not ASCII, in a forward too' do
+      stored = stored_message.gsub(/^--[BC](?=\r|--)/) { "#{_1}é" }.gsub(/boundary="([BC])"/, 'boundary="\\1é"')
+      with_mailbox(stored:) do |mailbox|
+        assert_equal "line one\ncafé two", mailbox.attachment('att@x', '1').bytes
+        assert_equal 'Ask Mira at Lumo.', mailbox.attachment('att@x', '4.1').bytes.strip
+      end
     end
 
     it 'walks into a forwarded mail, and one a forward deeper' do

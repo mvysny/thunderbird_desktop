@@ -63,8 +63,8 @@ module ThunderbirdDesktop
     #   @return [Array<AttachmentInfo>] in the order {Mailbox#attachment} numbers
     #     them; empty means "none" only when {#downloaded?}
     # @!attribute [r] body
-    #   @return [String] decoded to plain text; Thunderbird keeps about 20 KB of
-    #     each part, see {#cut?}
+    #   @return [String] decoded to plain text; Thunderbird keeps about 20,000
+    #     characters of each part, see {#cut?}
     # @!attribute [r] downloaded
     #   @return [Boolean] see {#downloaded?}
     class Message < Data.define(:id, :date, :from, :to, :subject, :folder, :folder_uris, :attachments, :body,
@@ -322,6 +322,8 @@ module ThunderbirdDesktop
     # @return [String] as {Attachment#bytes}.
     # @raise [::Mail::UnknownEncodingType]
     def content_of(part)
+      return MimeParts.source(part).gsub("\r\n", "\n") if part.multipart?
+
       raw = part.body.decoded.b
       return raw unless part.text?
 
@@ -348,12 +350,13 @@ module ThunderbirdDesktop
 
     # @param message [Message]
     # @param path [String] {AttachmentInfo}'s +part+, e.g. +"1.2"+.
-    # @return [::Mail::Part]
+    # @return [::Mail::Part] the file itself, of one that a Mac sent as two parts.
     def part_at(message, path)
-      path.split('.').drop(1).reduce(::Mail.new(@store.message(message))) do |part, number|
-        part.parts[number.to_i - 1] or
-          raise NotStored, "the stored copy of this message doesn't match Thunderbird's index."
+      found = path.split('.').drop(1).reduce(::Mail.new(@store.message(message))) do |part, number|
+        part && MimeParts.of(part)[number.to_i - 1]
       end
+      found = MimeParts.mac_file(found) if found && MimeParts.apple_double?(found)
+      found or raise NotStored, "the stored copy of this message doesn't match Thunderbird's index."
     end
   end
 end
