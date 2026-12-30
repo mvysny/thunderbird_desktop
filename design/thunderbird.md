@@ -160,9 +160,9 @@ So search only when the file exists *and* the setting isn't known to be off
   correspondence graph. `contacts` is **dead for resolution** — `frecency` /
   `popularity` are 0 for every row and `name` is unreliable (often a bare
   address or junk), so {ThunderbirdDesktop::Contacts#search} reads the
-  *decoded* `c3author` / `c4recipients` columns instead (name + address
-  together, with a natural per-message frequency), and takes a name from here only for the `Cc` and `Bcc`
-  people, whom those lack. `identities(kind, value)` alone tells little: it holds **every author**, so a domain that only ever wrote *to*
+  *decoded* `c3author` / `c4recipients` columns too (name + address
+  together, as each mail wrote them), and goes by the names here only for the people of a mail (below).
+  `identities(kind, value)` alone tells little: it holds **every author**, so a domain that only ever wrote *to*
   the user would count as known the moment its mail is indexed, and an attacker
   earns that by writing first. {Contacts#domains_sent_to}, the
   recipient-novelty check, reads the recipients of Sent-folder messages instead
@@ -181,15 +181,23 @@ So search only when the file exists *and* the setting isn't known to be off
   only the space. A mail to nobody but a `Bcc` has them too, after its `undisclosed-recipients: ;`, or after nothing
   but the space if it has no `To`. The card is looked up while the mail is indexed (testbed, the same on 162.0-1.fc45 and
   ESR 153.7.0, 2026-12-30). So {ThunderbirdDesktop::Gloda.strip_undefined} keeps an author's, and
-  {ThunderbirdDesktop::Gloda.strip_names} drops all of the recipients'. `contacts.name` is the card's too,
-  and follows a later edit of the card, but not a card added after Gloda first saw the address
-  (`GlodaMsgIndexer.sys.mjs`, `getOrCreateMailIdentities` in `Gloda.sys.mjs`; from the source of 162, not tried,
-  2026-12-30).
-- **`c4recipients` has the `To` header only**, no `Cc` and no `Bcc` (`_indexRecipients` in
-  `GlodaFundAttr.sys.mjs`; of those Gloda adds a display name from the address book, if there is one). Their
-  addresses are in `messageAttributes`: the attribute `involves` has a row per person of a message, whose `value`
-  is an `identities.id`, the author's and the `Bcc` ones included (162.0-1.fc45, over IMAP, 2026-12-30).
-  It doesn't tell who was in which header. {ThunderbirdDesktop::Gloda} has a view of it, `recipients`.
+  {ThunderbirdDesktop::Gloda::People#to_header} drops all of the recipients'.
+- **`messages.jsonAttributes` tells who is in which header**, by `identities.id`: `from` (one author, if there are
+  several), `to`, `cc` and `bcc`, and `recipients`, which has everybody of the last three but the author, once each,
+  in the order of the names at the end of `c4recipients`. Each stands under the id its name has in
+  `attributeDefinitions`. A list has the people Gloda knew already first, not the header's order. `c4recipients`
+  has the `To` header only. Of all these, `messageAttributes` has only `involves`, a row per person, the author
+  included, whatever the header (`spec/live/people_spec.rb`, 162.0-1.fc45 and Debian's 153.7.0 ESR alike,
+  2026-12-30). {ThunderbirdDesktop::Gloda::People} reads them, and {ThunderbirdDesktop::Gloda} has a view of whom
+  a mail went to, `recipients`.
+- **`contacts.name` is the card's name, for a recipient too**, if the card was there before Gloda first saw the
+  address, and follows a later edit of the card, while `c4recipients` keeps the old name. A card added later
+  changes nothing until it is edited, but the columns of the mails that follow have its name. So a recipient isn't
+  found by such a card, as nothing tells whose name it is, and an author is. Without a card it is the name in the
+  first mail with the address, a stranger's maybe, or else the address (same spec, both versions).
+- **Odd headers leave odd people.** `To: Recipients` gives the address `Recipients`, `Bob bob@x.example` gives
+  `"bob bob"@x.example`, and an unencoded `jörg@bücher.example` has U+FFFD for its `ö` and `ü`. An empty group gives
+  nobody, and `<mailto:bob@x.example>` gives `bob@x.example` (same spec, both versions).
 - **A comma inside a name isn't always quoted there.** `"Koskinen, Mira" <…>` keeps its quotes, but the same
   name sent as an encoded word (`=?UTF-8?Q?Koskinen=2C_Mira?=`) is stored as `Koskinen, Mira <…>`, so the
   columns can't be split at commas alone (162.0-1.fc45, over IMAP, 2026-12-30).

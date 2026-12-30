@@ -149,9 +149,11 @@ describe ThunderbirdDesktop::Gloda::Mail do
 
   it 'shows no address-book name after the recipients, in search and read' do
     with_mail do |mail, fake|
-      sql(fake, "UPDATE messagesText_content SET c4recipients = ? WHERE c1subject = 'Lunch'",
+      fake.mail(id: 'people@x', from: 'Bob <bob@example.com>', to: ['Mira <mira@lumo.example>', 'tomas@garden.example'],
+                subject: 'People')
+      sql(fake, "UPDATE messagesText_content SET c4recipients = ? WHERE c1subject = 'People'",
           'Mira <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined')
-      [mail.search(query: 'lunch', limit: 1).first, mail.read('b@x')].each do |found|
+      [mail.search(query: 'people', limit: 1).first, mail.read('people@x')].each do |found|
         assert_equal 'Mira <mira@lumo.example>, tomas@garden.example', found.to
       end
     end
