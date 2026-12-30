@@ -183,6 +183,13 @@ More, each fact with the version it was seen on: [`design/thunderbird.md`](desig
 Two versions are tested: the latest and the latest ESR. Others, such as the 140 ESR in Debian 13, may work but aren't tested.
 Calendars, a bigger mailbox and any mailbox on the snap were tested in pikuri by hand, 152 to 162.
 
+## The text is as somebody wrote it
+
+A subject, a name, a mail's body or an event's title is whatever its sender or organizer put there; the gem
+cleans nothing out. Expect terminal escape sequences and other control characters, invisible characters,
+right-to-left overrides and look-alike letters, and HTML in a forwarded mail's `body_parts`. Strip or escape
+what matters where you show it: a terminal, a web page, a log.
+
 ## Developing
 
 What to install, how to run the tests and how to release: [`CONTRIBUTING.md`](CONTRIBUTING.md).

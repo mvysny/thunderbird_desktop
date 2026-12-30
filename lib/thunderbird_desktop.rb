@@ -23,8 +23,10 @@ require 'zeitwerk'
 # CalDAV. It never sends or imports anything and never changes Thunderbird's own
 # data: {Drafts} opens a window, and the user does the rest.
 #
-# What it returns is what the sender of a mail, or the organizer of an event,
-# wrote: unsanitized, and possibly hostile.
+# The text it returns is as the sender of a mail, or the organizer of an event,
+# wrote it, with nothing cleaned out: it can hold terminal escape sequences,
+# invisible characters and any other odd Unicode. Strip or escape them where you
+# show it.
 module ThunderbirdDesktop
   class << self
     # Where the library logs; by default warnings go to +$stderr+. A log line

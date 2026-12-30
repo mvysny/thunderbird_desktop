@@ -13,7 +13,8 @@ module ThunderbirdDesktop
   #   reader.mail.attachment(message.id, '2.1')      # the first attachment of the forwarded mail
   #   reader.mail.reply_to(message.id)               # whom a reply goes to
   #
-  # What it returns is what the sender wrote: unsanitized, and possibly hostile.
+  # The text it returns is as the sender wrote it, terminal escape sequences and
+  # invisible characters included: {ThunderbirdDesktop} says more.
   #
   # Safe to share between threads: no state of its own, and {Gloda} locks.
   class Mailbox
