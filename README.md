@@ -183,10 +183,6 @@ More, each fact with the version it was seen on: [`design/thunderbird.md`](desig
 Two versions are tested: the latest and the latest ESR. Others, such as the 140 ESR in Debian 13, may work but aren't tested.
 Calendars, a bigger mailbox and any mailbox on the snap were tested in pikuri by hand, 152 to 162.
 
-## What it returns is not safe
-
-It is what the sender of a mail, or the organizer of an event, wrote: unsanitized, and possibly hostile.
-
 ## Developing
 
 What to install, how to run the tests and how to release: [`CONTRIBUTING.md`](CONTRIBUTING.md).
