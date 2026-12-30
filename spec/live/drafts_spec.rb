@@ -50,4 +50,16 @@ describe ThunderbirdDesktop::Drafts do
     drafts.event(title: 'Planning', start: Time.new(2027, 1, 5, 10))
     wait_for('event') { import_tab(profile)&.include?('Planning') }
   end
+
+  it 'opens a draft in the profile picked, not in the default one' do
+    default = profile_with_account
+    dir = File.join(File.dirname(default.dir), 'work')
+    FileUtils.mkdir_p(dir)
+    FileUtils.cp(File.join(default.dir, 'user.js'), dir)
+    picked = ThunderbirdDesktop::Profile.discover(profile_dir: dir)
+    described_class.new(profile: picked, outbox: 'my-app-outbox', launcher: launcher(picked))
+                   .reply(from: nil, to: ['a@x.example'], subject: 'Re: Work', thread: [], body: 'Yes.')
+    wait_for('reply') { compose_window(picked, 'Re: Work') }
+    assert_empty windows(default)
+  end
 end

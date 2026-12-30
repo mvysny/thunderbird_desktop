@@ -1692,7 +1692,8 @@ module ThunderbirdDesktop
   # == Implementation details
   # 
   # A folder is matched to its server by +[scheme, userName, hostname]+,
-  # the scheme +imap+ for IMAP and +mailbox+ for local stores. Gloda's
+  # the scheme the server's type for {REMOTE_TYPES} and +mailbox+ for local
+  # stores, POP3's included. Gloda's
   # folder URIs are not valid RFC 3986 (raw +[Gmail]+ brackets and spaces),
   # so they are split by regex and decoded by {.decode_uri}. Each server
   # sits under +serverN+, and +mail.account.accountN.server+ names the
@@ -1700,6 +1701,7 @@ module ThunderbirdDesktop
   # 
   # Immutable.
   class Accounts
+    REMOTE_TYPES: ::Array[String]
     PREF: Regexp
 
     # _@param_ `profile`
@@ -1889,7 +1891,7 @@ module ThunderbirdDesktop
     # 
     # _@param_ `after` — only events starting on/after this instant.
     # 
-    # _@param_ `before` — only events starting on/before this instant.
+    # _@param_ `before` — only events starting on/before this instant. With only one of the two, a series is listed for two years from it, as most have no end ({Recurrence::MAX_SPAN}).
     # 
     # _@param_ `recurring` — +true+ → only recurring events, +false+ → only single (non-recurring) events, +nil+ → both.
     # 
@@ -1903,7 +1905,7 @@ module ThunderbirdDesktop
                   ?now: Time
                 ) -> ::Array[Hit]
 
-    # Full event detail for one event UID; for a recurring one, that of its
+    # Full event detail for one event; for a recurring one, that of its
     # current occurrence (see {#current_of}), edits included. The guest list is
     # always the series'.
     # 
@@ -1966,6 +1968,8 @@ module ThunderbirdDesktop
     # 
     # _@param_ `today` — local midnight, for {#current_of}.
     # 
+    # _@param_ `limit` — see {#occurrences}.
+    # 
     # _@return_ — hits carrying +:score+/+:phrase+ (for {#search})
     # and +:occurrence+ (for {#fold_series}); all dropped from the shape.
     def search_db: (
@@ -1973,7 +1977,8 @@ module ThunderbirdDesktop
                      words: ::Array[String],
                      after: Time?,
                      before: Time?,
-                     today: Time
+                     today: Time,
+                     limit: Integer
                    ) -> ::Array[::Hash[untyped, untyped]]
 
     # A master's hit repeated once per occurrence in the range, each with
@@ -1989,12 +1994,15 @@ module ThunderbirdDesktop
     # _@param_ `after`
     # 
     # _@param_ `before`
+    # 
+    # _@param_ `limit` — how many hits {#search} returns, so with an +after+, where the earliest come first, no more are needed of one series.
     def occurrences: (
                        ::Hash[untyped, untyped] hit,
                        String cal_id,
                        [::Hash[untyped, untyped], ::Hash[untyped, untyped]] series,
                        after: Time?,
-                       before: Time?
+                       before: Time?,
+                       limit: Integer
                      ) -> ::Array[::Hash[untyped, untyped]]
 
     # A master's hit dated at the series' current occurrence: the first on
@@ -2138,10 +2146,11 @@ module ThunderbirdDesktop
     # _@return_ — +[cal_id, id, recurrence_id] => [location, description]+.
     def searchable_text: (SQLite3::Database db) -> ::Hash[[String, String, Integer], [String, String]]
 
-    # _@param_ `row` — +[id, title, start_us, end_us, start_tz, end_tz, flags]+
+    # _@param_ `row` — +[id, title, start_us, end_us, start_tz, end_tz, flags, recurrence_id, cal_id]+
     # 
-    # _@return_ — {Hit}'s fields but the location. A hash,
-    # as the ranking hangs keys of its own on it.
+    # _@return_ — {Hit}'s fields but the location, with the
+    # +:cal_id+ and +:uid+ its id is made of. A hash, as the ranking hangs keys
+    # of its own on it.
     def build_event: (::Array[untyped] row) -> ::Hash[Symbol, Object]
 
     # The event's attendees + organizer, over the raw +ATTENDEE+/+ORGANIZER+
@@ -2186,8 +2195,8 @@ module ThunderbirdDesktop
     # One search result: a single event, or one occurrence of a series.
     # 
     # @!attribute [r] id
-    #   @return [String] what {#read} takes, the event's UID; a series'
-    #     occurrences share it
+    #   @return [String] what {#read} takes: +"<calendar's id>/<event's UID>"+, as
+    #     an event can be in several calendars; a series' occurrences share it
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -2217,8 +2226,8 @@ module ThunderbirdDesktop
       # _@return_ — whether it belongs to a series.
       def recurring?: () -> bool
 
-      # _@return_ — what {#read} takes, the event's UID; a series'
-      # occurrences share it
+      # _@return_ — what {#read} takes: +"<calendar's id>/<event's UID>"+, as
+      # an event can be in several calendars; a series' occurrences share it
       attr_reader id: String
 
       attr_reader title: String?
@@ -2323,6 +2332,10 @@ module ThunderbirdDesktop
   # {Outbox} puts where Thunderbird can read them. Nothing is sent or imported:
   # the argument only *opens* a window, which the user reviews and commits.
   # 
+  # Thunderbird opens its default profile, so one the caller picked is named to it
+  # (+-profile+), which also reaches a Thunderbird already running on it, and starts
+  # one beside any that runs on another.
+  # 
   # == Why detached (+setsid --fork+)
   # 
   # A Thunderbird that wasn't running starts here as the user's own. It must
@@ -2334,10 +2347,12 @@ module ThunderbirdDesktop
   class Launcher
     BUNDLER_VARIABLES: Regexp
 
+    # _@param_ `profile` — the one to open the draft in, if it was picked with +profile_dir:+; any other is the one Thunderbird opens by itself.
+    # 
     # _@param_ `thunderbird_bin` — test seam — the executable, a PATH name (default +"thunderbird"+) or an absolute path.
     # 
     # _@param_ `spawn` — test seam — a callable given the argument that returns a +Process::Status+; +nil+ starts it for real.
-    def initialize: (?thunderbird_bin: String, ?spawn: untyped?) -> void
+    def initialize: (?profile: Profile?, ?thunderbird_bin: String, ?spawn: untyped?) -> void
 
     # Returns once Thunderbird is started, not when its window is open.
     # 
@@ -2705,8 +2720,9 @@ module ThunderbirdDesktop
   # has no loop guard: a +COUNT+ rule walks from DTSTART whatever the window,
   # and an +HOURLY+ or finer one yields a date per step, as does a +DAILY+ one
   # that lists every +BYHOUR+ and +BYMINUTE+. So only +DAILY+ and coarser rules
-  # expand, at most {MAX_PER_DAY} times a day, +COUNT+ stops at {MAX_COUNT}, and
-  # the window spans at most {MAX_SPAN}; past those, {Unexpandable}.
+  # expand, at most {MAX_PER_DAY} times a day, and +COUNT+ stops at {MAX_COUNT};
+  # past those, {Unexpandable}. A window is expanded {MAX_SPAN} at a time, so that
+  # a limit ends the walk of a dense series early.
   # 
   # Immutable.
   class Recurrence
@@ -2714,6 +2730,7 @@ module ThunderbirdDesktop
     MAX_COUNT: Integer
     MAX_PER_DAY: Integer
     MAX_SPAN: Integer
+    MAX_SPANS: Integer
     MAX_CANDIDATES: Integer
     SLACK: Integer
 
@@ -2733,14 +2750,25 @@ module ThunderbirdDesktop
 
     # _@param_ `after` — inclusive lower bound.
     # 
-    # _@param_ `before` — inclusive upper bound; at least one of the two.
+    # _@param_ `before` — inclusive upper bound; at least one of the two. Without the other, the window is {MAX_SPAN} long.
+    # 
+    # _@param_ `limit` — only that many, the earliest.
     # 
     # _@return_ — UTC start instants, ascending.
-    def starts: (after: Time?, before: Time?) -> ::Array[Time]
+    def starts: (after: Time?, before: Time?, ?limit: Integer?) -> ::Array[Time]
+
+    # _@param_ `from`
+    # 
+    # _@param_ `to`
+    # 
+    # _@return_ — as {#starts}.
+    def expand: (Time from, Time to) -> ::Array[Time]
 
     # _@param_ `after`
     # 
     # _@param_ `before`
+    # 
+    # _@return_ — without the years before the series.
     def window: (Time? after, Time? before) -> [Time, Time]
 
     # _@param_ `raw` — one +cal_recurrence+ content line.
@@ -3410,8 +3438,9 @@ module ThunderbirdDesktop
   # 
   # A local Trash with nothing in it is left out too. Every profile has a
   # Local Folders Trash, most never used, and naming it would keep the hint
-  # up for a user who already turned their IMAP one on. An IMAP Trash can't
-  # be checked so: without its bodies downloaded it has no mbox, however full.
+  # up for a user who already turned their IMAP one on. An IMAP or Exchange
+  # Trash can't be checked so: without its bodies downloaded it has no mbox,
+  # however full.
   # 
   # Safe to share between threads: no state of its own, and {Gloda} locks.
   class UnsearchedTrash

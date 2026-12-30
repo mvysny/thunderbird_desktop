@@ -39,7 +39,7 @@ describe ThunderbirdDesktop::MessageStore do
         File.binwrite(File.join(dir, *path, name), mbox)
       end
       profile = ThunderbirdDesktop::Profile.new(dir: dir, variant: :override)
-      yield described_class.new(profile:)
+      yield described_class.new(profile:), dir
     end
   end
 
@@ -112,6 +112,21 @@ describe ThunderbirdDesktop::MessageStore do
         assert_includes raw(store, 'target@x', [uri, all_mail]), 'here'
         assert_raises(described_class::Error) { raw(store, 'other@x', [uri, all_mail]) }
       end
+    end
+  end
+
+  it "reads an Exchange account's mail, which has a folder under Mail/" do
+    with_store(mbox: mbox_message('target@x', 'here'), path: %w[Mail outlook.office365.com Inbox.sbd],
+               name: 'Čo & 50%') do |store, dir|
+      File.write(File.join(dir, 'prefs.js'), <<~JS)
+        user_pref("mail.server.server1.directory-rel", "[ProfD]Mail/outlook.office365.com");
+        user_pref("mail.server.server1.hostname", "outlook.office365.com");
+        user_pref("mail.server.server1.storeContractID", "@mozilla.org/msgstore/berkeleystore;1");
+        user_pref("mail.server.server1.type", "ews");
+        user_pref("mail.server.server1.userName", "me@corp.example");
+      JS
+      uri = 'ews://me%40corp.example@outlook.office365.com/Inbox/%C4%8Co%20%26%2050%25'
+      assert_includes raw(store, 'target@x', [uri]), 'here'
     end
   end
 end

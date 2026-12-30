@@ -67,6 +67,11 @@ attachments are still checked only on that one install.
   <ip>:+<pid>`) **outlives a clean exit**, so its presence proves nothing.
 - `thunderbird -profile <dir>` runs on any directory and neither creates nor
   touches `profiles.ini`.
+- **`thunderbird -profile <dir> mailto:…` always opens the draft in that profile**, whatever is running: a
+  Thunderbird on it, started plainly, with `-P <name>` or with `-profile`, gets the draft, also when `<dir>`
+  goes through a symlink; beside one on another profile, a second starts. Without `-profile` it goes to the
+  default profile, even while only another one runs (162.0-1.fc45, two profiles, Xvfb and a D-Bus session,
+  2026-12-30). So {ThunderbirdDesktop::Launcher} names a profile the caller picked.
 - **The snap launcher links its root to an existing `~/.thunderbird`.** Started
   while `~/.thunderbird` existed and the snap root didn't, snap 159 created
   `~/snap/thunderbird/common/.thunderbird -> ~/.thunderbird`. For a user
@@ -282,6 +287,13 @@ nearly, not perfectly, complete. (Also seen: 1571 rows with a null/blank
 `c0body`.)
 
 ## Mail: mbox on disk — where attachment bytes live
+
+**Exchange** (server types `ews` and `graph`) stores mail as IMAP does, but under `Mail/`: an account made in
+162.0-1.fc45 has `storeContractID` `berkeleystore;1`, `directory-rel` `[ProfD]Mail/<host>`, and folders
+`ews://<login>@<host>/Inbox/Sub` in `Inbox.sbd/Sub`, each part percent-encoded in UTF-8, not in IMAP's UTF-7.
+Its Trash is `trash_folder_path`, a path on the server, which is unset until Thunderbird has seen the folder.
+Gloda takes its folders but the Trash. Asked over Marionette without a server (2026-12-30), so no mail in it
+was tried.
 
 Read only by {ThunderbirdDesktop::MessageStore}, for attachments and
 a reply's headers; search and body reads stay on Gloda. Mail

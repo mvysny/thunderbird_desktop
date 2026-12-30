@@ -22,7 +22,8 @@ module ThunderbirdDesktop
   # == Implementation details
   #
   # A folder is matched to its server by +[scheme, userName, hostname]+,
-  # the scheme +imap+ for IMAP and +mailbox+ for local stores. Gloda's
+  # the scheme the server's type for {REMOTE_TYPES} and +mailbox+ for local
+  # stores, POP3's included. Gloda's
   # folder URIs are not valid RFC 3986 (raw +[Gmail]+ brackets and spaces),
   # so they are split by regex and decoded by {.decode_uri}. Each server
   # sits under +serverN+, and +mail.account.accountN.server+ names the
@@ -30,6 +31,10 @@ module ThunderbirdDesktop
   #
   # Immutable.
   class Accounts
+    # @return [Array<String>] the server types whose folder URIs begin with the
+    #   type; +ews+ and +graph+ are Exchange.
+    REMOTE_TYPES = %w[imap ews graph].freeze
+
     # One of the user's own sending addresses.
     #
     # @!attribute [r] email
@@ -112,7 +117,13 @@ module ThunderbirdDesktop
     def trash?(folder_uri)
       server = server_for(folder_uri) or return false
       path = Accounts.decode_uri(folder_uri[%r{\A\w+://[^/]+/(.+)\z}, 1].to_s)
-      path == (server['trash_folder_name'] || 'Trash')
+      # Exchange's Trash has the name the server gave it, so there is none to assume.
+      path == (if %w[ews
+                     graph].include?(server['type'])
+                 server['trash_folder_path']
+               else
+                 server['trash_folder_name'] || 'Trash'
+               end)
     end
 
     # Whether the user's own mail is filed in this folder once sent.
@@ -151,7 +162,8 @@ module ThunderbirdDesktop
       scheme, user, host = m.captures.map { Accounts.decode_uri(_1) }
       @servers.each_key.find do |key|
         s = @servers[key]
-        [s['type'] == 'imap' ? 'imap' : 'mailbox', s['userName'], s['hostname']] == [scheme, user, host]
+        type = REMOTE_TYPES.include?(s['type']) ? s['type'] : 'mailbox'
+        [type, s['userName'], s['hostname']] == [scheme, user, host]
       end
     end
 

@@ -19,8 +19,9 @@ module ThunderbirdDesktop
   #
   # A local Trash with nothing in it is left out too. Every profile has a
   # Local Folders Trash, most never used, and naming it would keep the hint
-  # up for a user who already turned their IMAP one on. An IMAP Trash can't
-  # be checked so: without its bodies downloaded it has no mbox, however full.
+  # up for a user who already turned their IMAP one on. An IMAP or Exchange
+  # Trash can't be checked so: without its bodies downloaded it has no mbox,
+  # however full.
   #
   # Safe to share between threads: no state of its own, and {Gloda} locks.
   class UnsearchedTrash
@@ -39,7 +40,7 @@ module ThunderbirdDesktop
     def account_names
       accounts = Accounts.read(@profile)
       uris = @backend.never_indexed_folder_uris.select { accounts.trash?(_1) }
-      uris.reject! { !_1.start_with?('imap:') && @store.empty?(_1) }
+      uris.reject! { _1.start_with?('mailbox:') && @store.empty?(_1) }
       uris.map do |uri|
         server = accounts.server_for(uri)
         server['name'] || server['userName']

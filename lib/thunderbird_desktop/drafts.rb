@@ -24,7 +24,7 @@ module ThunderbirdDesktop
     # @param outbox [String] the name of the folder for the files, which should
     #   say whose it is.
     # @param launcher [Launcher] test seam.
-    def initialize(profile:, outbox:, launcher: Launcher.new)
+    def initialize(profile:, outbox:, launcher: Launcher.new(profile:))
       @outbox = Outbox.new(profile:, name: outbox)
       @launcher = launcher
     end

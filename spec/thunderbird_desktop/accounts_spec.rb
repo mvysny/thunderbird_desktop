@@ -101,4 +101,20 @@ describe ThunderbirdDesktop::Accounts do
       assert_equal 'imap', found.server_for(work)['type']
     end
   end
+
+  it 'knows the folders of an Exchange account, and its Trash by the name the server gave it' do
+    { 'ews' => 'Deleted Items', 'graph' => 'Čo & 50%/Bin' }.each do |type, trash|
+      text = prefs.sub('server1.type", "imap"', "server1.type\", \"#{type}\"")
+      accounts("#{text}user_pref(\"mail.server.server1.trash_folder_path\", \"#{trash}\");\n") do |a|
+        folder = "#{type}://alex%40novak.example@imap.example.com"
+        assert_equal type, a.server_for("#{folder}/Inbox")['type']
+        assert_equal ['alex@novak.example'], a.identities_for("#{folder}/Inbox").map(&:email)
+        assert_nil a.server_for(work), 'not an IMAP folder of the same login'
+        assert_equal([true, false], ["#{folder}/#{trash.sub('Č', '%C4%8C').sub('&', '%26')}", "#{folder}/Trash"].map do
+          a.trash?(_1)
+        end)
+      end
+      accounts(text) { |a| refute a.trash?("#{type}://alex%40novak.example@imap.example.com/Trash") }
+    end
+  end
 end
