@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'tmpdir'
+require_relative 'live_helper'
 
 # This machine's own Thunderbird, started headless for the first time in a
 # throwaway home. It checks what depends on who built and packaged it: that it

@@ -18,6 +18,7 @@ anything itself, and never changes Thunderbird's own data.
 | File | Owns | Loaded |
 |---|---|---|
 | `README.md` | the pitch, how to try it, why a mail isn't found, the versions tested | — |
+| `CONTRIBUTING.md` | what to install to develop it, the steps to cut a release | — |
 | `AGENTS.md` (this) | promises, invariants, the module map, conventions, commands | every turn |
 | `design/thunderbird.md` | what Thunderbird does on disk and takes on its command line, each fact with version and date | lazy |
 | `design/ideas/` | not yet decided — one file per idea, `ls` is the index, `waiting/` for what can't start yet, deleted on graduation | transient |
@@ -56,7 +57,7 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 ## Commands
 
 - `bundle exec rake` — specs on fixtures, then `design/verify_design_tripwires.sh`; CI runs it on Ruby 3.3, 3.4 and 4.0 (`.github/workflows/ci.yml`).
-- `bundle exec rake live` — starts the installed Thunderbird headless in a throwaway home and stops it; CI runs it in a Fedora container.
+- `bundle exec rake live` — starts the installed Thunderbird headless in a throwaway home and stops it; fails at once if a program it needs is missing (`spec/live/live_helper.rb`, `CONTRIBUTING.md` § "Developing"); CI runs it in a Fedora container.
 - `bundle exec rspec spec/thunderbird_desktop/profile_spec.rb:42` — one test.
 
 ## Skills this project follows

@@ -3,7 +3,7 @@
 # Release 0.1.0
 
 pikuri-thunderbird depends on `thunderbird_desktop ~> 0.1` and takes it from this repo's master, so pikuri's
-next release waits for this one.
+next release waits for this one. The steps: [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) § "Releasing".
 
 - **The name** was free on RubyGems on 2026-12-30.
 - **Needed:** a `CHANGELOG.md`; `rake release` guarded by the full check, as tuile's is; the README's "Not

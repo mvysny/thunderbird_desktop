@@ -68,3 +68,7 @@ Older versions, the snap and a full mailbox were tested in pikuri by hand, 152 t
 ## What it returns is not safe
 
 It is what the sender of a mail, or the organizer of an event, wrote: unsanitized, and possibly hostile.
+
+## Developing
+
+What to install, how to run the tests and how to release: [`CONTRIBUTING.md`](CONTRIBUTING.md).
