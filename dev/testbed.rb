@@ -91,7 +91,7 @@ class Testbed
     FileUtils.mkdir_p(@profile_dir)
     File.write(File.join(@profile_dir, 'user.js'), UserJs.render(account: @account, port: @dovecot.port))
     @session = Session.start(home: @home, profile_dir: @profile_dir, command: @command, env: @env)
-    # First, as Gloda looks a person up while it indexes the mail, and not again.
+    # First, as Gloda looks a person up while it indexes the mail.
     run('add-cards.js', @cards)
     sync
     run('add-events.js', @calendar) if @calendar

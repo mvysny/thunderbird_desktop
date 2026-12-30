@@ -102,9 +102,10 @@ module ThunderbirdDesktop
     #   db.execute('SELECT address, name FROM recipients WHERE messageID = 7')
     #   # => [["mira@lumo.example", "Mira Koskinen"], ["bob@x.example", "bob@x.example"]]
     #
-    # The address is lowercased. The name is from the first mail that had the address,
-    # if the address book had none then, or is the address. A user who sent a mail to themselves too isn't in it, as
-    # Gloda doesn't tell the author from the others.
+    # The address is lowercased. The name is what the address book had when the
+    # address was first indexed, or else that mail, or else the address. A user who
+    # sent a mail to themselves too isn't in it, as Gloda doesn't tell the author
+    # from the others.
     #
     # The CROSS JOIN has SQLite pick the people first, so that a condition on them
     # isn't tried again on each of their mails.
