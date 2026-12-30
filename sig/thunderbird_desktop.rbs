@@ -123,8 +123,8 @@ module ThunderbirdDesktop
   class Gloda
     PART_CAP: Integer
     ADDRESS_END: Regexp
-    LAST_ADDRESS: Regexp
-    HEADER: Regexp
+    HEADER_ADDRESS: Regexp
+    NOBODY: Regexp
     RECIPIENTS: String
 
     # _@param_ `text` — a mail's body, as Gloda keeps it.
@@ -155,11 +155,13 @@ module ThunderbirdDesktop
     #   # => "Mira <mira@lumo.example>, tomas@garden.example"
     # 
     # They would read as the last recipient's, and nothing tells whose they are:
-    # Ilse is in the mail's +Cc+. Such a name can be an address too.
+    # Ilse is in the mail's +Cc+. Such a name can be an address too, and is told from a
+    # recipient by the space before it. So one like +Pia <pia@old.example>+ or
+    # +Lind, pia@old.example+ still passes for a recipient.
     # 
     # _@param_ `cell` — a +c4recipients+ value.
     # 
-    # _@return_ — the +To+ header's part of it; +nil+ stays +nil+.
+    # _@return_ — the +To+ header's part of it, +""+ if the mail has none; +nil+ stays +nil+.
     def self.strip_names: (String? cell) -> String?
 
     # Folds the case of any script, where SQLite's +LIKE+ and +lower+ know only

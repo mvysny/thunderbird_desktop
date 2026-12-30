@@ -81,20 +81,18 @@ module ThunderbirdDesktop
     ADDRESS_END = />|@[^\s<>,;"']+/
     private_constant :ADDRESS_END
 
-    # An address that a word follows, where a comma or the end belongs, so the
-    # last one in the header: the +@garden.example+ of
-    # +mira@lumo.example, tomas@garden.example Mira Koskinen+. One that stands in the
-    # name of another, +mira@lumo.example via List <list@x.example>+, isn't.
+    # An address where only a header has one: in brackets, the first one, or right after
+    # a separator. A name that Gloda adds follows a space.
     #
     # @return [Regexp]
-    LAST_ADDRESS = /@[^\s<>,;"']+>?(?=\s+[^\s,;<(])(?![^,;<>@]*<[^\s<>@]+@)/
-    private_constant :LAST_ADDRESS
+    HEADER_ADDRESS = /<[^\s<>]+>|(?:\A[^<>,;@]*|[,;:]\s*["']?[^\s<>,;:"'@]+)@[^\s<>,;"']+["']?/
+    private_constant :HEADER_ADDRESS
 
-    # A +c4recipients+ up to its {LAST_ADDRESS}. One in a quoted name doesn't count.
+    # A header of nothing but an empty group, +undisclosed-recipients: ;+ in the user's language.
     #
     # @return [Regexp]
-    HEADER = /\A(?:(?<![^\s,;])"(?>(?:\\.|[^"\\<>])*)"|(?!#{LAST_ADDRESS}).)*+#{LAST_ADDRESS}/m
-    private_constant :HEADER
+    NOBODY = /\A[^,;<>@"]*:\s*;(?!\s*,)/
+    private_constant :NOBODY
 
     # Whom each mail went to, by +To+, +Cc+ and +Bcc+ alike, where +c4recipients+
     # has the +To+ ones only. {#with_fresh_db}'s connection has it as a view:
@@ -102,10 +100,10 @@ module ThunderbirdDesktop
     #   db.execute('SELECT address, name FROM recipients WHERE messageID = 7')
     #   # => [["mira@lumo.example", "Mira Koskinen"], ["bob@x.example", "bob@x.example"]]
     #
-    # The address is lowercased. The name is what the address book had when the
-    # address was first indexed, or else that mail, or else the address. A user who
-    # sent a mail to themselves too isn't in it, as Gloda doesn't tell the author
-    # from the others.
+    # The address is lowercased. The name is the one in the address book, if
+    # the person was there when Gloda first saw the address, or else that first
+    # mail's, or else the address. A user who sent a mail to themselves too isn't in
+    # it, as Gloda doesn't tell the author from the others.
     #
     # The CROSS JOIN has SQLite pick the people first, so that a condition on them
     # isn't tried again on each of their mails.
@@ -152,14 +150,17 @@ module ThunderbirdDesktop
     #   # => "Mira <mira@lumo.example>, tomas@garden.example"
     #
     # They would read as the last recipient's, and nothing tells whose they are:
-    # Ilse is in the mail's +Cc+. Such a name can be an address too.
+    # Ilse is in the mail's +Cc+. Such a name can be an address too, and is told from a
+    # recipient by the space before it. So one like +Pia <pia@old.example>+ or
+    # +Lind, pia@old.example+ still passes for a recipient.
     #
     # @param cell [String, nil] a +c4recipients+ value.
-    # @return [String, nil] the +To+ header's part of it; +nil+ stays +nil+.
+    # @return [String, nil] the +To+ header's part of it, +""+ if the mail has none; +nil+ stays +nil+.
     def self.strip_names(cell)
-      return cell unless cell&.match?(ADDRESS_END)
+      return cell if cell.nil?
+      return '' if cell.start_with?(' ') # only what Gloda adds
 
-      cell[HEADER] || cell.rpartition(ADDRESS_END).first(2).join
+      cell[NOBODY] || (cell.match?(HEADER_ADDRESS) ? cell.rpartition(HEADER_ADDRESS).first(2).join : cell)
     end
 
     # Folds the case of any script, where SQLite's +LIKE+ and +lower+ know only

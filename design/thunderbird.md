@@ -178,9 +178,13 @@ So search only when the file exists *and* the setting isn't known to be off
   `juha.salo@inbox.example Juha Salo` as author, and as recipients
   `Mira <…>, tomas@garden.example Mira Koskinen undefined undefined noor@haddad.example`, where Mira's name seems to
   be Tomas's, and the last is no recipient but what a `Bcc` person's card has for a name. An empty name leaves
-  only the space. The card is looked up while the mail is indexed (testbed, the same on 162.0-1.fc45 and
+  only the space. A mail to nobody but a `Bcc` has them too, after its `undisclosed-recipients: ;`, or after nothing
+  but the space if it has no `To`. The card is looked up while the mail is indexed (testbed, the same on 162.0-1.fc45 and
   ESR 153.7.0, 2026-12-30). So {ThunderbirdDesktop::Gloda.strip_undefined} keeps an author's, and
-  {ThunderbirdDesktop::Gloda.strip_names} drops all of the recipients'. `contacts.name` is the card's too.
+  {ThunderbirdDesktop::Gloda.strip_names} drops all of the recipients'. `contacts.name` is the card's too,
+  and follows a later edit of the card, but not a card added after Gloda first saw the address
+  (`GlodaMsgIndexer.sys.mjs`, `getOrCreateMailIdentities` in `Gloda.sys.mjs`; from the source of 162, not tried,
+  2026-12-30).
 - **`c4recipients` has the `To` header only**, no `Cc` and no `Bcc` (`_indexRecipients` in
   `GlodaFundAttr.sys.mjs`; of those Gloda adds a display name from the address book, if there is one). Their
   addresses are in `messageAttributes`: the attribute `involves` has a row per person of a message, whose `value`
