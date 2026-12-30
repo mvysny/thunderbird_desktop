@@ -13,10 +13,10 @@ require_relative 'testbed/user_js'
 #   ThunderbirdDesktop::Profile.discover(profile_dir: testbed.profile_dir)
 #   testbed.stop
 #
-# It writes only what Thunderbird takes as input: the preferences, and the mail,
-# which a dovecot of its own serves. Thunderbird itself, headless, writes the
-# stores this gem reads, so the specs test against those and not against our
-# idea of them.
+# It writes only what Thunderbird takes as input: the preferences, the mail,
+# which a dovecot of its own serves, and the events, as an +.ics+. Thunderbird
+# itself, headless, writes the stores this gem reads, so the specs test against
+# those and not against our idea of them.
 #
 # Thunderbird keeps running until {#stop}, as it does when the gem is used.
 class Testbed
@@ -40,7 +40,8 @@ class Testbed
     def initialize(address:, name:, folders:, special_use: {}) = super
   end
 
-  # Returns once the mail is downloaded, indexed and committed.
+  # Returns once the mail is downloaded, indexed and committed, and the events are
+  # in the calendar.
   #
   # @param home [String] an empty folder, Thunderbird's home; the caller deletes it.
   # @param account [Account]
@@ -54,12 +55,16 @@ class Testbed
 
   # @param home [String]
   # @param account [Account]
+  # @param calendar [String, nil] iCalendar text, whose events go to the local
+  #   calendar that every new profile has.
   # @param command [Array<String>] what starts Thunderbird, as +%w[flatpak run org.mozilla.thunderbird]+.
   # @param env [Hash{String => String}] what the command needs in its environment.
   # @param profile_dir [String] in +home+; a sandboxed Thunderbird doesn't see all of it.
-  def initialize(home:, account:, command: ['thunderbird'], env: {}, profile_dir: File.join(home, 'profile'))
+  def initialize(home:, account:, calendar: nil, command: ['thunderbird'], env: {},
+                 profile_dir: File.join(home, 'profile'))
     @home = home
     @account = account
+    @calendar = calendar
     @command = command
     @env = env
     @profile_dir = profile_dir
@@ -72,6 +77,7 @@ class Testbed
     File.write(File.join(@profile_dir, 'user.js'), UserJs.render(account: @account, port: @dovecot.port))
     @session = Session.start(home: @home, profile_dir: @profile_dir, command: @command, env: @env)
     sync
+    run('add-events.js', @calendar) if @calendar
     started = true
   ensure # not a rescue, which a SIGTERM's SignalException would pass
     stop unless started
@@ -100,9 +106,17 @@ class Testbed
   def sync(include: nil)
     counts = @account.folders.to_h { |folder, messages| ["#{@account.address}/#{folder}", messages.size] }
     included = include && "#{@account.address}/#{include}"
+    run('sync.js', Dovecot::PASSWORD, counts, included)
+  end
+
+  # @param script [String] a file in +testbed/js/+.
+  # @param args [Array<Object>] its arguments, anything JSON can say.
+  # @return [void]
+  # @raise [RuntimeError] when it fails.
+  def run(script, *args)
     # In UTF-8 whatever the locale, which a container has none of.
-    script = File.read(File.join(__dir__, 'testbed', 'js', 'sync.js'), encoding: 'UTF-8')
-    result = @session.execute(script, args: [Dovecot::PASSWORD, counts, included], timeout: 120)
-    raise "Thunderbird didn't sync the mail: #{result['error']}" if result['error']
+    source = File.read(File.join(__dir__, 'testbed', 'js', script), encoding: 'UTF-8')
+    result = @session.execute(source, args:, timeout: 120)
+    raise "#{script} failed in Thunderbird: #{result['error']}" if result['error']
   end
 end

@@ -436,7 +436,11 @@ verbatim, one per row, `EXDATE` and `RDATE` with their `TZID` param;
 `cal_attendees`/`cal_alarms`/`cal_relations`/`cal_attachments` are likewise
 iCal-shaped `icalString` fragments.
 
-A local calendar needs only its preferences: `calendar.registry.<id>.type` = `storage` and `.uri` =
+An imported edited occurrence that has no location gets no `LOCATION` row, rather than a NULL one (162.0-1.fc45,
+2026-12-30).
+
+A new profile has a local calendar, "Home" in English, made while the main window loads, and `disabled` until the
+user turns it on (`initHomeCalendar`, source and first start of 162.0, 2026-12-30). Another needs only its preferences: `calendar.registry.<id>.type` = `storage` and `.uri` =
 `moz-storage-calendar://`, with the id in `calendar.list.sortOrder`. An event added to it over Marionette is in
 `local.sqlite` (162.0-1.fc45, 2026-12-30).
 

@@ -4,8 +4,9 @@ require 'tmpdir'
 require_relative 'live_helper'
 require_relative '../../dev/testbed'
 
-# Mail that this machine's own Thunderbird downloaded and indexed, read while it
-# still runs. The mail is in mail/*.eml.
+# Mail that this machine's own Thunderbird downloaded and indexed, and events it
+# stored, read while it still runs. The mail is in mail/*.eml, the events in
+# calendar.ics.
 #
 # Not on a snap, which has a /tmp of its own and so can't open the profile there.
 describe 'a mailbox the installed Thunderbird wrote',
@@ -36,7 +37,8 @@ describe 'a mailbox the installed Thunderbird wrote',
                  'Junk' => mail('kettle-prize') },
       special_use: { 'Kôš' => '\Trash', 'Junk' => '\Junk' }
     )
-    @testbed = Testbed.start(home: @home, account:, **confinement)
+    calendar = File.read("#{__dir__}/calendar.ics", encoding: 'UTF-8')
+    @testbed = Testbed.start(home: @home, account:, calendar:, **confinement)
     profile = ThunderbirdDesktop::Profile.discover(profile_dir: @testbed.profile_dir)
     @reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{@home}/snapshot")
   end
@@ -93,6 +95,56 @@ describe 'a mailbox the installed Thunderbird wrote',
     %w[trash Kôš junk].each do |name|
       assert_raises(ThunderbirdDesktop::FolderNotIndexed, name) { @reader.mail.search(folder: name, limit: 5) }
     end
+  end
+
+  it 'finds and reads an event, its guests included' do
+    page = @reader.calendar.search(query: 'kosice', limit: 5)
+    assert_equal [1, []], [page.hits.size, page.unsearched_calendars]
+    # In a local calendar, as Thunderbird names the one it makes in English.
+    event = @reader.calendar.read(page.hits.first.id)
+    assert_equal ['Home', 'Dentist, check-up', 'CONFIRMED'], [event.calendar, event.title, event.status]
+    assert_equal [Time.utc(2026, 12, 3, 13), Time.utc(2026, 12, 3, 13, 45)], [event.start, event.finish]
+    assert_equal ['Europe/Bratislava'] * 2, [event.start_tz, event.finish_tz]
+    assert_equal ['Zubná ambulancia, Košice', "Bring the insurance card;\nask about the X-ray."],
+                 [event.location, event.description]
+    refute event.all_day? || event.recurring?
+    guests = event.attendees.map { [_1.name, _1.email, _1.status, _1.organizer?] }
+    assert_equal [['Nováková, Petra', 'petra@dentist.example', nil, true],
+                  ['Alex Novak', 'alex@novak.example', 'ACCEPTED', false]], guests
+  end
+
+  it 'finds a whole-day event on its last day, and not on the day after' do
+    on = lambda do |day|
+      @reader.calendar.search(after: Time.local(2026, 12, day), before: Time.local(2026, 12, day, 23), limit: 5).hits
+    end
+    assert_empty on[9]
+    hit = on[8].first
+    assert_equal ['Team offsite', true, 'floating'], [hit.title, hit.all_day?, hit.start_tz]
+    assert_equal [Time.utc(2026, 12, 7), Time.utc(2026, 12, 9)], [hit.start, hit.finish]
+  end
+
+  it 'lists a series at its local time, but for the occurrence that was deleted and the one that was moved' do
+    hits = @reader.calendar.search(query: 'standup', after: Time.utc(2026, 10, 1), limit: 9).hits
+    # At 9:00 in Bratislava, where the clocks went back on 25 October.
+    assert_equal [Time.utc(2026, 10, 19, 7), Time.utc(2026, 10, 26, 8), Time.utc(2026, 11, 2, 10),
+                  Time.utc(2026, 11, 16, 8)], hits.map(&:start)
+    assert hits.all?(&:recurring?)
+    # The moved one has no room, and doesn't take the series'.
+    events = hits.map { @reader.calendar.read(_1.id) }
+    assert_equal ['Room 4', 'Room 4', nil, 'Room 4'], events.map(&:location)
+    assert_equal ['Standup with the customer', Time.utc(2026, 11, 2, 10), Time.utc(2026, 11, 2, 10, 30)],
+                 [events[2].title, events[2].start, events[2].finish]
+
+    # Without a range it is one hit, at its last date once it is over.
+    hits = @reader.calendar.search(query: 'standup', limit: 9, now: Time.utc(2026, 12, 1)).hits
+    assert_equal [Time.utc(2026, 11, 16, 8)], hits.map(&:start)
+  end
+
+  # Its flags are a series' alone; the edited one above has more.
+  it 'lists a whole-day series that nobody edited' do
+    hits = @reader.calendar.search(query: 'rent', after: Time.local(2026, 10, 1), limit: 9).hits
+    assert_equal [10, 11, 12].map { Time.utc(2026, _1, 1) }, hits.map(&:start)
+    assert(hits.all? { _1.recurring? && _1.all_day? })
   end
 
   # Nested, as RSpec runs these after all of the above, whose mailbox they change.
