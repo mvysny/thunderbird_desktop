@@ -66,9 +66,18 @@ describe ThunderbirdDesktop::Gloda do
     end
   end
 
+  it 'hides no last recipient, however the header writes the address' do
+    ["sean.o'brien@acme.example", "Seán <sean.o'brien@acme.example>", "'sean.o'brien@acme.example'",
+     'bob@x.example (Bob Lee)', 'Bob < bob@x.example >', '"john..doe"@docomo.example',
+     'Team: bob@x.example'].each do |last|
+      to = "Mira <mira@lumo.example>, #{last}"
+      assert_equal to, Gloda.strip_names("#{to} Mira Koskinen undefined b@old.example")
+    end
+  end
+
   it 'strips a hostile cell of any length at once' do
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    ['@', ':', ',', '<', ', ', ':a', '"'].each { |text| Gloda.strip_names("#{text * 60_000}@") }
+    ['@', ':', ',', '<', '< ', ', ', ':a', '"', '('].each { |text| Gloda.strip_names("#{text * 60_000}@") }
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
   end
 

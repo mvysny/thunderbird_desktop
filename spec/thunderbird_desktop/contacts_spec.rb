@@ -109,6 +109,28 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  it 'finds an address with an apostrophe whole, in brackets or bare, and never its end alone' do
+    with_fake do |fake, contacts|
+      ["sean.o'brien@acme.example", "Seán <sean.o'brien@acme.example>"].each do |to|
+        fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, folder: 'Sent', subject: 'subj',
+                  to: ['mira@lumo.example', to])
+      end
+      %w[sean brien].each do |query|
+        assert_equal([["sean.o'brien@acme.example", 'Seán', 2]],
+                     contacts.search(query:, limit: 5).hits.map { [_1.address, _1.name, _1.count] })
+      end
+    end
+  end
+
+  it 'finds a last recipient by a name in parentheses' do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'eve@x.example', subject: 'subj', to: ['mira@lumo.example', 'bob@x.example'])
+      add_card_names(fake, '(Bob Lee) Mira Koskinen undefined') # his from the header, hers from her card
+      assert_equal %w[bob@x.example], contacts.search(query: 'lee', limit: 5).hits.map(&:address)
+      assert_empty contacts.search(query: 'koskinen', limit: 5).hits
+    end
+  end
+
   it 'counts an author once whose name in the address book is their address' do
     with_authors('juha@inbox.example juha@inbox.example') do |contacts|
       assert_equal([1], contacts.search(query: 'juha', limit: 5).hits.map(&:count))

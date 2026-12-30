@@ -116,7 +116,7 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'tells the people a mail went to, and nothing that Gloda adds' do
     hit = @reader.mail.search(subject: 'kiln day', limit: 5).hits.first
     assert_equal '"Koskinen, Mira" <mira@lumo-studio.example>, Virtánen, Jana <jana@pottery.example>, ' \
-                 'tomas@garden.example', hit.to
+                 "tomas@garden.example, sean.o'brien@acme.example", hit.to
     assert_equal hit.to, @reader.mail.read(hit.id).to
     # Ilse is in its Cc, Noor and Pia in its Bcc.
     %w[jana ilse noor@haddad].each do |to|
@@ -132,8 +132,9 @@ describe 'a mailbox the installed Thunderbird wrote',
                   ['jana.virtanen@prizes.example', 'Jana Virtánen', 2, 0]], people('jana virtanen')
     # An author, a recipient, "Koskinen, Mira" beside others, and in a Bcc.
     assert_equal [['mira@lumo-studio.example', 'Mira Koskinen', 4, 2]], people('koskinen')
-    # An address without a name.
+    # An address without a name, and the last one, with an apostrophe.
     assert_equal [['tomas@garden.example', nil, 1, 1]], people('tomas')
+    assert_equal [["sean.o'brien@acme.example", nil, 1, 1]], people('brien')
     # In a Cc and a Bcc.
     assert_equal [['ilse@berg.example', 'Ilse Berg', 1, 1]], people('ilse')
     assert_equal [['noor@haddad.example', 'Noor Haddad', 1, 1]], people('noor')

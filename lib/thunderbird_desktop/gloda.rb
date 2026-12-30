@@ -85,7 +85,17 @@ module ThunderbirdDesktop
     # a separator. A name that Gloda adds follows a space.
     #
     # @return [Regexp]
-    HEADER_ADDRESS = /<[^\s<>]+>|(?:\A[^<>,;@]*|[,;:]\s*["']?[^\s<>,;:"'@]+)@[^\s<>,;"']+["']?/
+    HEADER_ADDRESS = /
+      <\s*[^\s<>]+\s*>                  # Mira <mira@lumo.example>  or  Mira < mira@lumo.example >
+      |
+      (?:
+        \A[^<>,;@]*                     # Mira mira@lumo.example      the first, whatever is before it
+        | [,;:]\s* ["']?[^\s<>,;:"@]+   # , sean.o'brien@acme.example
+        | [,;:]\s* "[^\s<>"@]*"         # , "john..doe"@docomo.example
+      )
+      @[^\s<>,;"']+ ["']?
+      (?:\s*\([^()<>@]*\))?             # , bob@x.example (Bob Lee)
+    /x
     private_constant :HEADER_ADDRESS
 
     # A header of nothing but an empty group, +undisclosed-recipients: ;+ in the user's language.

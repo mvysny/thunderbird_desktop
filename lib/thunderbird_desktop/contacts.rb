@@ -39,10 +39,11 @@ module ThunderbirdDesktop
     # Bracket-agnostic email token: angle brackets, when present, fall
     # outside the class, so +Jon <jon@x>+ and a bare +jon@x+ (name
     # trailing) extract to the same +jon@x+. Commas/semicolons/quotes bound
-    # it too, so it never swallows the next recipient or a nickname quote.
+    # it too, so it never swallows the next recipient or a nickname quote. An
+    # apostrophe inside is the address's own: +sean.o'brien@acme.example+.
     #
     # @return [Regexp]
-    EMAIL_RE = /[^\s<>,;"']+@[^\s<>,;"']+/
+    EMAIL_RE = /[^\s<>,;"'][^\s<>,;"]*@[^\s<>,;"']+/
 
     # What stands between two separators, and the separator. One inside quotes
     # doesn't count, but quotes never reach over an address: the +"+ of
