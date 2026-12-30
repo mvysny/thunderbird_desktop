@@ -265,13 +265,6 @@ module ThunderbirdDesktop
     # @return [String] local ("storage") calendar store.
     def calendar_local_db = File.join(calendar_dir, 'local.sqlite')
 
-    # @return [Array<String>] existing calendar DBs (cache first — it holds
-    #   the CalDAV events; local holds storage calendars). Empty when the
-    #   calendar-data dir has neither.
-    def calendar_dbs
-      [calendar_cache_db, calendar_local_db].select { |p| File.file?(p) }
-    end
-
     # @param profile_dir [String]
     # @return [Profile]
     # @raise [ProfileError] if it isn't a directory.

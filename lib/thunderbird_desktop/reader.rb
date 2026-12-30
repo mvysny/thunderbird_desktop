@@ -61,8 +61,7 @@ module ThunderbirdDesktop
       @backend = Gloda::Mail.new(gloda: @gloda)
       @mail = Mailbox.new(backend: @backend, profile:)
       @contacts = Contacts.new(gloda: @gloda)
-      @calendar = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db],
-                               cache_dir: File.join(cache_dir, 'calendar'))
+      @calendar = Calendar.new(profile:, cache_dir: File.join(cache_dir, 'calendar'))
     end
 
     # Takes the copies of the databases if there are none yet, but doesn't index

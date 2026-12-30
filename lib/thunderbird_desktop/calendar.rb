@@ -11,10 +11,10 @@ module ThunderbirdDesktop
   # series' recurrence ({Recurrence}), which Thunderbird keeps as raw
   # content lines.
   #
-  #   cal = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db], cache_dir: dir)
-  #   cal.event_count     # 0 → nothing cached (prompt the user to enable Offline Support)
-  #   cal.search(query: 'standup', limit: 10).hits
-  #   cal.read(hit.id)
+  #   cal = Calendar.new(profile:, cache_dir: dir)
+  #   page = cal.search(query: 'standup', limit: 10)
+  #   page.unsearched_calendars   # => ["Family"], for which the user can turn Offline Support on
+  #   cal.read(page.hits.first.id)
   #
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
   # refreshed when the source generation moves.
@@ -58,11 +58,18 @@ module ThunderbirdDesktop
     #   for the master, same as {ALL_DAY_FLAG}.
     RECURRENCE_FLAG = 16
 
+    # @return [Integer] seconds.
+    DAY = 86_400
+    private_constant :DAY
+
     # One search result: a single event, or one occurrence of a series.
     #
     # @!attribute [r] id
-    #   @return [String] what {#read} takes: +"<calendar's id>/<event's UID>"+, as
-    #     an event can be in several calendars; a series' occurrences share it
+    #   @return [String] what {Calendar#read} takes. It names the calendar, as an
+    #     event can be in several, and of a series the one occurrence
+    # @!attribute [r] calendar
+    #   @return [String, nil] the calendar's name in Thunderbird, e.g. +"Work"+;
+    #     +nil+ for one the user has removed
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -80,7 +87,8 @@ module ThunderbirdDesktop
     #   @return [Boolean]
     # @!attribute [r] location
     #   @return [String, nil]
-    class Hit < Data.define(:id, :title, :start, :finish, :start_tz, :finish_tz, :all_day, :recurring, :location)
+    class Hit < Data.define(:id, :calendar, :title, :start, :finish, :start_tz, :finish_tz, :all_day, :recurring,
+                            :location)
       # @return [Boolean] whether it takes whole days, not hours.
       def all_day? = all_day
 
@@ -94,7 +102,11 @@ module ThunderbirdDesktop
     #   @return [Array<Hit>] in the order {Calendar#search} tells
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
-    class Page < Data.define(:hits, :more)
+    # @!attribute [r] unsearched_calendars
+    #   @return [Array<String>] the calendars, by name, that no search sees: Thunderbird
+    #     keeps their events in memory until the user turns on their Offline Support.
+    #     On every page, so that a caller doesn't take "nothing found" for a free day
+    class Page < Data.define(:hits, :more, :unsearched_calendars)
       # @return [Boolean] whether more matched than +limit+.
       def more? = more
     end
@@ -103,6 +115,8 @@ module ThunderbirdDesktop
     #
     # @!attribute [r] id
     #   @return [String] {Hit#id}
+    # @!attribute [r] calendar
+    #   @return [String, nil] {Hit#calendar}
     # @!attribute [r] title
     #   @return [String, nil]
     # @!attribute [r] start
@@ -133,13 +147,19 @@ module ThunderbirdDesktop
       def recurring? = recurring
     end
 
-    # @param calendar_dbs [Array<String>] calendar store paths. One that isn't
-    #   there is left out until it is, as Thunderbird can create it at any time.
+    # @return [Regexp] {Hit#id}: the calendar's id, the occurrence's original start in
+    #   epoch seconds, the UID. The start is before the UID, as a stranger chose that
+    #   and could make it end like one.
+    ID = %r{\A([^/]*?)(?:@(-?\d{1,12}))?/(.*)\z}m
+    private_constant :ID
+
+    # @param profile [Profile] a store it doesn't have is left out until it does,
+    #   as Thunderbird can create one at any time.
     # @param cache_dir [String] private 0700 dir for the snapshot copies.
     # @return [Calendar]
-    def initialize(calendar_dbs:, cache_dir:)
-      @sources = calendar_dbs
-      @snapshots = @sources.to_h do |src|
+    def initialize(profile:, cache_dir:)
+      @profile = profile
+      @snapshots = [profile.calendar_cache_db, profile.calendar_local_db].to_h do |src|
         [src, DatabaseSnapshot.new(source: src, dir: File.join(cache_dir, File.basename(src, '.sqlite')))]
       end
       @conns = {}
@@ -147,8 +167,8 @@ module ThunderbirdDesktop
     end
 
     # @return [Integer] total events cached to disk across all stores. Zero
-    #   means every calendar is memory-only (Offline Support off), which a
-    #   caller should tell apart from "no events".
+    #   can mean that every calendar is memory-only; {Page#unsearched_calendars}
+    #   names those that are.
     # @raise [Busy] when Thunderbird is busy and a store has no copy yet.
     # @raise [UnsupportedSchema]
     # @raise [UnreadableDatabase]
@@ -183,8 +203,8 @@ module ThunderbirdDesktop
     #
     # A recurring series is stored as a master row dated at its first
     # occurrence, plus one row per modified occurrence. With a date range,
-    # {Recurrence} expands it and each occurrence in the range is a hit of
-    # its own, earliest first from an +after+:
+    # {Recurrence} expands it and each occurrence that overlaps the range is a hit
+    # of its own, earliest first from an +after+:
     #
     #   cal.search(after: monday, before: friday_night, limit: 15).hits
     #   # => standup Mon, standup Wed, planning Thu, standup Fri
@@ -198,7 +218,8 @@ module ThunderbirdDesktop
     # @param query [String] substring over title + DESCRIPTION + LOCATION;
     #   without one, every event the filters leave.
     # @param limit [Integer] max events.
-    # @param after [Time, nil] only events starting on/after this instant.
+    # @param after [Time, nil] only events that end after this instant, or start at
+    #   it. So those already under way are found, such as a vacation begun last week.
     # @param before [Time, nil] only events starting on/before this instant.
     #   With only one of the two, a series is listed for two years from it, as
     #   most have no end ({Recurrence::MAX_SPAN}).
@@ -214,9 +235,10 @@ module ThunderbirdDesktop
       today = local_midnight(now)
       # Only the fetch is guarded — the folding and ranking below run on
       # materialized rows and touch no connection.
-      rows = with_fresh_dbs do |dbs|
+      rows, stored = with_fresh_dbs do |dbs|
         # One more than asked for, or a long series would hide that there is more.
-        dbs.flat_map { |db| search_db(db, words:, after:, before:, today:, limit: limit + 1) }
+        [dbs.flat_map { |db| search_db(db, words:, after:, before:, today:, limit: limit + 1) },
+         dbs.flat_map { |db| db.execute('SELECT DISTINCT cal_id FROM cal_events').flatten }]
       end
       series =
         if ranged
@@ -241,20 +263,26 @@ module ThunderbirdDesktop
       # From an +after+ the cap must cut the far end, not the days nearest it.
       order = after ? 1 : -1
       best = series.sort_by { |h| [-h[:score], order * h[:start].to_i] }.first(limit)
-      Page.new(hits: best.map { |h| Hit.new(**h.except(:score, :phrase, :cal_id, :uid)) }, more: series.size > limit)
+      registry = CalendarRegistry.read(@profile)
+      hits = best.map { |h| Hit.new(**h.except(:score, :phrase, :cal_id, :uid), calendar: registry.name(h[:cal_id])) }
+      Page.new(hits:, more: series.size > limit, unsearched_calendars: registry.unsearched(stored))
     end
 
-    # Full event detail for one event; for a recurring one, that of its
-    # current occurrence (see {#current_of}), edits included. The guest list is
-    # always the series'.
+    # Full event detail for one event; of a series, for the occurrence the id
+    # names, edits included, also when it was moved since. The guest list is always
+    # the series'.
     #
-    # @param event_id [String] a {Hit}'s +id+.
+    # @param event_id [String] a {Hit}'s +id+. One that names a series but no
+    #   occurrence, as {Testing::FakeProfile#event} returns, gives the current one
+    #   (see {#current_of}).
     # @param now [Time] the clock {#current_of} reads.
-    # @return [Event, nil] +nil+ if not found.
+    # @return [Event, nil] +nil+ if not found, also for an occurrence deleted since.
     # @raise [Busy] as {#event_count}.
     # @raise [UnsupportedSchema]
     def read(event_id, now: Time.now)
-      cal_id, uid = event_id.split('/', 2)
+      cal_id, original, uid = ID.match(event_id)&.captures
+      return unless uid
+
       with_fresh_dbs do |dbs|
         dbs.each do |db|
           # A recurring UID has several rows (master + occurrence exceptions);
@@ -267,14 +295,18 @@ module ThunderbirdDesktop
           next if rows.empty?
 
           event, *edited = rows.map { |r| build_event(r).merge(row: r) }
-          if event[:recurring]
+          if original
+            event = occurrence_at(Time.at(original.to_i).utc, [event, *edited], series_data(db, [cal_id, uid]))
+            next unless event
+          elsif event[:recurring]
             today = local_midnight(now)
             master = current_of(event, cal_id, series_data(db, [cal_id, uid]), today)
             event = pick_current([master, *edited], today).merge(recurring: true)
           end
           recurrence_id, _, status = event[:row].last(3)
           return Event.new(**event.except(:row, :gone, :cal_id, :uid), **properties(db, cal_id, uid, recurrence_id),
-                           status:, attendees: attendees(db, cal_id, uid))
+                           status:, attendees: attendees(db, cal_id, uid),
+                           calendar: CalendarRegistry.read(@profile).name(cal_id))
         end
       end
       nil
@@ -370,10 +402,14 @@ module ThunderbirdDesktop
     def search_db(db, words:, after:, before:, today:, limit:)
       filters = []
       binds = []
-      [[after, '>='], [before, '<=']].each do |bound, op|
+      # An end is exclusive, so it has to be past +after+; a start may be on it.
+      # A whole day is one also without an end, as in #build_event.
+      shortest = "CASE WHEN flags & #{ALL_DAY_FLAG} != 0 THEN #{DAY * 1_000_000} ELSE 1 END"
+      { "max(event_start + #{shortest}, coalesce(event_end, event_start)) >" => after,
+        'event_start <=' => before }.each do |compared, bound|
         next unless bound
 
-        filters << "event_start #{op} CASE WHEN flags & #{ALL_DAY_FLAG} != 0 THEN ? ELSE ? END"
+        filters << "#{compared} CASE WHEN flags & #{ALL_DAY_FLAG} != 0 THEN ? ELSE ? END"
         binds.push(to_prtime(floating(bound)), to_prtime(bound))
       end
       where = filters.empty? ? '1' : filters.join(' AND ')
@@ -409,17 +445,16 @@ module ThunderbirdDesktop
 
         series ||= series_data(db)
         if after || before
-          occurrences(hit, row[8], series, after:, before:,
-                                           limit:)
+          occurrences(hit, row[8], series, after:, before:, limit:)
         else
           [current_of(hit, row[8], series, today)]
         end
       end
     end
 
-    # A master's hit repeated once per occurrence in the range, each with
-    # its own start and end. A series {Recurrence} won't expand keeps its
-    # one stored row, as long as that falls in the range.
+    # A master's hit repeated once per occurrence that overlaps the range, each
+    # with its own start and end. A series {Recurrence} won't expand keeps its
+    # one stored row, as long as that overlaps it.
     #
     # @param hit [Hash] the master's hit (see {#search_db}).
     # @param cal_id [String]
@@ -434,13 +469,51 @@ module ThunderbirdDesktop
 
       after = frame(hit, after)
       before = frame(hit, before)
-      recurrence(hit, cal_id, series).starts(after:, before:, limit: (limit if after)).map do |start|
-        starting_at(hit, start)
-      end
+      rec = recurrence(hit, cal_id, series)
+      limit = nil unless after
+      rec.starts(after:, before: before || (after + Recurrence::MAX_SPAN), limit:, lasting: lasting(hit))
+         .map { |start| starting_at(hit, start, rec) }
     rescue Recurrence::Unexpandable => e
       log_unexpandable(cal_id, e)
-      stored = hit[:start].between?(after || hit[:start], before || hit[:start])
-      stored ? [hit] : []
+      stored = at_stored_date(hit, cal_id, series)
+      overlaps = (after.nil? || hit[:start] >= after || hit[:start] + lasting(hit) > after) &&
+                 (before.nil? || hit[:start] <= before)
+      overlaps && !stored[:gone] ? [stored] : []
+    end
+
+    # A series' event at the occurrence that would start at +original+ if it weren't
+    # edited.
+    #
+    # @param original [Time]
+    # @param events [Array<Hash>] every row of one UID, with its +:row+ (see {#read}).
+    # @param series [Array(Hash, Hash)] from {#series_data}.
+    # @return [Hash, nil] +nil+ when the series no longer has it.
+    def occurrence_at(original, events, series)
+      masters, edited = events.partition { |event| event[:row][7].nil? }
+      found = edited.find { |event| to_time(event[:row][7]) == original }
+      return found.merge(recurring: true) if found
+
+      master = masters.first
+      return unless master && master[:start]
+
+      begin
+        rec = recurrence(master, master[:cal_id], series)
+        start = rec.starts(after: original, before: original).first
+        start && starting_at(master, start, rec)
+      rescue Recurrence::Unexpandable => e
+        log_unexpandable(master[:cal_id], e)
+        at_stored_date(master, master[:cal_id], series) if master[:start] == original
+      end
+    end
+
+    # @param hit [Hash] the hit of a master that {Recurrence} won't expand.
+    # @param cal_id [String]
+    # @param series [Array(Hash, Hash)] from {#series_data}.
+    # @return [Hash] it at its one stored date; marked +gone+ when that date was
+    #   edited, as then it has a row of its own.
+    def at_stored_date(hit, cal_id, series)
+      edited = series.last[[cal_id, hit[:uid]]]&.include?(hit[:start].to_i)
+      edited ? hit.merge(gone: true) : hit.merge(id: id_of(cal_id, hit[:uid], hit[:start]))
     end
 
     # A master's hit dated at the series' current occurrence: the first on
@@ -465,12 +538,11 @@ module ThunderbirdDesktop
       today = frame(hit, today)
       rec = recurrence(hit, cal_id, series)
       start = rec.starts(after: today, before: nil).first || rec.starts(after: nil, before: today - 1).last
-      return starting_at(hit, start) if start
-
-      rec.starts(after: hit[:start], before: hit[:start]).empty? ? hit.merge(gone: true) : hit
+      start ||= rec.starts(after: hit[:start], before: hit[:start]).first
+      start ? starting_at(hit, start, rec) : hit.merge(gone: true)
     rescue Recurrence::Unexpandable => e
       log_unexpandable(cal_id, e)
-      hit
+      at_stored_date(hit, cal_id, series)
     end
 
     # @param hits [Array<Hash>] dated hits of one series.
@@ -502,13 +574,25 @@ module ThunderbirdDesktop
       Recurrence.new(start: hit[:start], tz: hit[:start_tz], lines: lines || [], overridden: overridden || Set.new)
     end
 
-    # @param hit [Hash]
+    # @param hit [Hash] a master's.
     # @param start [Time]
-    # @return [Hash] +hit+ moved to +start+, keeping its duration.
-    def starting_at(hit, start)
-      duration = hit[:finish] - hit[:start] if hit[:finish]
-      hit.merge(start: start, finish: duration && (start + duration))
+    # @param rec [Recurrence] its series.
+    # @return [Hash] its occurrence at +start+: with that one's id and end.
+    def starting_at(hit, start, rec)
+      finish = rec.finish(start, lasting(hit)) if hit[:finish]
+      hit.merge(id: id_of(hit[:cal_id], hit[:uid], start), start:, finish:)
     end
+
+    # @param hit [Hash] a dated hit.
+    # @return [Numeric] seconds; 0 without an end.
+    def lasting(hit) = hit[:finish] ? hit[:finish] - hit[:start] : 0
+
+    # @param cal_id [String]
+    # @param uid [String]
+    # @param original [Time, nil] when an occurrence starts unless edited, so that
+    #   its id stays the same when it is; +nil+ for a single event, or a whole series.
+    # @return [String] {Hit#id}, which {ID} reads.
+    def id_of(cal_id, uid, original = nil) = "#{cal_id}#{"@#{original.to_i}" if original}/#{uid}"
 
     # +time+'s local wall clock labelled UTC, the frame an all-day event is
     # stored in:
@@ -627,15 +711,19 @@ module ThunderbirdDesktop
 
     # @param row [Array] +[id, title, start_us, end_us, start_tz, end_tz, flags,
     #   recurrence_id, cal_id]+
-    # @return [Hash{Symbol => Object}] {Hit}'s fields but the location, with the
-    #   +:cal_id+ and +:uid+ its id is made of. A hash, as the ranking hangs keys
-    #   of its own on it.
+    # @return [Hash{Symbol => Object}] {Hit}'s fields but the location and the
+    #   calendar's name, with the +:cal_id+ and +:uid+ its id is made of. A hash, as
+    #   the ranking hangs keys of its own on it.
     def build_event(row)
-      uid, title, start_us, end_us, start_tz, finish_tz, flags, _, cal_id = row
+      uid, title, start_us, end_us, start_tz, finish_tz, flags, recurrence_id, cal_id = row
+      start = to_time(start_us)
+      finish = to_time(end_us)
+      all_day = (flags.to_i & ALL_DAY_FLAG) != 0
+      # Some programs write a one-day event's end as its start, and Thunderbird stores that.
+      finish = [finish, start + DAY].compact.max if all_day && start
       {
-        id: "#{cal_id}/#{uid}", cal_id:, uid:, title:,
-        start: to_time(start_us), finish: to_time(end_us), start_tz:, finish_tz:,
-        all_day: (flags.to_i & ALL_DAY_FLAG) != 0,
+        id: id_of(cal_id, uid, to_time(recurrence_id)), cal_id:, uid:, title:,
+        start:, finish:, start_tz:, finish_tz:, all_day:,
         recurring: (flags.to_i & RECURRENCE_FLAG) != 0
       }
     end

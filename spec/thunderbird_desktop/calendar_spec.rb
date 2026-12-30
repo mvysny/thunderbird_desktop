@@ -15,13 +15,13 @@ describe ThunderbirdDesktop::Calendar do
   def id_of(uid) = "#{ThunderbirdDesktop::Testing::FakeProfile::CALENDAR}/#{uid}"
 
   # @return [String] the UID in a hit's id.
-  def bare(hit) = hit.id.delete_prefix(id_of(''))
+  def bare(hit) = hit.id.sub(%r{\Afake-calendar(@\d+)?/}, '')
 
   # Yields a FakeProfile to put events in, and the calendar over it.
   def with_fake
     Dir.mktmpdir do |dir|
       fake = ThunderbirdDesktop::Testing::FakeProfile.new(File.join(dir, 'profile'))
-      cal = Calendar.new(calendar_dbs: fake.profile.calendar_dbs, cache_dir: File.join(dir, 'cache'))
+      cal = Calendar.new(profile: fake.profile, cache_dir: File.join(dir, 'cache'))
       yield fake, cal
     ensure
       cal&.close
@@ -78,10 +78,7 @@ describe ThunderbirdDesktop::Calendar do
 
   it 'counts cached events' do
     with_calendar { |cal| assert_equal 4, cal.event_count }
-    Dir.mktmpdir do |dir|
-      empty = Calendar.new(calendar_dbs: [], cache_dir: dir)
-      assert_equal 0, empty.event_count
-    end
+    with_fake { |_, cal| assert_equal 0, cal.event_count }
   end
 
   it 'searches by title, description and location' do
@@ -171,7 +168,7 @@ describe ThunderbirdDesktop::Calendar do
     with_fake do |fake, cal|
       id = fake.event(title: 'Standup', start: Time.utc(2026, 1, 5, 9), repeats: 'FREQ=DAILY;COUNT=5')
       pages = [3, 5].map { |limit| cal.search(after: Time.utc(2026), limit:) }
-      assert_equal([[[id] * 3, true], [[id] * 5, false]], pages.map { [_1.hits.map(&:id), _1.more?] })
+      assert_equal([[[id] * 3, true], [[id] * 5, false]], pages.map { [_1.hits.map { |h| id_of(bare(h)) }, _1.more?] })
     end
   end
 
@@ -375,6 +372,99 @@ describe ThunderbirdDesktop::Calendar do
     end
   end
 
+  it 'finds what is already under way when the range begins, but not what ends as it does' do
+    monday = Time.utc(2027, 1, 18)
+    hour = 3600
+    with_fake do |fake, cal|
+      fake.event(id: 'train', title: 'Night train', start: monday - (2 * hour), finish: monday + (7 * hour))
+      fake.event(id: 'party', title: 'Party', start: monday - (3 * hour), finish: monday)
+      insert_event(fake, 'instant', 'Reminder', monday, monday)
+      insert_event(fake, 'endless', 'No end', monday, nil)
+      # Nights 22:00 to 06:00, of which Sunday's was moved into Monday.
+      fake.event(id: 'shift', title: 'Shift', start: monday - (74 * hour), finish: monday - (66 * hour),
+                 repeats: 'FREQ=DAILY')
+      insert_event(fake, 'shift', 'Shift', monday - hour, monday + hour, recurrence_id: monday - (2 * hour))
+      # It isn't expanded, so its one stored row counts.
+      fake.event(id: 'pinger', title: 'Pinger', start: monday - hour, finish: monday + hour, repeats: 'FREQ=HOURLY')
+      found = ->(range) { cal.search(limit: 20, **range).hits.map { |h| [bare(h), (h.start - monday) / hour] }.sort }
+      day = [['endless', 0.0], ['instant', 0.0], ['pinger', -1.0], ['shift', -1.0], ['shift', 22.0], ['train', -2.0]]
+      assert_equal day, found[{ after: monday, before: monday + (24 * hour) - 1 }]
+      assert_equal [['shift', 22.0]], found[{ after: monday + (28 * hour), before: monday + (29 * hour) }]
+      assert_empty found[{ after: monday + (30 * hour), before: monday + (31 * hour) }]
+    end
+  end
+
+  it 'finds a whole-day event on each of its days and no other, even west of UTC' do
+    old_tz = ENV['TZ']
+    ENV['TZ'] = 'Pacific/Pago_Pago'
+    with_fake do |fake, cal|
+      fake.event(id: 'vacation', title: 'Vacation', start: Time.local(2027, 1, 18), finish: Time.local(2027, 1, 20),
+                 all_day: true)
+      # Weekends, from Saturday 2 January.
+      fake.event(id: 'cabin', title: 'Cabin', start: Time.local(2027, 1, 2), finish: Time.local(2027, 1, 3),
+                 all_day: true, repeats: 'FREQ=WEEKLY')
+      days = lambda do |title|
+        (15..25).select do |day|
+          cal.search(query: title, limit: 5, after: Time.local(2027, 1, day),
+                     before: Time.local(2027, 1, day, 23, 59, 59)).hits.any?
+        end
+      end
+      assert_equal [18, 19, 20], days['vacation']
+      assert_equal [16, 17, 23, 24], days['cabin']
+    end
+  ensure
+    ENV['TZ'] = old_tz
+  end
+
+  it 'takes a whole-day event without an end, or that ends as it starts, for one day' do
+    day = Time.utc(2027, 1, 18)
+    with_fake do |fake, cal|
+      insert_event(fake, 'null', 'Birthday', day, nil, tz: 'floating', flags: 8)
+      insert_event(fake, 'same', 'Birthday', day, day, tz: 'floating', flags: 8)
+      # A series of them, a week earlier; and a timed one without a length, which stays an instant.
+      insert_event(fake, 'weekly', 'Birthday', day - (7 * 86_400), day - (7 * 86_400), tz: 'floating', flags: 24)
+      insert(fake, 'cal_recurrence', item_id: 'weekly', icalString: 'RRULE:FREQ=WEEKLY')
+      insert_event(fake, 'instant', 'Reminder', Time.local(2027, 1, 18), Time.local(2027, 1, 18))
+      found = lambda do |mday|
+        cal.search(limit: 9, after: Time.local(2027, 1, mday, 12), before: Time.local(2027, 1, mday, 13)).hits
+      end
+      assert_equal(%w[null same weekly], found[18].map { bare(_1) }.sort)
+      assert_equal([day + 86_400], found[18].map(&:finish).uniq)
+      assert_equal([day + 86_400], found[18].map { cal.read(_1.id).finish }.uniq)
+      assert_empty found[17]
+      assert_empty found[19]
+    end
+  end
+
+  it 'ends an overnight occurrence by the clock on the wall, also when the clocks change that night' do
+    with_fake do |fake, cal|
+      # 22:00 to 06:00 in Helsinki, which is 04:00 UTC in winter and 03:00 in summer.
+      fake.event(id: 'shift', title: 'Shift', start: Time.utc(2027, 1, 4, 20), finish: Time.utc(2027, 1, 5, 4),
+                 tz: 'Europe/Helsinki', repeats: 'FREQ=DAILY')
+      found = lambda do |*from|
+        after = Time.utc(*from)
+        cal.search(limit: 9, after:, before: after + 900).hits.map { |h| [h.start, h.finish, cal.read(h.id).finish] }
+      end
+      # The night of nine hours.
+      long = Time.utc(2027, 10, 31, 4)
+      assert_equal [[Time.utc(2027, 10, 30, 19), long, long]], found[2027, 10, 31, 3, 15]
+      assert_empty found[2027, 10, 31, 4]
+      # The night of seven.
+      short = Time.utc(2027, 3, 28, 3)
+      assert_equal [[Time.utc(2027, 3, 27, 20), short, short]], found[2027, 3, 28, 2, 30]
+      assert_empty found[2027, 3, 28, 3, 0]
+      assert_empty found[2027, 3, 28, 3, 30]
+    end
+  end
+
+  it 'lists a long series for two years from an after, whatever its length' do
+    with_fake do |fake, cal|
+      start = Time.utc(2020, 1, 1)
+      fake.event(id: 'era', title: 'Era', start:, finish: Time.utc(2025, 1, 1), repeats: 'FREQ=YEARLY')
+      assert_equal((2022..2028).to_a, cal.search(after: Time.utc(2026, 6, 1), limit: 50).hits.map { _1.start.year })
+    end
+  end
+
   it 'returns same-day events given an inclusive whole-day window' do
     with_calendar do |cal|
       # "tomorrow's meetings" shape: after == before == the day. The
@@ -461,10 +551,106 @@ describe ThunderbirdDesktop::Calendar do
       insert(fake, 'cal_recurrence', item_id: 'u/1', icalString: 'RRULE:FREQ=WEEKLY', cal_id: 'other')
       [{ after: ten, before: ten + 86_400 }, { now: ten }].each do |range|
         hits = cal.search(query: 'plan', limit: 5, **range).hits.sort_by(&:id)
-        assert_equal [id_of('u/1'), 'other/u/1'], hits.map(&:id)
+        assert_equal [id_of('u/1'), "other@#{(ten + 14_400).to_i}/u/1"], hits.map(&:id)
         assert_equal([['Old plan', ten, false], ['New plan', ten + 14_400, true]],
                      hits.map { cal.read(_1.id, now: ten) }.map { [_1.title, _1.start, _1.recurring] })
       end
+    end
+  end
+
+  it 'reads the occurrence that was found, wherever the series is now' do
+    first = Time.utc(2027, 1, 6, 10) # a Wednesday
+    week = 7 * 86_400
+    now = first + 3600
+    with_fake do |fake, cal|
+      fake.event(id: 'sync', title: 'Sync', start: first, location: 'Room 1', repeats: 'FREQ=WEEKLY')
+      insert_event(fake, 'sync', 'Sync', first + week + 3600, recurrence_id: first + week)
+      insert(fake, 'cal_properties', item_id: 'sync', key: 'LOCATION', value: 'Room 2', recurrence_id: first + week)
+      hits = cal.search(query: 'sync', after: first, before: first + (3 * week), limit: 9).hits
+      assert_equal 4, hits.map(&:id).uniq.size
+      hits += cal.search(query: 'sync', limit: 1, now:).hits
+      hits.each do |hit|
+        event = cal.read(hit.id, now:)
+        assert_equal(hit.to_h, event.to_h.slice(*hit.to_h.keys))
+      end
+      assert_equal ['Room 2', first + week + 3600], [hits[1].location, hits[1].start]
+
+      # Moved after it was found, it is still the same occurrence; deleted, it is gone.
+      third, fourth = hits[2, 2].map(&:id)
+      insert_event(fake, 'sync', 'Sync moved', first + (2 * week) + 7200, recurrence_id: first + (2 * week))
+      insert(fake, 'cal_recurrence', item_id: 'sync', icalString: 'EXDATE:20270127T100000Z')
+      assert_equal ['Sync moved', first + (2 * week) + 7200, third],
+                   [cal.read(third, now:).title, cal.read(third, now:).start, cal.read(third, now:).id]
+      assert_nil cal.read(fourth, now:)
+      assert_nil cal.read(fourth.sub(/@\d+/, '@1'), now:)
+    end
+  end
+
+  it "reads the one stored occurrence of a series it can't expand" do
+    start = Time.utc(2027, 1, 6, 10)
+    range = { after: start - 86_400, before: start + 86_400 }
+    with_fake do |fake, cal|
+      fake.event(id: 'ping', title: 'Ping', start:, repeats: 'FREQ=HOURLY')
+      # Later than the stored one, so the current one for a program that asks between them.
+      insert_event(fake, 'ping', 'Ping moved', start + 7200, recurrence_id: start + 3600)
+      hits = cal.search(limit: 5, **range).hits
+      assert_equal(['Ping', 'Ping moved'], hits.map { cal.read(_1.id, now: start + 86_400).title })
+      assert_nil cal.read(hits.first.id.sub(/@\d+/, "@#{start.to_i + 60}"))
+      # Edited, the stored one is no longer an occurrence of its own.
+      insert_event(fake, 'ping', 'First moved', start + 60, recurrence_id: start)
+      assert_equal(['First moved', 'Ping moved'], cal.search(limit: 5, **range).hits.map(&:title))
+    end
+  end
+
+  it "takes an event's UID for no more than that" do
+    with_fake do |fake, cal|
+      start = Time.utc(2027, 1, 6, 10)
+      ["a@#{start.to_i}/b", "@#{start.to_i}/b", "b@#{start.to_i}", "line\nbreak/"].each do |uid|
+        id = fake.event(title: "UID #{uid}", start:, id: uid)
+        assert_equal ["UID #{uid}", id], [cal.read(id).title, cal.read(id).id]
+      end
+      assert_nil cal.read('')
+    end
+  end
+
+  it "names each hit's calendar, and the calendars that weren't searched" do
+    ten = Time.utc(2027, 1, 5, 10)
+    with_fake do |fake, cal|
+      # As Thunderbird writes them.
+      File.write(fake.profile.prefs_path, <<~JS, mode: 'a')
+        user_pref("calendar.list.sortOrder", "fake-calendar cached plain");
+        user_pref("calendar.registry.cached.cache.enabled", true);
+        user_pref("calendar.registry.cached.name", "Töissä");
+        user_pref("calendar.registry.cached.type", "caldav");
+        user_pref("calendar.registry.plain.cache.enabled", false);
+        user_pref("calendar.registry.plain.name", "Family \\"us\\"");
+        user_pref("calendar.registry.plain.type", "caldav");
+        user_pref("calendar.registry.plain.uri", "https://dav.example.com/us/");
+        user_pref("calendar.registry.addon.name", "Always cached by its add-on");
+        user_pref("calendar.registry.addon.type", "ext-calendar");
+        user_pref("calendar.registry.off.name", "Switched off");
+        user_pref("calendar.registry.off.type", "ics");
+        user_pref("calendar.registry.off.disabled", true);
+        user_pref("calendar.registry.failed.name", "Switched off by Thunderbird");
+        user_pref("calendar.registry.failed.type", "caldav");
+        user_pref("calendar.registry.failed.disabled", "true");
+        user_pref("calendar.registry.nameless.type", "ics");
+        user_pref("calendar.registry.nameless.uri", "https://example.com/a.ics");
+        user_pref("calendar.registry.leftover.refreshInterval", "30");
+        user_pref("calendar.registry.typeless.uri", "https://example.com/b.ics");
+        user_pref("calendar.registry.nowhere.type", "caldav");
+        user_pref("calendar.registry.nowhere.uri", "");
+      JS
+      fake.event(id: 'a', title: 'A', start: ten)
+      %w[cached addon removed].each_with_index { |cal_id, i| insert_event(fake, cal_id, 'B', ten + 1 + i, cal_id:) }
+      page = cal.search(after: ten, limit: 9)
+      names = ['Home', 'Töissä', 'Always cached by its add-on', nil]
+      assert_equal [names, ['Family "us"', 'nameless']], [page.hits.map(&:calendar), page.unsearched_calendars]
+      assert_equal(names, page.hits.map { cal.read(_1.id).calendar })
+      assert_equal ['Family "us"', 'nameless'], cal.search(query: 'nothing', limit: 9).unsearched_calendars
+      File.delete(fake.profile.prefs_path)
+      page = cal.search(limit: 9)
+      assert_equal [[nil] * 4, []], [page.hits.map(&:calendar), page.unsearched_calendars]
     end
   end
 

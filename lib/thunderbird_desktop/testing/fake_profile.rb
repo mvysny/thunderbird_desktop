@@ -80,8 +80,11 @@ module ThunderbirdDesktop
         CREATE TABLE cal_recurrence(cal_id TEXT, item_id TEXT, icalString TEXT);
       SQL
 
-      # @return [String] the one calendar's id.
+      # @return [String] the id of the calendar that {#event} adds to.
       CALENDAR = 'fake-calendar'
+
+      # @return [String] its name, which a new profile's one has in English.
+      CALENDAR_NAME = 'Home'
 
       # @return [Profile] what {ThunderbirdDesktop.open} and {Drafts} take.
       attr_reader :profile
@@ -104,6 +107,7 @@ module ThunderbirdDesktop
         @searched = {}
         @mails = 0
         @events = 0
+        @unsearched = 0
         FileUtils.mkdir_p(@profile.calendar_dir)
         write_settings
         on(@profile.gloda_path) { |db| db.execute_batch(GLODA_SCHEMA) }
@@ -218,6 +222,20 @@ module ThunderbirdDesktop
         "#{CALENDAR}/#{id}"
       end
 
+      # Adds a network calendar without Offline Support. Thunderbird keeps the events
+      # of such a one in memory, so a search only names it:
+      #
+      #   fake.unsearched_calendar('Family')
+      #   reader.calendar.search(limit: 5).unsearched_calendars  # => ["Family"]
+      #
+      # @param name [String]
+      # @return [void]
+      def unsearched_calendar(name)
+        id = "unsearched-calendar-#{@unsearched += 1}"
+        append_prefs("calendar.registry.#{id}.name" => name, "calendar.registry.#{id}.type" => 'caldav',
+                     "calendar.registry.#{id}.uri" => "https://dav.example.com/#{id}/")
+      end
+
       private
 
       # Opened anew for each write: an open connection could hold a lock that the
@@ -245,10 +263,19 @@ module ThunderbirdDesktop
                   'mail.identity.id1.fcc_folder' => folder_uri('Sent'),
                   'mail.server.server1.type' => 'imap', 'mail.server.server1.hostname' => HOST,
                   'mail.server.server1.userName' => ADDRESS, 'mail.server.server1.name' => ADDRESS,
-                  'mail.server.server1.directory-rel' => "[ProfD]ImapMail/#{HOST}" }
-        lines = prefs.map { |name, value| "user_pref(#{JSON.generate(name)}, #{JSON.generate(value)});\n" }
-        File.write(@profile.prefs_path, lines.join)
+                  'mail.server.server1.directory-rel' => "[ProfD]ImapMail/#{HOST}",
+                  "calendar.registry.#{CALENDAR}.name" => CALENDAR_NAME,
+                  "calendar.registry.#{CALENDAR}.type" => 'storage',
+                  "calendar.registry.#{CALENDAR}.uri" => 'moz-storage-calendar://' }
+        append_prefs(prefs)
         File.write(File.join(@profile.dir, 'compatibility.ini'), "[Compatibility]\nLastVersion=162.0_0/0\n")
+      end
+
+      # @param prefs [Hash{String => Object}]
+      # @return [void]
+      def append_prefs(prefs)
+        lines = prefs.map { |name, value| "user_pref(#{JSON.generate(name)}, #{JSON.generate(value)});\n" }
+        File.write(@profile.prefs_path, lines.join, mode: 'a')
       end
 
       # @param name [String]
