@@ -395,6 +395,40 @@ describe ThunderbirdDesktop::Calendar do
     end
   end
 
+  it "logs a series it can't expand without a word of what the organizer wrote" do
+    hostile = "Call Mira on 555\e[2J"
+    previous = ThunderbirdDesktop.logger
+    with_calendar do |cal, dir|
+      series = { 'zone' => [hostile, nil], 'freq' => ['UTC', "RRULE:FREQ=#{hostile}"],
+                 'count' => ['UTC', "RRULE:FREQ=DAILY;COUNT=5000 #{hostile}"],
+                 'rule' => ['UTC', "RRULE:FREQ=DAILY;BYDAY=#{hostile}"],
+                 'until' => ['UTC', "RRULE:FREQ=DAILY;UNTIL=#{hostile}"],
+                 'date' => ['UTC', "EXDATE:#{hostile}"], 'line' => ['UTC', "#{hostile}:x"] }
+      SQLite3::Database.new(File.join(dir, 'cache.sqlite')) do |db|
+        series.each do |name, (tz, line)|
+          uid = "#{name} #{hostile}"
+          db.execute('INSERT INTO cal_events VALUES (?,?,?,?,?,?,?,?,?,?)',
+                     ['c1', uid, 'Trap', E4.to_i * 1_000_000, E4.to_i * 1_000_000, tz, tz, 278, 'CONFIRMED', nil])
+          db.execute('INSERT INTO cal_recurrence VALUES (?,?,?)', [uid, 'c1', line]) if line
+        end
+      end
+      ThunderbirdDesktop.logger = Logger.new(log = StringIO.new)
+      warnings = -> { log.string.scan(/not expanding a recurring event in calendar c1: (.*)/).flatten.sort }
+      expected = ['COUNT over 1000', 'FREQ is none of DAILY, WEEKLY, MONTHLY, YEARLY',
+                  'a line other than RRULE, EXDATE and RDATE', 'unknown time zone', 'unreadable RRULE',
+                  'unreadable date', 'unreadable date']
+      # With a range every occurrence is worked out, without one the current one: two places that log.
+      assert_equal series.size, cal.search(query: 'trap', limit: 50, after: E4 - 1, before: E4 + 1).size
+      assert_equal expected, warnings.call
+      log.truncate(0)
+      cal.search(query: 'trap', limit: 50)
+      assert_equal expected, warnings.call
+      refute_match(/mira|555|\e/i, log.string)
+    end
+  ensure
+    ThunderbirdDesktop.logger = previous
+  end
+
   it 'dates a recurring series at its current occurrence, not its first' do
     Dir.mktmpdir do |dir|
       path = File.join(dir, 'cache.sqlite')
