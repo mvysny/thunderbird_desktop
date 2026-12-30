@@ -119,8 +119,8 @@ module ThunderbirdDesktop
       # Exchange's Trash has the name the server gave it, so there is none to assume.
       exchange = %w[ews graph].include?(server['type'])
       trash = exchange ? server['trash_folder_path'] : server['trash_folder_name'] || 'Trash'
-      # Decoded, as an IMAP folder's URI says K&APQBYQ- where the pref says Kôš.
-      MailFolder.path_of(folder_uri) == trash
+      # An IMAP folder's URI says K&APQBYQ- where the pref says Kôš, or in Thunderbird 153.7 K&APQBYQ- too.
+      [MailFolder.path_of(folder_uri), MailFolder.raw_path(folder_uri)].include?(trash)
     end
 
     # Whether the user's own mail is filed in this folder once sent.

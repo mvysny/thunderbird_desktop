@@ -134,7 +134,10 @@ So search only when the file exists *and* the setting isn't known to be off
   still at `-1`, matching Gloda's row to the
   account's `trash_folder_name` in `prefs.js`. Thunderbird writes that itself, for the folder the IMAP server
   marks `\Trash`, and in Unicode: `Kôš`, where the folder's URI has IMAP's `K&APQBYQ-`; a nested one is
-  `[Gmail]/Bin` (162.0-1.fc45, dovecot, 2026-12-30). In such a folder Gloda still skips a message whose `junkscore`
+  `[Gmail]/Bin` (162.0-1.fc45, dovecot, 2026-12-30). ESR 153.7.0 (Debian testing) leaves the pref unset at the
+  first folder discovery, so nothing tells that `Kôš` is the Trash, and at the second writes it in IMAP's
+  encoding, `K&APQBYQ-`; 153.9.0 (Debian sid) writes `Kôš` at the first (testbed, 2026-12-30; 153.8 not
+  tried). In such a folder Gloda still skips a message whose `junkscore`
   is 100, so including a spam folder finds little, and it is where hostile mail collects. Nothing in
   `folderLocations` says which folder that is (`getDefaultIndexingPriority` goes by a folder flag).
 - **Two rows with one `folderURI`: the newer one counts.** A rename can leave them, and Thunderbird
