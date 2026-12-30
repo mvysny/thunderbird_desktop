@@ -20,7 +20,7 @@ describe ThunderbirdDesktop::Drafts do
 
   it 'opens a mail, a reply and an event' do
     profile = profile_with_account
-    drafts = described_class.new(profile:, outbox: 'my-app-outbox')
+    drafts = described_class.new(profile:, outbox: 'my-app-outbox', launcher:)
 
     drafts.mail(to: ['a@x.example'], bcc: ['b@x.example'], subject: 'Hi & bye', body: "One\nTwo")
     mail = wait_for('mail') { compose_window(profile, 'Hi & bye') }

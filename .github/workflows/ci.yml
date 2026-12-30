@@ -71,3 +71,25 @@ jobs:
           ruby-version: '3.4'
           bundler-cache: true
       - run: bundle exec rake live
+
+  # Flathub's, as Mozilla builds it: the latest and the latest ESR. Straight on the runner,
+  # which is a VM, so that no container is in the way of Flatpak's own sandbox.
+  flatpak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [org.mozilla.thunderbird, org.mozilla.thunderbird_esr]
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends flatpak dovecot-imapd
+      - run: flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - run: flatpak install --user -y --noninteractive --no-related flathub ${{ matrix.app }}
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - run: bundle exec rake live
+        env:
+          THUNDERBIRD_FLATPAK: ${{ matrix.app }}

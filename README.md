@@ -62,6 +62,7 @@ More, each fact with the version it was seen on: [`design/thunderbird.md`](desig
 |---|---|---|---|
 | 162.0 | Fedora 45's | a first start: the launch, the profile, the search setting, an empty index; opening a mail, a reply and an event; mail from an IMAP account: search, read, an attachment | on every push |
 | 162.0, 153.9.0 ESR, 163.0 beta | Ubuntu's snap | the same, but for the mail from an IMAP account | on every push |
+| 162.0, 153.9.0 ESR | Flathub's Flatpak, which the gem doesn't find or start by itself yet | the same as Fedora's | on every push |
 
 Older versions, calendars, a bigger mailbox and any mailbox on the snap were tested in pikuri by hand, 152 to 162;
 [`version-matrix.md`](design/ideas/version-matrix.md) is to replace that.

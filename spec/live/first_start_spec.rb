@@ -9,11 +9,18 @@ require_relative 'live_helper'
 describe 'a first start of the installed Thunderbird' do
   include LiveThunderbird
 
+  # @return [Symbol] what a new profile's search setting is.
+  def search_default
+    # On, but its program's folder has another path outside of the sandbox.
+    return :unknown if LiveThunderbird::FLATPAK
+
+    # Fedora ships the search off, and says so only in the program's folder.
+    File.file?('/usr/lib64/thunderbird/defaults/pref/all-redhat.js') ? :off : :on
+  end
+
   it 'gives a profile this gem finds and can read' do
     profile = first_start
-    # Fedora ships the search off, and says so only in the program's folder.
-    fedora = File.file?('/usr/lib64/thunderbird/defaults/pref/all-redhat.js')
-    assert_equal(fedora ? :off : :on, profile.gloda_setting)
+    assert_equal search_default, profile.gloda_setting
     refute profile.mail_account?
 
     reader = ThunderbirdDesktop.open(profile:, cache_dir:)

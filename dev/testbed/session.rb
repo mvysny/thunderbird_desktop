@@ -12,15 +12,20 @@ class Testbed
   class Session
     # @param home [String]
     # @param profile_dir [String]
+    # @param options [Hash{Symbol => Object}] see {#initialize}.
     # @return [Session]
     # @raise [RuntimeError] when Thunderbird doesn't come up.
-    def self.start(home:, profile_dir:) = new(home:, profile_dir:).tap(&:start)
+    def self.start(home:, profile_dir:, **options) = new(home:, profile_dir:, **options).tap(&:start)
 
     # @param home [String]
     # @param profile_dir [String]
-    def initialize(home:, profile_dir:)
+    # @param command [Array<String>] what starts Thunderbird.
+    # @param env [Hash{String => String}] what the command needs in its environment.
+    def initialize(home:, profile_dir:, command: ['thunderbird'], env: {})
       @home = home
       @profile_dir = profile_dir
+      @command = command
+      @env = env
     end
 
     # @return [void]
@@ -28,9 +33,9 @@ class Testbed
       env = { 'HOME' => @home, 'XDG_CONFIG_HOME' => "#{@home}/.config", 'XDG_CACHE_HOME' => "#{@home}/.cache",
               'XDG_DATA_HOME' => "#{@home}/.local/share", 'MOZ_CRASHREPORTER_DISABLE' => '1',
               # Without it a script gets no more than a web page may.
-              'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS' => '1' }
+              'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS' => '1', **@env }
       # A process group of its own, so that #stop reaches its child processes.
-      @pid = Process.spawn(env, 'thunderbird', '--headless', '--no-remote', '--marionette', '-profile', @profile_dir,
+      @pid = Process.spawn(env, *@command, '--headless', '--no-remote', '--marionette', '-profile', @profile_dir,
                            pgroup: true, in: File::NULL, out: log, err: %i[child out])
       @port = wait_for_port
     rescue StandardError
@@ -50,20 +55,18 @@ class Testbed
       marionette&.close
     end
 
-    # Returns once it is gone. It doesn't get to tidy up, and nothing reads the
-    # profile afterwards.
+    # Returns once all its processes are gone. It doesn't get to tidy up, and
+    # nothing reads the profile afterwards.
     #
     # @return [void]
     def stop
       return unless @pid
 
       Process.kill('TERM', -@pid)
-      200.times do
-        return if exited?
-
-        sleep 0.05
-      end
+      200.times { running? ? sleep(0.05) : break }
+      # Reaped only at the end: until then the group exists, and its number can't be reused.
       Process.kill('KILL', -@pid)
+      sleep 0.05 while running?
       Process.wait(@pid)
     ensure
       @pid = nil
@@ -73,6 +76,20 @@ class Testbed
 
     # @return [String]
     def log = File.join(@home, 'thunderbird.log')
+
+    # Whether any process of the group is, as a Flatpak's first one exits before
+    # Thunderbird does. Zombies don't count: in a container nothing may reap them.
+    #
+    # @return [Boolean]
+    def running?
+      Dir.glob('/proc/[0-9]*/stat').any? do |file|
+        # "42 (name, may have spaces) S <parent> <group> …"
+        state, _parent, group = File.read(file).rpartition(')').last.split
+        group.to_i == @pid && !%w[Z X].include?(state)
+      rescue Errno::ENOENT, Errno::ESRCH
+        false # It exited meanwhile.
+      end
+    end
 
     # @return [Boolean]
     def exited? = !Process.wait(@pid, Process::WNOHANG).nil?

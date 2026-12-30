@@ -4,7 +4,7 @@ Facts about Thunderbird, not about this gem, each with the version and date it w
 real, populated Thunderbird to find, and span several classes; why one class is shaped as it is, is in
 its doc comment. "Testbed" is a demo profile that a real Thunderbird built, for now in
 [pikuri](https://github.com/mvysny/pikuri)'s `pikuri-thunderbird/dev/testbed/`, as are the `dev/` paths
-below, except `dev/testbed/js/sync.js`, which is here; a `pikuri:D_…` is an entry of its `design/decisions.md`. Thunderbird's Flatpak isn't covered yet.
+below, except `dev/testbed/js/sync.js`, which is here; a `pikuri:D_…` is an entry of its `design/decisions.md`.
 
 A new fact goes here with its version, its package and its date.
 
@@ -34,7 +34,14 @@ attachments are still checked only on that one install.
 - Roots: **snap** `~/snap/thunderbird/common/.thunderbird/`, **snap_xdg**
   `~/snap/thunderbird/current/.config/thunderbird/`, **apt** (any
   distro's package) `~/.thunderbird/`, **xdg** `$XDG_CONFIG_HOME/thunderbird/`.
-  Flatpak (`~/.var/app/org.mozilla.Thunderbird/…`) is out of scope.
+  Flatpak: the next entry.
+- **Flathub's Flatpak keeps its profile in `~/.var/app/<id>/.thunderbird/`**, both the 162.0
+  (`org.mozilla.thunderbird`) and the 153.9.0 ESR (`org.mozilla.thunderbird_esr`): the app asks Flatpak to
+  keep its `~/.thunderbird` there (`persistent=.thunderbird`), and that folder, existing from the start, wins
+  over the xdg root here too. `profiles.ini` has an `[Install…]` section, and the profile in use is
+  `default-release`, in the ESR `default-esr`. Unlike the snap, Flatpak follows the caller's `HOME`; an app
+  installed with `--user` is then found only with `FLATPAK_USER_DIR` set (first starts, headless, Flatpak
+  1.16.6 on Ubuntu 26.04, 2026-12-30).
 - **`~/.thunderbird` wins whenever it exists**, even empty, even beside a
   profile already in the xdg root; only without it does 162.0 use the xdg root.
   It follows an absolute `XDG_CONFIG_HOME` and takes `~/.config` for a relative
@@ -81,7 +88,9 @@ changed. Fedora's build then loads `/etc/thunderbird/pref/*.js` and, last,
 `/etc/thunderbird/defaults/pref/*.js` (marker files read back over Marionette, 162.0-1.fc45,
 2026-12-30), each folder in reverse alphabetical order (`pref_LoadPrefsInDir` in Mozilla's
 `Preferences.cpp`). A sandboxed host can't read the program's
-folder, and there a silent `prefs.js` leaves the setting unknown. In Mozilla's build, switching it off writes
+folder, and there a silent `prefs.js` leaves the setting unknown. So does Thunderbird's own Flatpak: its
+`LastPlatformDir` is `/app/lib/thunderbird`, a path inside the sandbox; that folder changes no default, so its
+search is on (162.0 and 153.9.0, 2026-12-30). In Mozilla's build, switching it off writes
 `user_pref("mailnews.database.global.indexer.enabled", false);` to `prefs.js`
 and stops the indexer, and **the file stays, frozen**: Gloda deletes it only
 when it's corrupt or its schema changes (testbed, Thunderbird 160, 2026-11-21).
@@ -419,6 +428,10 @@ read it, but a draft must be staged where the
 confined TB reads (snap-owned area, or a non-hidden `$HOME` dir); the two dirs
 can't be shared on snap. Re-checked on 162.0 (2026-12-30): an `.eml` in
 `~/.cache` opens no compose window at all, and one in the snap-owned area does.
+
+**The Flatpak** sees `~/Downloads`, `~/.gnupg` and its own `~/.var/app/<id>/`, at the same path as outside, and
+no other part of the home. An `.eml` and an `.ics` in a folder of its profile open, as does a `mailto:`
+(162.0 and 153.9.0, 2026-12-30).
 
 ## Hand-off mechanics: opening a draft
 
