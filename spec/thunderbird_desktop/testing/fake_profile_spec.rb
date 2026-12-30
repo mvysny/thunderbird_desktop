@@ -202,6 +202,9 @@ describe ThunderbirdDesktop::Testing::FakeProfile do
       fake.unsearched_calendar('Holidays', reason: :not_stored)
       seen = [['Family', :not_stored], ['Work', :switched_off], ['Holidays', :not_stored]]
       assert_equal [['Home'], seen], search.call
+      # Thunderbird's own strings; the user's choice is a true without the quotes.
+      switched_off = File.readlines(fake.profile.prefs_path, chomp: true).grep(/\.(disabled|auto-enabled)"/)
+      assert_equal(['disabled", "true");', 'auto-enabled", "true");'], switched_off.map { _1.split('.').last })
 
       error = assert_raises(ArgumentError) { fake.unsearched_calendar('Typo', reason: :switched_of) }
       assert_includes error.message, ':switched_of'

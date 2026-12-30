@@ -102,15 +102,18 @@ module ThunderbirdDesktop
     # A calendar that no search sees, and why, as the user has to do something else about
     # each:
     #
-    #   { not_stored: 'turn on its Offline Support', switched_off: 'switch it on again' }[calendar.reason]
+    #   { not_stored: 'turn on its Offline Support',
+    #     switched_off: 'switch it on again, or bring back its add-on' }[calendar.reason]
     #
     # @!attribute [r] name
     #   @return [String] the calendar's name in Thunderbird, e.g. +"Family"+
     # @!attribute [r] reason
     #   @return [Symbol] +:not_stored+ when Thunderbird keeps its events in memory only,
-    #     until the user turns on its Offline Support. +:switched_off+ when Thunderbird
-    #     switched it off by itself, after a failed login or without its add-on. That one
-    #     can turn +:not_stored+ once it is on again, if its events aren't on disk either
+    #     until the user turns on its Offline Support. An add-on's calendar that is always
+    #     on disk can be listed so too, while it has no events. +:switched_off+ when
+    #     Thunderbird switched it off by itself: after a failed login, or without its
+    #     add-on. Only Thunderbird can switch the latter on, and does once the add-on is
+    #     back. Either can turn +:not_stored+ once on, if its events aren't on disk
     class Unsearched < Data.define(:name, :reason)
     end
 

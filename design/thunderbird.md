@@ -389,7 +389,9 @@ real events on that version finds it, and CI meets 24 when Fedora ships 163.
 
 **Which calendars are on disk** (source of 162.0, `CalCalendarManager.sys.mjs`, 2026-12-30): a `storage` one, and
 one with `cache.enabled`. So is any whose provider sets `cache.always`, an add-on's say, which `prefs.js` doesn't
-tell; its events in the store do. Without a `type` and a `uri` a calendar is dropped at the next
+tell; its events in the store do, so without any it is taken for one that isn't stored. Its properties have no
+Offline Support to turn on (source of 162.0 and 153.7.0 ESR, `calendar-properties-dialog.js`, 2026-12-30).
+Without a `type` and a `uri` a calendar is dropped at the next
 start. {ThunderbirdDesktop::CalendarRegistry} goes by these, so that a search names what it didn't see.
 
 **Which rows count** (the same source, with `CalStorageModelBase.sys.mjs`): those of a calendar in `prefs.js` that
@@ -409,6 +411,11 @@ it under a new id. A removed one is out of `prefs.js` at once, while its rows ar
 failure is only logged. So the rows of an id that `prefs.js` doesn't have are leftovers, and counted they could show
 events twice. Seen on 162.0 from Fedora (testbed, 2026-12-30): right after the switch the old rows were gone;
 switching a calendar off reached `prefs.js` a moment later, not at once.
+
+**Without its add-on** the user can't switch a calendar on: the list has no Enable button for it, its properties no
+checkbox. Thunderbird does it, unless the user had switched it off before, as soon as the add-on registers its
+provider again, without a restart (source of 162.0 and 153.7.0 ESR, `calendar-management.js`,
+`calendar-properties-dialog.js` and `CalCalendarManager.sys.mjs`, 2026-12-30; not tried).
 
 `cal_events` is normalized columns, not opaque ICS:
 
