@@ -147,6 +147,39 @@ describe ThunderbirdDesktop::Gloda::Mail do
     end
   end
 
+  it 'loses no recipient of an odd header, in search and read' do
+    { 'Ann <ann @ x.example> undefined' => ['Ann <ann @ x.example>', 'ann@x.example'],
+      # With a card that Gloda knows, and one that it doesn't:
+      'Ann <ann @ x.example> Ann Lee' => ['Ann <ann @ x.example>', 'Ann Lee <ann@x.example>'],
+      'bob@x.example, Ann <ann @ x.example> undefined Ann Lee' =>
+        ['bob@x.example, Ann <ann @ x.example> undefined Ann Lee', 'bob@x.example', 'ann@x.example'],
+      'ann@x.example, Team: ; undefined' => ['ann@x.example, Team: ;', 'ann@x.example'],
+      '<> undefined' => ['<>', 'null'],
+      'ann@x.example, bob@x.example, Ann <ann@x.example> Ann Lee undefined' =>
+        ['ann@x.example, bob@x.example, Ann <ann@x.example>', 'ann@x.example', 'bob@x.example'],
+      '"ann@x.example, Ann" <ann@x.example> Ann Lee' => ['"ann@x.example, Ann" <ann@x.example>', 'ann@x.example'],
+      'ann@x.example (Ann (work) Lee) Lee, Ann' => ['ann@x.example (Ann (work) Lee)', 'ann@x.example'] }
+      .each do |text, (shown, *to)|
+        with_mail do |mail, fake|
+          fake.mail(id: 'odd@x', from: 'Bob <bob@example.com>', to:, subject: 'Odd')
+          sql(fake, "UPDATE messagesText_content SET c4recipients = ? WHERE c1subject = 'Odd'", text)
+          assert_equal [shown] * 2, [mail.search(query: 'odd', limit: 1).first.to, mail.read('odd@x').to]
+        end
+      end
+  end
+
+  it 'shows and finds a mail whose people the index lacks' do
+    [nil, '{"43":'].each do |json|
+      with_mail do |mail, fake|
+        fake.mail(id: 'odd@x', from: 'Bob <bob@example.com>', to: ['ann@x.example'], subject: 'Odd')
+        sql(fake, "UPDATE messages SET jsonAttributes = ? WHERE headerMessageID = 'odd@x'", json)
+        [{ query: 'odd' }, { query: '', to: 'ann' }].each do |search|
+          assert_equal(['ann@x.example'], mail.search(**search, limit: 1).map(&:to))
+        end
+      end
+    end
+  end
+
   it 'shows no address-book name after the recipients, in search and read' do
     with_mail do |mail, fake|
       fake.mail(id: 'people@x', from: 'Bob <bob@example.com>', to: ['Mira <mira@lumo.example>', 'tomas@garden.example'],

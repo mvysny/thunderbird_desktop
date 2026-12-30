@@ -35,6 +35,10 @@ describe 'the people of a mail the installed Thunderbird indexed',
     'outside ASCII' => { To: 'tomas@garden.example, jörg@bücher.example' },
     'full group' => { To: 'Team: gus@odd.example, Hal <hal@odd.example>;' },
     'address in a name' => { To: "#{encoded('Ulla <ulla@old.example>')} <ulla@odd.example>" },
+    'spaces in an address' => { To: 'Abe <abe @ odd.example>' },
+    'empty group at the end' => { To: 'tomas@garden.example, Team: ;' },
+    'to a list' => { To: 'dev@lists.example' },
+    'to somebody named by a stranger' => { To: 'kim@snow.example' },
     'myself too' => { To: "tomas@garden.example, #{me}", Cc: 'Tomas <tomas@garden.example>' },
     'later card' => { To: 'lena@later.example' },
     'later card, edited' => { To: 'lea@later.example' },
@@ -45,7 +49,14 @@ describe 'the people of a mail the installed Thunderbird indexed',
     'author with an address' => { From: 'juha@inbox.example', To: me },
     'author with a comma' => { From: 'salo@inbox.example', To: me },
     'author with a later card' => { From: 'late@later.example', To: me },
-    'two authors' => { From: 'Ann One <ann@two.example>, Beth Two <beth@two.example>', To: me }
+    'two authors' => { From: 'Ann One <ann@two.example>, Beth Two <beth@two.example>', To: me },
+    # As a list rewrites the From of a sender whose domain has DMARC.
+    'list' => { From: 'Jon Snow via Dev <dev@lists.example>', To: 'Dev <dev@lists.example>' },
+    'another to the list' => { From: 'Zoe <zoe@member.example>', To: 'Dev <dev@lists.example>' },
+    'member' => { From: 'Jon Snow <jon@snow.example>', To: me },
+    'to the member' => { From: 'Zoe <zoe@member.example>', To: 'jon@snow.example' },
+    'stranger' => { From: 'eve@evil.example', To: me, Cc: 'The Boss <kim@snow.example>' },
+    'named by a stranger' => { From: 'Kim Snow <kim@snow.example>', To: me }
   }
   cards = {
     'tomas@garden.example' => 'Tomas Berg', 'pia@lind.example' => 'Pia Lind <pia@old.example>',
@@ -86,7 +97,8 @@ describe 'the people of a mail the installed Thunderbird indexed',
   before(:context) do
     @home = Dir.mktmpdir('thunderbird-live-')
     # Indexed only once the cards have changed.
-    after = { 'afterwards' => { From: 'late@later.example', To: 'lena@later.example, rolf@renamed.example' } }
+    after = { 'afterwards' => { From: 'late@later.example', To: 'lena@later.example, rolf@renamed.example' },
+              'once more' => { To: 'lena@later.example' }, 'again' => { To: 'rolf@renamed.example' } }
     account = Testbed::Account.new(
       address: 'alex@novak.example', name: 'Alex Novak',
       folders: { 'INBOX' => received, 'Sent' => sent, 'Trash' => after }.transform_values { sources(_1) },
@@ -139,13 +151,21 @@ describe 'the people of a mail the installed Thunderbird indexed',
   end
 
   it "finds a recipient by the name on their card, at the mail's address" do
-    # Nine in To, one of them also in its Cc, and three in Bcc.
-    assert_equal [['tomas@garden.example', 'Tomas Berg', 12, 12]], people('berg')
+    # Ten in To, one of them also in its Cc, and three in Bcc.
+    assert_equal [['tomas@garden.example', 'Tomas Berg', 13, 13]], people('berg')
     assert_equal [['pia@lind.example', 'Pia Lind pia@old.example', 1, 1]], people('pia')
     assert_equal [['petra@lind.example', 'Lind, petra@old.example', 1, 1]], people('petra')
     assert_equal [['mira@brackets.example', 'Mira Lumo', 1, 1]], people('lumo')
     assert_equal [['mira@parentheses.example', '(old) Mira', 1, 1]], people('old mira')
     assert_equal [['otto@empty.example', nil, 1, 1]], people('otto')
+  end
+
+  it "finds a member of a list by name before the list, and shows a stranger's name for nobody who has another" do
+    assert_equal [['jon@snow.example', 'Jon Snow', 2, 0], ['dev@lists.example', 'Jon Snow via Dev', 1, 0]],
+                 people('jon')
+    assert_equal %w[jon@snow.example], @reader.contacts.search(query: 'jon snow', limit: 1).hits.map(&:address)
+    assert_equal [['kim@snow.example', 'Kim Snow', 3, 1]], people('kim')
+    assert_equal [['kim@snow.example', 'The Boss', 1, 0]], people('boss')
   end
 
   it 'finds an author by the name on their card' do
@@ -177,7 +197,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
   # Nested, as RSpec runs these after all of the above, whose mailbox they change.
   describe 'once their cards have changed' do
     before(:context) do
-      @testbed.add_cards('lena@later.example' => 'Lena Later', 'late@later.example' => 'Later, Lars',
+      @testbed.add_cards('lena@later.example' => 'Lena Virta', 'late@later.example' => 'Later, Lars',
                          'lea@later.example' => 'Lea Later', 'rolf@renamed.example' => 'Rolf Second')
       @testbed.add_cards('lea@later.example' => 'Lea Edited')
       @testbed.include_in_search('Trash')
@@ -188,15 +208,18 @@ describe 'the people of a mail the installed Thunderbird indexed',
       assert_equal 'rolf@renamed.example', to('renamed card')
     end
 
-    it 'finds a recipient by the new name of a card' do
-      assert_equal [['rolf@renamed.example', 'Rolf Second', 2, 1]], people('second')
-      assert_empty people('rolf first')
+    it 'finds a recipient by the name that their card had when the mail was indexed' do
+      assert_equal [['rolf@renamed.example', 'Rolf Second', 1, 0]], people('second')
+      assert_equal [['rolf@renamed.example', 'Rolf First', 1, 1]], people('rolf first')
     end
 
-    # Gloda takes no note of a new card of somebody it knows already, only of a change to it.
-    it "doesn't find a recipient by the name on a card added after their first mail, until it is edited" do
-      assert_equal [['lena@later.example', nil, 2, 1]], people('lena')
-      assert_equal [['lea@later.example', 'Lea Edited', 1, 1]], people('edited')
+    it 'finds a recipient by a card added after their first mail, by the mails that follow' do
+      # Not by the one to Rolf too, as nothing tells where one name ends and the other starts.
+      assert_equal [['lena@later.example', 'Lena Virta', 1, 0]], people('virta')
+      assert_equal [['lena@later.example', 'Lena Virta', 3, 1]], people('lena')
+      # Gloda has the name of a card once it is edited, but nothing tells it from a stranger's.
+      assert_empty people('edited')
+      assert_equal [['lea@later.example', 'Lea Edited', 1, 1]], people('lea')
     end
 
     it 'finds an author by a card however late it was added' do

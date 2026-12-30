@@ -151,7 +151,7 @@ module ThunderbirdDesktop
         row_id, header_msgid, date_us, body, subject, author, recipients, folder_uri, json, downloaded = row
         Mailbox::Message.new(
           id: handle(header_msgid, row_id), date: to_time(date_us), from: Gloda.strip_undefined(author),
-          to: people.to_header(recipients), subject:, folder: MailFolder.path_of(folder_uri),
+          to: recipients && people.to_header(recipients).text, subject:, folder: MailFolder.path_of(folder_uri),
           folder_uris: [folder_uri, *uris].compact.uniq, attachments: attachments(json, attr_id), body: body.to_s,
           downloaded: downloaded == 1
         )
@@ -379,8 +379,8 @@ module ThunderbirdDesktop
       def row_to_hit(row, people)
         header_msgid, row_id, date_us, subject, author, recipients, folder_uri, snippet, = row
         Mailbox::Hit.new(id: handle(header_msgid, row_id), date: to_time(date_us), from: Gloda.strip_undefined(author),
-                         to: people.to_header(recipients), subject:, folder: MailFolder.path_of(folder_uri),
-                         snippet: snippet.to_s.strip)
+                         to: recipients && people.to_header(recipients).text, subject:,
+                         folder: MailFolder.path_of(folder_uri), snippet: snippet.to_s.strip)
       end
 
       # @param header_msgid [String, nil] the +Message-ID+.

@@ -81,32 +81,39 @@ module ThunderbirdDesktop
     ADDRESS_END = />|@[^\s<>,;"']+/
     private_constant :ADDRESS_END
 
+    # Whether the person +i+ is in one of these headers of the mail +m+.
+    #
+    # @return [String]
+    IN_HEADER = <<~SQL
+      SELECT 1 FROM attributeDefinitions d
+      CROSS JOIN json_each(CASE WHEN json_valid(m.jsonAttributes) THEN m.jsonAttributes END, '$."' || d.id || '"') person
+      WHERE d.extensionName = 'built-in' AND d.name IN (%s) AND person.value = i.id
+    SQL
+    private_constant :IN_HEADER
+
     # Whom each mail went to, by +To+, +Cc+ and +Bcc+ alike, where +c4recipients+
     # has the +To+ ones only. {#with_fresh_db}'s connection has it as a view:
     #
     #   db.execute('SELECT address, name FROM recipients WHERE messageID = 7')
     #   # => [["mira@lumo.example", "Mira Koskinen"], ["bob@x.example", "bob@x.example"]]
     #
-    # The address and the name are {People::Person}'s. An author isn't in it, unless they
-    # sent the mail to themselves too.
+    # The address and the name are {People::Person}'s, and +addressed+ is 1 for somebody in +To+. An
+    # author isn't in it, unless they sent the mail to themselves too.
     #
     # The CROSS JOIN has SQLite pick the people first, so that a condition on them
     # isn't tried again on each of their mails. +involves+ alone has an index, and
     # +to+, +cc+ and +bcc+ tell a recipient from the author.
     #
     # @return [String]
-    RECIPIENTS = <<~SQL
+    RECIPIENTS = <<~SQL.freeze
       CREATE TEMP VIEW recipients AS
-      SELECT a.messageID, i.id AS identityID, i.value AS address, p.name
+      SELECT a.messageID, i.id AS identityID, i.value AS address, p.name, EXISTS (#{format(IN_HEADER, "'to'")}) AS addressed
       FROM identities i
       LEFT JOIN contacts p ON p.id = i.contactID
       CROSS JOIN messageAttributes a ON a.value = i.id AND a.attributeID =
         (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'involves')
       JOIN messages m ON m.id = a.messageID
-      WHERE i.kind = 'email' AND EXISTS (
-        SELECT 1 FROM attributeDefinitions d
-        CROSS JOIN json_each(m.jsonAttributes, '$."' || d.id || '"') person
-        WHERE d.extensionName = 'built-in' AND d.name IN ('to', 'cc', 'bcc') AND person.value = i.id)
+      WHERE i.kind = 'email' AND EXISTS (#{format(IN_HEADER, "'to', 'cc', 'bcc'")})
     SQL
     private_constant :RECIPIENTS
 

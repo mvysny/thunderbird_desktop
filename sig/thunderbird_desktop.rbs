@@ -123,6 +123,7 @@ module ThunderbirdDesktop
   class Gloda
     PART_CAP: Integer
     ADDRESS_END: Regexp
+    IN_HEADER: String
     RECIPIENTS: String
 
     # _@param_ `text` — a mail's body, as Gloda keeps it.
@@ -517,22 +518,22 @@ module ThunderbirdDesktop
       end
     end
 
-    # The people of one mail, as Gloda parsed them from its headers. They tell
-    # where a header ends in Gloda's text of it, as Gloda adds names there:
+    # The people of one mail, as Gloda parsed them from its headers. With them its text of
+    # a header can be told from the names on cards of the address book that Gloda adds to it:
     # 
     #   gloda.with_fresh_db do |db|
     #     people = Gloda::People.of(db, [7])[7]
-    #     people.to.map(&:address)    # => ["tomas@garden.example"]
-    #     people.to_header('tomas@garden.example Tomas Berg undefined')  # => "tomas@garden.example"
-    #     people.author_texts('juha@inbox.example Salo, Juha')  # => ["juha@inbox.example", "Salo, Juha"]
+    #     people.to.map(&:address)    # => ["mira@lumo.example", "tomas@garden.example"]
+    #     to = people.to_header('Mira <mira@lumo.example>, tomas@garden.example undefined Tomas Berg')
+    #     to.text                     # => "Mira <mira@lumo.example>, tomas@garden.example"
+    #     to.cards                    # => { "tomas@garden.example" => "Tomas Berg" }
     #   end
     # 
     # == Implementation details
     # 
-    # Gloda appends a space and a name for each person of {#added}, in that order: the
-    # one on their card in the address book, or +undefined+ without a card. {Person#name} is
-    # the card's too, unless the card came after the person's first mail. Then
-    # the header is taken to end at its last address.
+    # Gloda appends a space and a name for each person of {#added}, in that order: the one on
+    # the card they had when it indexed the mail, or +undefined+ without a card. {Person#name}
+    # is that name too, unless the card came or changed later.
     # 
     # @!attribute [r] author
     #   @return [Person, nil] one of them, if there are several
@@ -548,7 +549,7 @@ module ThunderbirdDesktop
 
       ATTRIBUTES: ::Array[String]
       CLOSING: Regexp
-      LAST: Integer
+      COMMENT: Regexp
       MANY: Integer
 
       # _@param_ `db` — {Gloda#with_fresh_db}'s.
@@ -570,36 +571,65 @@ module ThunderbirdDesktop
 
       # _@param_ `cell` — the mail's +c4recipients+.
       # 
-      # _@return_ — its +To+ header, +""+ if it has none; +nil+ stays +nil+.
-      def to_header: (String? cell) -> String?
+      # _@return_ — of +To+; all +""+ if the mail has none.
+      def to_header: (String cell) -> Header
 
-      # The +From+ header up to the author, and the author's name in the address book, also if
-      # the card came later than {Person#name}.
-      # 
       # _@param_ `cell` — the mail's +c3author+.
       # 
-      # _@return_ — both +""+ if Gloda has no author; the name if they have no card.
-      def author_texts: (String cell) -> [String, String]
+      # _@return_ — of +From+.
+      def from_header: (String cell) -> Header
 
       # _@param_ `cell`
       # 
       # _@param_ `people` — those in the header.
       # 
       # _@param_ `added` — those whose names may follow it.
-      def header: (String cell, ::Array[Person] people, ::Array[Person] added) -> String
+      def header: (String cell, ::Array[Person] people, ::Array[Person] added) -> Header
+
+      # Takes the names off the end of a text, the last person's first, until one isn't what we know.
+      # 
+      #   take_off('mira@x.example undefined Bob Lee', [mira, bob])  # => ["mira@x.example", [nil, "Bob Lee"]]
+      # 
+      # _@param_ `text`
+      # 
+      # _@param_ `added` — nobody for a mail whose people the index lacks.
+      # 
+      # _@return_ — what is left, and the names of the last people, +nil+
+      # for each without a card.
+      def take_off: (String text, ::Array[Person] added) -> [String, ::Array[String?]]
+
+      # The names we know at the end, or that of the only one with a card. With two of them,
+      # nothing tells where a name ends that we don't know, or know only a part of.
+      # 
+      #   some_cards(' undefined Tomas Berg', [mira, tomas])  # => { "tomas@garden.example" => "Tomas Berg" }
+      # 
+      # _@param_ `names` — what follows the header.
+      # 
+      # _@param_ `added`
+      def some_cards: (String names, ::Array[Person] added) -> ::Hash[String, String]
 
       # _@param_ `text`
       # 
-      # _@param_ `people` — none for an empty group, or no header at all.
-      def ends_with_one_of?: (String text, ::Array[Person] people) -> bool
+      # _@param_ `people` — as in {#ends}.
+      # 
+      # _@return_ — whether it ends as a header does, and a part of a name hardly ever.
+      def header?: (String text, ::Array[Person] people) -> bool
+
+      # _@param_ `text`
+      # 
+      # _@param_ `people` — those in the header; none for an empty group, or no header at all.
+      # 
+      # _@return_ — where the header ends at the earliest and at the
+      # latest, as the last address may stand in a name too; +nil+ if somebody's isn't found.
+      def ends: (String text, ::Array[Person] people) -> [Integer, Integer]?
 
       # _@param_ `text` — {#plain}.
       # 
       # _@param_ `person`
       # 
-      # _@return_ — where their address first ends, with what closes it. After a
-      # name that is the address, +'eve@x.example' <eve@x.example>+, it is the second one.
-      def end_of: (String text, Person person) -> Integer?
+      # _@return_ — where their first and their last address ends. After a
+      # name that is the address, +'eve@x.example' <eve@x.example>+, the first is the second one.
+      def ends_of: (String text, Person person) -> [Integer, Integer]?
 
       # Gloda quotes the +bob lee+ of a +bob lee@x.example+ that isn't quoted.
       # 
@@ -621,7 +651,7 @@ module ThunderbirdDesktop
       #   @return [String] lowercased; what a header has instead, as in +To: Recipients+, is one too
       # @!attribute [r] name
       #   @return [String] the one on their card, or that of the first mail with the address,
-      #     or else the address
+      #     a stranger's maybe, or else the address
       class Person < ::Data
         def self.new: (address: String, name: String) -> instance
                     | (String address, String name) -> instance
@@ -632,8 +662,34 @@ module ThunderbirdDesktop
         attr_reader address: String
 
         # _@return_ — the one on their card, or that of the first mail with the address,
-        # or else the address
+        # a stranger's maybe, or else the address
         attr_reader name: String
+      end
+
+      # What Gloda's text of a header says.
+      # 
+      # @!attribute [r] text
+      #   @return [String] the header, for showing. Where its end can't be told, a part of a
+      #     name from the address book may follow.
+      # @!attribute [r] certain
+      #   @return [String] as much of it as has no such name, for finding people
+      # @!attribute [r] cards
+      #   @return [Hash{String => String}] the names in the address book by {Person#address}
+      class Header < ::Data
+        def self.new: (text: String, certain: String, cards: ::Hash[String, String]) -> instance
+                    | (String text, String certain, ::Hash[String, String] cards) -> instance
+        alias self.[] self.new
+        def self.members: () -> ::Array[Symbol]
+
+        # _@return_ — the header, for showing. Where its end can't be told, a part of a
+        # name from the address book may follow.
+        attr_reader text: String
+
+        # _@return_ — as much of it as has no such name, for finding people
+        attr_reader certain: String
+
+        # _@return_ — the names in the address book by {Person#address}
+        attr_reader cards: ::Hash[String, String]
       end
     end
   end
@@ -2394,10 +2450,12 @@ module ThunderbirdDesktop
   # == Implementation details
   # 
   # An address counts only in a mail whose people, by Gloda's own rows, include it
-  # ({Gloda::People}). They have one name for all their mails, and {Gloda}'s +recipients+
-  # view finds them by it. The decoded +c3author+ / +c4recipients+ columns only add the
-  # names as each mail wrote them. Never go by +identities+ alone: it holds every
-  # author, so a domain that only ever wrote to the user would count as known.
+  # ({Gloda::People}). An author or somebody in +To+ is found by the name in the mail, or on
+  # the card they had then, both in the decoded +c3author+ / +c4recipients+ columns. Those
+  # lack the +Cc+ and +Bcc+ people, who are found by the one name Gloda has for all their mails.
+  # Don't find the others by it: that of a mailing list can be its first poster's,
+  # +Jon Snow via Dev+. Never go by +identities+ alone: it holds every author, so a domain
+  # that only ever wrote to the user would count as known.
   class Contacts
     SCAN: Integer
     SENT_WEIGHT: Integer
@@ -2418,8 +2476,8 @@ module ThunderbirdDesktop
     #   # => [#<data Contact address="martin@vysny.me", name="Martin Vysny",
     #   #      count=42, sent=12, score=78>, …]
     # 
-    # The +query+ terms match the names and addresses that the mails wrote ({#written}),
-    # and the recipients by the name Gloda has for them, their card's for one ({#listed}).
+    # The +query+ terms match the names and addresses that the mails wrote, the names on
+    # cards of the address book ({#written}), and those in a +Cc+ or +Bcc+ ({#copied}).
     # The addresses are ranked by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
     # auto-picks — several people/addresses come back and disambiguation is
     # the caller's job (silently choosing one sends mail to
@@ -2458,9 +2516,9 @@ module ThunderbirdDesktop
     # _@return_ — whether a Sent-folder message has a recipient at exactly +domain+.
     def sent_to?: (SQLite3::Database db, String domain) -> bool
 
-    # The authors and +To+ recipients whose name or address, as a mail wrote it, matches.
+    # The authors and +To+ recipients whose name or address matches, each once per mail:
     # 
-    #   written(db, %w[Mira], %w[mira])  # => { [7, "mira@lumo.example"] => ["Mira", 60] }
+    #   written(db, %w[Mira], %w[mira])  # => [["mira@lumo.example", "Mira", "Mira Koskinen", 60]]
     # 
     # _@param_ `db`
     # 
@@ -2468,20 +2526,21 @@ module ThunderbirdDesktop
     # 
     # _@param_ `needles` — the {#fold}ed terms.
     # 
-    # _@return_ — name (+""+ if none) and the
-    # folder's priority by mail and address, of the {SCAN} best matching mails.
-    def written: (SQLite3::Database db, ::Array[String] terms, ::Array[String] needles) -> ::Hash[[Integer, String], [String, Integer]]
+    # _@return_ — address, name in the mail or on
+    # their card (+""+ if none), the one Gloda has (likewise), and the folder's priority, of
+    # the {SCAN} best matching mails.
+    def written: (SQLite3::Database db, ::Array[String] terms, ::Array[String] needles) -> ::Array[[String, String, String, Integer]]
 
-    # The recipients, be it in +To+, +Cc+ or +Bcc+, whose name in Gloda's rows or address matches.
+    # Who is in a mail's +Cc+ or +Bcc+ but not in its +To+, once per mail:
     # 
-    #   listed(db, %w[ilse])  # => { [7, "ilse@berg.example"] => ["Ilse Berg", 60] }
+    #   copied(db, %w[ilse])  # => [["ilse@berg.example", "", "Ilse Berg", 60]]
     # 
     # _@param_ `db`
     # 
     # _@param_ `needles` — {#fold}ed query terms, which match as in {#extract}, one of them a whole word, as FTS5 has it for the columns.
     # 
     # _@return_ — as {#written}, of the {SCAN} newest.
-    def listed: (SQLite3::Database db, ::Array[String] needles) -> ::Hash[[Integer, String], [String, Integer]]
+    def copied: (SQLite3::Database db, ::Array[String] needles) -> ::Array[[String, String, String, Integer]]
 
     # Whether a mail can be sent to what Gloda has for an address. Of a broken header it has the
     # +Recipients+ of +To: Recipients+, +info@acme.example acme+, or +"bob bob"@x.example+ of
@@ -2502,13 +2561,14 @@ module ThunderbirdDesktop
 
     # Tally each address's appearances + Sent-folder appearances, and rank.
     # 
-    # _@param_ `found` — {#written} and {#listed}.
+    # _@param_ `found` — {#written} and {#copied}.
     # 
     # _@return_ — ranked.
-    def tally: (::Hash[[Integer, String], [String, Integer]] found) -> ::Array[Contact]
+    def tally: (::Array[[String, String, String, Integer]] found) -> ::Array[Contact]
 
-    # The people whose {#entries entry} in a header matches *all* query terms.
-    # FTS matched the *message* by any term; going by the entry keeps out a
+    # The people of a header who match *all* query terms, by their {#entries entry} in it, or
+    # their address, and the name on their card.
+    # FTS matched the *message* by any term; going by the person keeps out a
     # co-recipient, the user's own address on a Sent message, and a mailbox that merely
     # shares a domain token with a full-address query. Tolerates the real-data noise:
     # missing brackets, quoted nicknames.
@@ -2519,15 +2579,8 @@ module ThunderbirdDesktop
     # 
     # _@param_ `needles` — {#fold}ed query terms.
     # 
-    # _@param_ `card` — the name in the address book, if +people+ is an author.
-    # 
-    # _@return_ — +[address, name]+, the name as {#written}.
-    def extract: (
-                   String header,
-                   ::Array[Gloda::People::Person] people,
-                   ::Array[String] needles,
-                   ?card: String
-                 ) -> ::Array[[String, String]]
+    # _@return_ — the names, as in {#written}, by address.
+    def extract: (Gloda::People::Header header, ::Array[Gloda::People::Person] people, ::Array[String] needles) -> ::Hash[String, [String, String]]
 
     # _@param_ `text`
     # 
@@ -2586,7 +2639,7 @@ module ThunderbirdDesktop
     # collapsed.
     def clean_name: (String? text) -> String
 
-    # Pick the most-seen non-empty display name and compute the final score.
+    # Pick the most-seen non-empty display name, or else Gloda's, and compute the final score.
     # 
     # _@param_ `rec`
     def finalize: (::Hash[untyped, untyped] rec) -> Contact
@@ -2596,7 +2649,7 @@ module ThunderbirdDesktop
     # @!attribute [r] address
     #   @return [String] lowercased
     # @!attribute [r] name
-    #   @return [String, nil] the display name seen most
+    #   @return [String, nil] the display name seen most, or else the one Gloda has
     # @!attribute [r] count
     #   @return [Integer] in how many mails it appears
     # @!attribute [r] sent
@@ -2612,7 +2665,7 @@ module ThunderbirdDesktop
       # _@return_ — lowercased
       attr_reader address: String
 
-      # _@return_ — the display name seen most
+      # _@return_ — the display name seen most, or else the one Gloda has
       attr_reader name: String?
 
       # _@return_ — in how many mails it appears

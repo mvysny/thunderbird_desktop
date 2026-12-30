@@ -161,11 +161,12 @@ So search only when the file exists *and* the setting isn't known to be off
   `popularity` are 0 for every row and `name` is unreliable (often a bare
   address or junk), so {ThunderbirdDesktop::Contacts#search} reads the
   *decoded* `c3author` / `c4recipients` columns too (name + address
-  together, as each mail wrote them), and goes by the names here only for the people of a mail (below).
+  together, as each mail wrote them), and goes by the names here only for those in `Cc` and `Bcc` (below).
   `identities(kind, value)` alone tells little: it holds **every author**, so a domain that only ever wrote *to*
   the user would count as known the moment its mail is indexed, and an attacker
   earns that by writing first. {Contacts#domains_sent_to}, the
   recipient-novelty check, reads the recipients of Sent-folder messages instead
+  (not an unencoded `bücher.example`, garbled there, which warns each time; `xn--…` is fine)
   (on the testbed the look-alike `northwlnd-bank.example` and the attacker's
   `kettle-co-payments.example` now warn, `lumo-studio.example` doesn't).
 - **A literal `undefined` in the author/recipient text.** Gloda writes
@@ -192,9 +193,11 @@ So search only when the file exists *and* the setting isn't known to be off
   a mail went to, `recipients`.
 - **`contacts.name` is the card's name, for a recipient too**, if the card was there before Gloda first saw the
   address, and follows a later edit of the card, while `c4recipients` keeps the old name. A card added later
-  changes nothing until it is edited, but the columns of the mails that follow have its name. So a recipient isn't
-  found by such a card, as nothing tells whose name it is, and an author is. Without a card it is the name in the
-  first mail with the address, a stranger's maybe, or else the address (same spec, both versions).
+  changes nothing until it is edited, but the columns of the mails that follow have its name. Without a card it is
+  the name in the first mail with the address, a stranger's maybe, or else the address. A mailing list that rewrites
+  `From` is called after its first poster, `Jon Snow via Dev`. So somebody in `To` is found only by the names in
+  `c4recipients`, where `undefined` tells who had no card then. A name there that `contacts` doesn't have is
+  theirs if nobody else in the mail had a card; with two, nothing tells where one ends (same spec, both versions).
 - **Odd headers leave odd people.** `To: Recipients` gives the address `Recipients`, `Bob bob@x.example` gives
   `"bob bob"@x.example`, and an unencoded `jörg@bücher.example` has U+FFFD for its `ö` and `ü`. An empty group gives
   nobody, and `<mailto:bob@x.example>` gives `bob@x.example` (same spec, both versions).

@@ -139,6 +139,82 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  # As Mailman and Google Groups write the From of a sender whose domain has DMARC.
+  it "finds a member by name before the list that has their name in Gloda's rows" do
+    with_fake do |fake, contacts|
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      list = 'Dev <dev@lists.example>'
+      fake.mail(from: 'Jon Snow via Dev <dev@lists.example>', to: [list], subject: 'first')
+      [list, 'dev@lists.example'].each { |to| 3.times { fake.mail(from: 'ann@x.example', to: [to], subject: 'post') } }
+      2.times { fake.mail(from: me, to: [list], subject: 'mine', folder: 'Sent') }
+      2.times { fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 'hi') }
+      ['jon', 'jon snow'].each do |query|
+        assert_equal(['jon@snow.example'], contacts.search(query:, limit: 1).hits.map(&:address))
+        assert_equal([['jon@snow.example', 2, 0], ['dev@lists.example', 1, 0]],
+                     contacts.search(query:, limit: 9).hits.map { [_1.address, _1.count, _1.sent] })
+      end
+      assert_equal([9, 'Dev'], contacts.search(query: 'dev', limit: 1).hits.first.to_h.values_at(:count, :name))
+    end
+  end
+
+  it "shows Gloda's name for somebody only if no mail and no card has one" do
+    with_fake do |fake, contacts|
+      name = ->(query) { contacts.search(query:, limit: 9).hits.map(&:name) }
+      me = ThunderbirdDesktop::Testing::FakeProfile::USER
+      3.times { fake.mail(from: 'eve@x.example', cc: ['The Boss <jon@snow.example>'], subject: 'x') }
+      3.times { fake.mail(from: me, to: ['jon@snow.example'], subject: 're', folder: 'Sent') }
+      assert_equal ['The Boss'], name['jon']
+      fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 'hi')
+      assert_equal ['Jon Snow'], name['jon']
+      assert_equal([3], contacts.search(query: 'boss', limit: 9).hits.map(&:count)) # those in the Cc
+    end
+  end
+
+  it 'finds a recipient by the name on a card added after their first mail' do
+    with_fake do |fake, contacts|
+      found = ->(query) { contacts.search(query:, limit: 9).hits.map { [_1.address, _1.name, _1.count] } }
+      2.times { fake.mail(from: 'eve@x.example', to: ['tomas@garden.example'], subject: 'x') }
+      write(fake, 'c4recipients', 'tomas@garden.example Tomas Berg')
+      assert_equal [['tomas@garden.example', 'Tomas Berg', 1]], found['berg']
+      fake.mail(from: 'eve@x.example', to: ['Ann <ann@x.example>', 'mira@lumo.example'], cc: ['bob@x.example'],
+                subject: 'x')
+      write(fake, 'c4recipients', 'Ann <ann@x.example>, mira@lumo.example undefined Mira Koskinen undefined')
+      assert_equal [['mira@lumo.example', 'Mira Koskinen', 1]], found['koskinen']
+      # Gloda knows Ann by a part of the name on her card, so nothing tells where it ends.
+      ['Ann Lee Mira Koskinen undefined', 'Lee Ann Mira Koskinen undefined'].each do |names|
+        write(fake, 'c4recipients', "Ann <ann@x.example>, mira@lumo.example #{names}")
+        assert_empty found['koskinen'] + found['lee']
+      end
+    end
+  end
+
+  it "takes no address in a recipient's own name for a person of the mail" do
+    { 'Ulla <ulla@old.example> <ulla@odd.example>' => 'ulla@odd.example',
+      '"ulla@old.example" <ulla@odd.example>' => 'ulla@odd.example' }.each do |header, address|
+      with_fake do |fake, contacts|
+        fake.mail(from: 'eve@x.example', to: [address], subject: 'subj', folder: 'Sent')
+        write(fake, 'c4recipients', "#{header} undefined")
+        assert_equal([address], contacts.search(query: 'ulla', limit: 9).hits.map(&:address))
+        assert_empty contacts.search(query: 'ulla@old.example', limit: 9).hits.map(&:address) - [address]
+        assert_empty contacts.domains_sent_to(['old.example'])
+      end
+    end
+  end
+
+  it 'goes on without a mail whose people the index lacks' do
+    with_fake do |fake, contacts|
+      [nil, '', '{"43":'].each do |json|
+        fake.mail(from: 'eve@x.example', to: ['ann@x.example'], subject: 'subj')
+        SQLite3::Database.new(fake.profile.gloda_path) do |db|
+          db.execute('UPDATE messages SET jsonAttributes = ? WHERE id = (SELECT max(id) FROM messages)', [json])
+        end
+      end
+      fake.mail(from: 'eve@x.example', to: ['ann@x.example'], cc: ['bob@x.example'], subject: 'subj', folder: 'Sent')
+      %w[ann bob].each { |query| assert_equal([1], contacts.search(query:, limit: 9).hits.map(&:count)) }
+      assert_equal %w[x.example], contacts.domains_sent_to(%w[x.example])
+    end
+  end
+
   it 'counts a mail to oneself once' do
     with_fake do |fake, contacts|
       me = ThunderbirdDesktop::Testing::FakeProfile::USER
