@@ -53,12 +53,13 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 - **Tests: rspec-core with minitest-style asserts**; no RSpec matchers, no rspec-mocks.
 - **Never test on a real profile.** Real mail in a log or a transcript is a leak; a live spec uses a throwaway home.
 - **Fedora is the base**, for development and CI; other packagings are extra.
+- **Two Thunderbird versions are tested**, the latest and the latest ESR; the README claims no other.
 - **Pre-1.0: break APIs freely.** pikuri-thunderbird and Puri are the users to update.
 
 ## Commands
 
 - `bundle exec rake` — specs on fixtures, rubocop, `sig/` from the YARD tags, then `design/verify_design_tripwires.sh`; CI runs it on Ruby 3.3, 3.4 and 4.0 and fails on a `sig/` diff (`.github/workflows/ci.yml`).
-- `bundle exec rake live` — starts the installed Thunderbird headless in throwaway homes, empty and with a small mailbox, and stops it; fails at once as root or if a program it needs is missing (`spec/live/live_helper.rb`, `CONTRIBUTING.md` § "Developing"); CI runs it in a Fedora container and, without the mailbox, on the snap's three channels. Never on your own snap (`CONTRIBUTING.md` § "On Ubuntu's snap").
+- `bundle exec rake live` — starts the installed Thunderbird headless in throwaway homes, empty and with a small mailbox, and stops it; fails at once as root or if a program it needs is missing (`spec/live/live_helper.rb`, `CONTRIBUTING.md` § "Developing"); CI runs it in a Fedora container (the latest), a Debian testing one (the latest ESR) and, without the mailbox, on the snap. Never on your own snap (`CONTRIBUTING.md` § "On Ubuntu's snap").
 - `bundle exec rspec spec/thunderbird_desktop/profile_spec.rb:42` — one test.
 
 ## Skills this project follows

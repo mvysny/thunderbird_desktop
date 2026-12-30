@@ -72,8 +72,9 @@ A complete, pre-decoded search index, kept current only while Thunderbird's
 *Turn on search across all email accounts* setting (*Enable Global Search and
 Indexer* before) is on. **Fedora's package has it off by default** (`all-redhat.js`;
 Mozilla's build has it on), and `prefs.js` names only what differs from the default:
-on Fedora it says `true` or nothing (162.0-1.fc45, scratch profiles, 2026-12-30). Never
-switched on there, Thunderbird still creates the file, 1.2 MB with no message in it; **switched
+on Fedora it says `true` or nothing (162.0-1.fc45, scratch profiles, 2026-12-30). Debian's
+package leaves it on (153.7.0esr-2, a first start, 2026-12-30). On Fedora, never
+switched on, Thunderbird still creates the file, 1.2 MB with no message in it; **switched
 on and off again, `prefs.js` is silent and the index full but frozen**, so neither tells. The
 default does: the profile's `compatibility.ini` names the program's folder
 (`LastPlatformDir=/usr/lib64/thunderbird`), whose `defaults/pref/*.js` holds what a distro
@@ -325,7 +326,9 @@ keeps events **in memory only** unless "Offline Support" (`cache.enabled` in
 `prefs.js`) is on — so all three can be empty while the UI shows full
 calendars. Enabling it populated `cache.sqlite` to **62 MB / 5414 events** and
 it mirrors `local.sqlite`'s schema exactly (`cal_calendar_schema_version=23`;
-`user_version` is 0 — gate on the table, not the pragma). So a caller should
+`user_version` is 0 — gate on the table, not the pragma). It is 23 in Debian's 153.7.0 ESR and in
+162.0, and 24 in 163.0b4, where an empty one reads fine; what changed isn't known (first
+starts, 2026-12-30). So a caller should
 tell "no events" from "nothing cached" ({ThunderbirdDesktop::Calendar#event_count}).
 
 `cal_events` is normalized columns, not opaque ICS:

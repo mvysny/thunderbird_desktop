@@ -34,7 +34,7 @@ of `thunderbird`.
 
 ### On Ubuntu's snap
 
-CI runs the live specs on the snap too, from three channels. To try something on it by hand, take a
+CI runs the live specs on the snap too, from its default channel, `latest/stable`. To try something on it by hand, take a
 throwaway Ubuntu VM, never your own Ubuntu: the snap uses the real home whatever `HOME` says, so the specs
 would open your profile, and delete it. They refuse to run on a snap unless `CI` is set, and when the home
 holds Thunderbird data already. In the VM (tried on Ubuntu 26.04, 2026-12-30, with 3 GB of memory):

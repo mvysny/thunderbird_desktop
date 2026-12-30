@@ -13,4 +13,5 @@ changed its meaning.
 - `health` reports the version beside those we know.
 
 Open: `Q_changed_meaning`: the columns are there but mean something else, say a date in milliseconds. Only
-a test on that version finds it (`version-matrix.md`).
+a test on that version finds it. The first case is near: the calendar's schema goes from 23 to 24 in 163
+(`design/thunderbird.md`), and CI meets it when Fedora ships 163.
