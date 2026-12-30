@@ -28,7 +28,9 @@ describe ThunderbirdDesktop::Drafts do
     stop
 
     from = ThunderbirdDesktop::Accounts::Identity.new(email: 'me@x.example', name: 'Me')
-    drafts.reply(from:, to: ['a@x.example'], subject: 'Re: Hi', thread: ['1@x.example'], body: 'Yes, Žofia.')
+    original = ThunderbirdDesktop::Reply.new(from:, to: ['a@x.example'], cc: [], subject: 'Re: Hi',
+                                             thread: ['1@x.example'], author: 'A', own: false)
+    drafts.reply(original, body: 'Yes, Žofia.')
     reply = wait_for('reply') { compose_window(profile, 'Re: Hi') }
     assert_equal ['a@x.example', '<1@x.example>', 'Yes, Žofia.'],
                  [reply['to'], reply['references'], reply['body'].strip]

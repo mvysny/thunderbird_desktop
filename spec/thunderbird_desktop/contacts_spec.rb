@@ -3,9 +3,7 @@
 require 'tmpdir'
 require 'sqlite3'
 
-describe ThunderbirdDesktop::Gloda::Contacts do
-  Contacts = ThunderbirdDesktop::Gloda::Contacts
-
+describe ThunderbirdDesktop::Contacts do
   US = 1_000_000
 
   # A fixture exercising the real-data shapes the resolver must survive:
@@ -54,13 +52,13 @@ describe ThunderbirdDesktop::Gloda::Contacts do
     path
   end
 
-  # Yields a Gloda::Contacts resolver over the fixture; the underlying Gloda is
+  # Yields the contacts over the fixture; the underlying Gloda is
   # closed on the way out.
   def with_contacts
     Dir.mktmpdir do |dir|
       gloda = ThunderbirdDesktop::Gloda.new(gloda_path: make_gloda(dir), cache_dir: File.join(dir, 'cache'))
       begin
-        yield Contacts.new(gloda: gloda)
+        yield described_class.new(gloda: gloda)
       ensure
         gloda.close
       end
@@ -69,7 +67,7 @@ describe ThunderbirdDesktop::Gloda::Contacts do
 
   it 'ranks the real contact above a same-name spoofer, with the Sent signal' do
     with_contacts do |contacts|
-      cands = contacts.resolve('martin', limit: 10)
+      cands = contacts.search(query: 'martin', limit: 10).hits
       addrs = cands.map(&:address)
       assert_equal 'martin@vysny.me', addrs.first, 'the mailed contact ranks first'
       assert_includes addrs, 'evil@phish.example', 'the spoofer still surfaces (honest)'
@@ -85,14 +83,14 @@ describe ThunderbirdDesktop::Gloda::Contacts do
 
   it 'never surfaces my own address or a co-recipient for a name query' do
     with_contacts do |contacts|
-      addrs = contacts.resolve('martin', limit: 10).map(&:address)
+      addrs = contacts.search(query: 'martin', limit: 10).hits.map(&:address)
       refute_includes addrs, 'me@example.com', 'own address on the Sent message is filtered out'
     end
   end
 
   it 'extracts a bare address and drops the "undefined" name noise' do
     with_contacts do |contacts|
-      cand = contacts.resolve('synergi', limit: 10).first
+      cand = contacts.search(query: 'synergi', limit: 10).hits.first
       assert_equal 'support@synergi.so', cand.address
       assert_nil cand.name, 'a literal "undefined" is not a display name'
     end
@@ -100,23 +98,32 @@ describe ThunderbirdDesktop::Gloda::Contacts do
 
   it 'returns every matching recipient in a multi-recipient cell (domain query)' do
     with_contacts do |contacts|
-      addrs = contacts.resolve('acme', limit: 10).map(&:address)
+      addrs = contacts.search(query: 'acme', limit: 10).hits.map(&:address)
       assert_equal %w[alice@acme.com bob@acme.com], addrs.sort
     end
   end
 
   it 'reverse-resolves an address to its display name' do
     with_contacts do |contacts|
-      cand = contacts.resolve('evil@phish.example', limit: 10).first
+      cand = contacts.search(query: 'evil@phish.example', limit: 10).hits.first
       assert_equal 'evil@phish.example', cand.address
       assert_equal 'Martin Vysny', cand.name
     end
   end
 
+  it 'tells whether the limit cut something off' do
+    with_contacts do |contacts|
+      page = contacts.search(query: 'acme', limit: 1)
+      assert_equal [1, true], [page.hits.size, page.more?]
+      refute_predicate contacts.search(query: 'acme', limit: 2), :more?
+      refute_predicate contacts.search(query: '', limit: 2), :more?
+    end
+  end
+
   it 'returns nothing for an empty or unmatched query' do
     with_contacts do |contacts|
-      assert_empty contacts.resolve('', limit: 10)
-      assert_empty contacts.resolve('nobodyhere', limit: 10)
+      assert_empty contacts.search(query: '', limit: 10).hits
+      assert_empty contacts.search(query: 'nobodyhere', limit: 10).hits
     end
   end
 
@@ -138,7 +145,7 @@ describe ThunderbirdDesktop::Gloda::Contacts do
       SQLite3::Database.new(path) { |db| db.execute('UPDATE folderLocations SET indexingPriority = 50') }
       gloda = ThunderbirdDesktop::Gloda.new(gloda_path: path, cache_dir: File.join(dir, 'cache'))
       begin
-        assert_nil Contacts.new(gloda: gloda).domains_sent_to(%w[vysny.me])
+        assert_nil described_class.new(gloda: gloda).domains_sent_to(%w[vysny.me])
       ensure
         gloda.close
       end

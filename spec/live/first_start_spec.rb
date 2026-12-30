@@ -33,7 +33,7 @@ describe 'a first start of the installed Thunderbird' do
          "Gloda schema #{health.schemas[:mail]}, calendar schema #{health.schemas[:calendar] || 'none yet'}"
     assert_equal [:empty, 0, 0], [health.index, health.messages, health.events]
     assert_raises(ThunderbirdDesktop::EmptyIndex) { reader.mail.search(query: 'invoice', limit: 5) }
-    assert_raises(ThunderbirdDesktop::EmptyIndex) { reader.contacts.resolve('jon', limit: 5) }
+    assert_raises(ThunderbirdDesktop::EmptyIndex) { reader.contacts.search(query: 'jon', limit: 5) }
     assert_nil reader.contacts.domains_sent_to(['example.com'])
     assert_nil reader.mail.read('nobody@example.com')
     reader.mail.folders

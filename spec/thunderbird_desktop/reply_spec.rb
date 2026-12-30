@@ -40,7 +40,7 @@ describe ThunderbirdDesktop::Reply do
       stored = "From - x\nX-Mozilla-Status: 0001\nMessage-ID: <#{id}>\n#{headers}\nFrom: body@x.example\n"
       stored = stored.gsub("\n", "\r\n")
       File.binwrite(File.join(store, 'INBOX'), headers ? stored : '')
-      message = ThunderbirdDesktop::Gloda::Mail::Message.new(
+      message = ThunderbirdDesktop::Mailbox::Message.new(
         id:, date: nil, from: nil, to: nil, subject:, folder: 'INBOX', folder_uris: [folder], attachments: [], body: '',
         downloaded:
       )

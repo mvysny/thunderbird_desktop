@@ -21,10 +21,101 @@ module ThunderbirdDesktop
     ENCRYPTED_TYPES = %w[application/pkcs7-mime application/x-pkcs7-mime
                          application/pgp-encrypted multipart/encrypted].freeze
 
+    # One search result.
+    #
+    # @!attribute [r] id
+    #   @return [String] what {Mailbox#read} takes: the +Message-ID+ without its angle
+    #     brackets, or +"gloda:7"+ for a message that has none.
+    # @!attribute [r] date
+    #   @return [Time, nil]
+    # @!attribute [r] from
+    #   @return [String, nil] the author, name and address
+    # @!attribute [r] to
+    #   @return [String, nil] every recipient, Cc included
+    # @!attribute [r] subject
+    #   @return [String, nil] without its +Re:+, which Gloda drops
+    # @!attribute [r] folder
+    #   @return [String, nil] {MailFolder.path_of} the folder
+    # @!attribute [r] snippet
+    #   @return [String] empty for a message Thunderbird has only the headers of
+    class Hit < Data.define(:id, :date, :from, :to, :subject, :folder, :snippet); end
+
+    # One message in full.
+    #
+    # @!attribute [r] id
+    #   @return [String] {Hit#id}
+    # @!attribute [r] date
+    #   @return [Time, nil]
+    # @!attribute [r] from
+    #   @return [String, nil] {Hit#from}
+    # @!attribute [r] to
+    #   @return [String, nil] {Hit#to}
+    # @!attribute [r] subject
+    #   @return [String, nil] {Hit#subject}
+    # @!attribute [r] folder
+    #   @return [String, nil] {Hit#folder}
+    # @!attribute [r] folder_uris
+    #   @return [Array<String>] the +folderURI+ of every folder holding a copy,
+    #     +folder+'s own first; Gmail fans one message out over its labels
+    # @!attribute [r] attachments
+    #   @return [Array<AttachmentInfo>] in the order {Mailbox#attachment} numbers
+    #     them; empty means "none" only when {#downloaded?}
+    # @!attribute [r] body
+    #   @return [String] decoded to plain text, cut by Gloda at {Gloda::PART_CAP} a part
+    # @!attribute [r] downloaded
+    #   @return [Boolean] see {#downloaded?}
+    class Message < Data.define(:id, :date, :from, :to, :subject, :folder, :folder_uris, :attachments, :body,
+                                :downloaded)
+      # Whether Gloda saw the body. It parses the MIME only for a message in a
+      # local folder or one whose IMAP body is offline; any other it indexes
+      # from headers alone, leaving body and attachment names NULL, where a
+      # parsed message without them has an empty string (+IndexMsg.sys.mjs+,
+      # Thunderbird 159).
+      #
+      # @return [Boolean]
+      def downloaded? = downloaded
+
+      # @return [Boolean] whether the original has a +Message-ID+, by which
+      #   its stored copy is found and a reply names it.
+      def message_id? = !id.start_with?('gloda:')
+    end
+
+    # An attachment as a message lists it; {Mailbox#attachment} has its content.
+    #
+    # @!attribute [r] name
+    #   @return [String] sender-authored
+    # @!attribute [r] content_type
+    #   @return [String] lowercased
+    # @!attribute [r] size
+    #   @return [Integer] decoded bytes, but +-1+ when unknown and meaningless
+    #     for a +message/rfc822+ part (+0+ on IMAP, an unrelated number on a
+    #     local store); display it, never enforce it
+    # @!attribute [r] part
+    #   @return [String] MIME part number, Thunderbird numbering: root +"1"+,
+    #     children +"1.1"+, +"1.2"+, …
+    # @!attribute [r] external
+    #   @return [Boolean] whether the bytes live at a remote URL, not in the
+    #     message
+    class AttachmentInfo < Data.define(:name, :content_type, :size, :part, :external); end
+
+    # What the index holds.
+    #
+    # @!attribute [r] messages
+    #   @return [Integer] those a search can return, copies counted one by one
+    # @!attribute [r] downloaded
+    #   @return [Integer] how many of them Gloda saw the body of
+    # @!attribute [r] folders
+    #   @return [Integer]
+    # @!attribute [r] never_indexed
+    #   @return [Integer] how many of the folders Gloda skips
+    # @!attribute [r] newest
+    #   @return [Time, nil] the latest message's date
+    class Stats < Data.define(:messages, :downloaded, :folders, :never_indexed, :newest); end
+
     # What a search found, and what it could not look into.
     #
     # @!attribute [r] hits
-    #   @return [Array<Gloda::Mail::Hit>] best first, or newest first without a query
+    #   @return [Array<Hit>] best first, or newest first without a query
     # @!attribute [r] more
     #   @return [Boolean] see {#more?}
     # @!attribute [r] excluded_folders
@@ -54,9 +145,10 @@ module ThunderbirdDesktop
     # filters all have to. Without a query, it lists by the filters alone.
     #
     # @param query [String]
-    # @param from [String, nil] a part of the author, as {Gloda::Mail#search}.
-    # @param to [String, nil] a part of the recipients.
-    # @param subject [String, nil] a part of the subject.
+    # @param from [String, nil] a part of the author, in any case; no
+    #   character is a wildcard.
+    # @param to [String, nil] the same of the recipients.
+    # @param subject [String, nil] the same of the subject.
     # @param after [Time, nil] inclusive.
     # @param before [Time, nil] inclusive.
     # @param folder [String, nil] a name {MailFolder#named?} knows; it may be
@@ -90,7 +182,7 @@ module ThunderbirdDesktop
     def folders = MailFolder.all(backend: @backend, profile: @profile)
 
     # @param id [String] a hit's.
-    # @return [Gloda::Mail::Message, nil] +nil+ when there is no such message.
+    # @return [Message, nil] +nil+ when there is no such message.
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] as {#search}.
     # @raise [UnsupportedSchema]
@@ -106,7 +198,7 @@ module ThunderbirdDesktop
 
     # What is in the index, to tell a missing mail from a missing mailbox.
     #
-    # @return [Gloda::Mail::Stats]
+    # @return [Stats]
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] as {#search}.
     # @raise [UnsupportedSchema]
@@ -167,9 +259,9 @@ module ThunderbirdDesktop
       raise wanted.empty? ? UnknownFolder.new(name, all) : FolderNotIndexed.new(wanted)
     end
 
-    # @param attachments [Array<Gloda::Attachment, ForwardedMail::Attachment>]
+    # @param attachments [Array<AttachmentInfo, ForwardedMail::Attachment>]
     # @param number [Integer] from 1; +Array#[]+ raises for one of 20 digits.
-    # @return [Gloda::Attachment, ForwardedMail::Attachment, nil]
+    # @return [AttachmentInfo, ForwardedMail::Attachment, nil]
     def nth(attachments, number) = (attachments[number - 1] if number <= attachments.size)
 
     # @param forward [Attachment]
@@ -236,8 +328,8 @@ module ThunderbirdDesktop
       nil
     end
 
-    # @param message [Gloda::Mail::Message]
-    # @param path [String] {Gloda::Attachment}'s +part+, e.g. +"1.2"+.
+    # @param message [Message]
+    # @param path [String] {AttachmentInfo}'s +part+, e.g. +"1.2"+.
     # @return [::Mail::Part]
     def part_at(message, path)
       path.split('.').drop(1).reduce(::Mail.new(@store.message(message))) do |part, number|

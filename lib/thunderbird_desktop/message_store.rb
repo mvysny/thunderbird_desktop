@@ -38,9 +38,13 @@ module ThunderbirdDesktop
   #
   # Stateless, so safe to share between threads: every call reads +prefs.js+ and
   # the mbox afresh.
+  #
+  # @api private
   class MessageStore
     # A folder can't be mapped to a readable mbox, or the message is too large
     # to open.
+    #
+    # @api public
     class Error < ThunderbirdDesktop::Error; end
 
     # @return [Integer] largest raw message read into memory. A 25 MB
@@ -87,7 +91,7 @@ module ThunderbirdDesktop
 
     # The stored copy of a message from the index.
     #
-    # @param message [Gloda::Mail::Message]
+    # @param message [Mailbox::Message]
     # @return [String] as {#raw_message}.
     # @raise [NoMessageId]
     # @raise [NotStored]

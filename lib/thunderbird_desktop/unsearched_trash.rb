@@ -23,6 +23,8 @@ module ThunderbirdDesktop
   # be checked so: without its bodies downloaded it has no mbox, however full.
   #
   # Safe to share between threads: no state of its own, and {Gloda} locks.
+  #
+  # @api private
   class UnsearchedTrash
     # @param backend [Gloda::Mail]
     # @param profile [Profile]

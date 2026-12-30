@@ -37,6 +37,8 @@ module ThunderbirdDesktop
   # the window spans at most {MAX_SPAN}; past those, {Unexpandable}.
   #
   # Immutable.
+  #
+  # @api private
   class Recurrence
     # Raised for a series this class won't expand: a rule part, zone or date
     # it can't read, or one past the guards. The message says which, but never

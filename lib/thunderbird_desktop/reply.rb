@@ -13,8 +13,7 @@ module ThunderbirdDesktop
   #   reply.subject  # => "Re: Plans"
   #   reply.thread   # => ["plan-1@lumo.example", "plan-2@example.com", "plan-3@lumo.example"]
   #   reply.author   # => "Mira Koskinen", for ReplyDraft.quote
-  #   drafts.reply(from: reply.from, to: reply.to, cc: reply.cc, subject: reply.subject,
-  #                thread: reply.thread, body: 'Thursday works.')
+  #   drafts.reply(reply, body: 'Thursday works.')
   #
   # **The addresses are unvetted.** Whoever sent the original chose them, a
   # +Reply-To+ that isn't its +From+ included, and wrote +subject+ and +author+:
@@ -38,7 +37,7 @@ module ThunderbirdDesktop
   # @!attribute [r] own
   #   @return [Boolean] see {#own?}
   class Reply < Data.define(:from, :to, :cc, :subject, :thread, :author, :own)
-    # @param id [String] a {Gloda::Mail::Hit}'s.
+    # @param id [String] a {Mailbox::Hit}'s.
     # @param backend [Gloda::Mail]
     # @param profile [Profile] whose +prefs.js+ names the user's addresses, and
     #   whose offline store has the headers that Gloda doesn't keep.

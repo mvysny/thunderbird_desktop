@@ -15,7 +15,7 @@ module ThunderbirdDesktop
   #   gloda = Gloda.new(gloda_path: profile.gloda_path, cache_dir: dir)
   #   gloda.available?                       # is the Gloda file present?
   #   Gloda::Mail.new(gloda: gloda)          # mail search + read
-  #   Gloda::Contacts.new(gloda: gloda)      # name → address + novelty
+  #   Contacts.new(gloda: gloda)             # name → address + novelty
   #   gloda.close                            # closes the snapshot connection
   #
   # A view queries through {#with_fresh_db}; it never caches the connection
@@ -60,6 +60,8 @@ module ThunderbirdDesktop
   #
   # The +cache_dir+ is what must stay unshared — two instances over one
   # snapshot path +cp -f+ under each other's open fd.
+  #
+  # @api private
   class Gloda
     # How much of one body part Gloda keeps: it indexes with +saneBodySize+,
     # Thunderbird's +MAX_SANE_BODY_PART_SIZE+ (+MimeMessageEmitter.sys.mjs+). A
@@ -114,7 +116,7 @@ module ThunderbirdDesktop
     # @return [Boolean] whether the Gloda index file exists.
     def available? = File.file?(@source)
 
-    # Yield the snapshot connection, guaranteed current. The sole seam the {Gloda::Mail} / {Gloda::Contacts} views
+    # Yield the snapshot connection, guaranteed current. The sole seam the {Gloda::Mail} / {Contacts} views
     # query through; they never cache the returned connection, because a
     # rebuild reopens it.
     #

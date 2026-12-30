@@ -229,7 +229,8 @@ describe ThunderbirdDesktop::Gloda::Mail do
 
   it 'counts what the index holds, without the deleted' do
     with_mail do |mail|
-      assert_equal GlodaMail::Stats.new(messages: 7, downloaded: 5, folders: 2, never_indexed: 0, newest: D4),
+      assert_equal ThunderbirdDesktop::Mailbox::Stats.new(messages: 7, downloaded: 5, folders: 2, never_indexed: 0,
+                                                          newest: D4),
                    mail.stats
     end
   end

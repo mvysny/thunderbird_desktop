@@ -73,6 +73,8 @@ module ThunderbirdDesktop
   # the source (so reflink's copy-on-write extent share is available;
   # +--reflink=auto+ degrades to a full copy elsewhere). {#delete} removes
   # it; a crash can strand it (re-derivable data).
+  #
+  # @api private
   class DatabaseSnapshot
     # @return [Array<String>] what SQLite puts beside a database, by suffix.
     SIDECARS = %w[-wal -shm -journal].freeze

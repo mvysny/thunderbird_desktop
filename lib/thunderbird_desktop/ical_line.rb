@@ -24,6 +24,8 @@ module ThunderbirdDesktop
   # so it would be dead code.
   #
   # Immutable.
+  #
+  # @api private
   module IcalLine
     # One attendee or organizer, parsed from an +ATTENDEE+/+ORGANIZER+ line.
     # +email+ falls back from the +EMAIL+ param to the +mailto:+ value,
@@ -41,6 +43,8 @@ module ThunderbirdDesktop
     #   @return [String, nil] raw +CUTYPE+ (+"INDIVIDUAL"+, +"RESOURCE"+…).
     # @!attribute [r] organizer
     #   @return [Boolean] whether the line was an +ORGANIZER+, not an +ATTENDEE+.
+    #
+    # @api public
     class Attendee < Data.define(:name, :email, :status, :role, :cutype, :organizer)
       # @return [Boolean] the ORGANIZER (vs a plain attendee).
       def organizer? = organizer

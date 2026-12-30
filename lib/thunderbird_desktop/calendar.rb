@@ -13,7 +13,7 @@ module ThunderbirdDesktop
   #
   #   cal = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db], cache_dir: dir)
   #   cal.event_count     # 0 → nothing cached (prompt the user to enable Offline Support)
-  #   cal.search(query: 'standup', limit: 10)
+  #   cal.search(query: 'standup', limit: 10).hits
   #   cal.read(hit.id)
   #
   # Like {Gloda}, every query runs against {DatabaseSnapshot} copies,
@@ -88,6 +88,17 @@ module ThunderbirdDesktop
       def recurring? = recurring
     end
 
+    # What a search found.
+    #
+    # @!attribute [r] hits
+    #   @return [Array<Hit>] in the order {Calendar#search} tells
+    # @!attribute [r] more
+    #   @return [Boolean] see {#more?}
+    class Page < Data.define(:hits, :more)
+      # @return [Boolean] whether more matched than +limit+.
+      def more? = more
+    end
+
     # One event in full.
     #
     # @!attribute [r] id
@@ -158,7 +169,7 @@ module ThunderbirdDesktop
 
     # Search events by title / description / location.
     #
-    #   cal.search(query: 'hang around', recurring: false, limit: 15)
+    #   cal.search(query: 'hang around', recurring: false, limit: 15).hits
     #   # the one-off events titled "…hang around" — not the 50 whose
     #   # description merely contains the common word "around"
     #
@@ -175,7 +186,7 @@ module ThunderbirdDesktop
     # {Recurrence} expands it and each occurrence in the range is a hit of
     # its own, earliest first from an +after+:
     #
-    #   cal.search(query: '', limit: 15, after: monday, before: friday_night)
+    #   cal.search(after: monday, before: friday_night, limit: 15).hits
     #   # => standup Mon, standup Wed, planning Thu, standup Fri
     #
     # Without one, the series surfaces once, dated at its current occurrence
@@ -184,17 +195,18 @@ module ThunderbirdDesktop
     # +UID_R<ical-datetime>@google.com+; {#base_uid} plus {#fold_series}
     # collapse the whole lot to that one hit.
     #
-    # @param query [String] substring over title + DESCRIPTION + LOCATION.
+    # @param query [String] substring over title + DESCRIPTION + LOCATION;
+    #   without one, every event the filters leave.
     # @param limit [Integer] max events.
     # @param after [Time, nil] only events starting on/after this instant.
     # @param before [Time, nil] only events starting on/before this instant.
     # @param recurring [Boolean, nil] +true+ → only recurring events, +false+
     #   → only single (non-recurring) events, +nil+ → both.
     # @param now [Time] the clock {#current_of} reads.
-    # @return [Array<Hit>]
+    # @return [Page]
     # @raise [Busy] as {#event_count}.
     # @raise [UnsupportedSchema]
-    def search(query:, limit:, after: nil, before: nil, recurring: nil, now: Time.now)
+    def search(limit:, query: '', after: nil, before: nil, recurring: nil, now: Time.now)
       words = query.to_s.scan(/[[:alnum:]]+/).map { |w| fold(w) }
       ranged = !(after || before).nil?
       today = local_midnight(now)
@@ -223,8 +235,8 @@ module ThunderbirdDesktop
       # are internal ranking keys (see #search_db), dropped from the shape.
       # From an +after+ the cap must cut the far end, not the days nearest it.
       order = after ? 1 : -1
-      series.sort_by { |h| [-h[:score], order * h[:start].to_i] }
-            .first(limit).map { |h| Hit.new(**h.except(:score, :phrase)) }
+      best = series.sort_by { |h| [-h[:score], order * h[:start].to_i] }.first(limit)
+      Page.new(hits: best.map { |h| Hit.new(**h.except(:score, :phrase)) }, more: series.size > limit)
     end
 
     # Full event detail for one event UID; for a recurring one, that of its

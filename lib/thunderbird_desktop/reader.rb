@@ -6,8 +6,8 @@ module ThunderbirdDesktop
   #   reader = ThunderbirdDesktop.open(profile: Profile.discover, cache_dir: '~/.cache/my-app')
   #   reader.health.index                                  # => :present
   #   reader.mail.search(query: 'invoice', limit: 10).hits
-  #   reader.contacts.resolve('jon', limit: 5)
-  #   reader.calendar.search(query: 'standup', limit: 10)
+  #   reader.contacts.search(query: 'jon', limit: 5).hits
+  #   reader.calendar.search(query: 'standup', limit: 10).hits
   #   reader.close
   #
   # It only reads, and writes to nothing but the cache folder; {Drafts} is what
@@ -46,7 +46,7 @@ module ThunderbirdDesktop
     # @return [Mailbox]
     attr_reader :mail
 
-    # @return [Gloda::Contacts]
+    # @return [Contacts]
     attr_reader :contacts
 
     # @return [Calendar]
@@ -60,7 +60,7 @@ module ThunderbirdDesktop
       @gloda = Gloda.new(gloda_path: profile.gloda_path, cache_dir: File.join(cache_dir, 'mail'))
       @backend = Gloda::Mail.new(gloda: @gloda)
       @mail = Mailbox.new(backend: @backend, profile:)
-      @contacts = Gloda::Contacts.new(gloda: @gloda)
+      @contacts = Contacts.new(gloda: @gloda)
       @calendar = Calendar.new(calendar_dbs: [profile.calendar_cache_db, profile.calendar_local_db],
                                cache_dir: File.join(cache_dir, 'calendar'))
     end
@@ -86,7 +86,7 @@ module ThunderbirdDesktop
     # Which of the user's addresses mail in these folders is answered from. For
     # one message, {Mailbox#reply_to} knows better: it sees whom it was sent to.
     #
-    # @param folder_uris [Array<String>] {Gloda::Mail::Message}'s.
+    # @param folder_uris [Array<String>] {Mailbox::Message}'s.
     # @return [Array<Accounts::Identity>] each account's default one first.
     def identities_for(folder_uris)
       accounts = Accounts.read(@profile)

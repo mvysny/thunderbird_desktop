@@ -139,12 +139,12 @@ So search only when the file exists *and* the setting isn't known to be off
 - **`contacts` / `identities` / `contactAttributes`** — the email↔name
   correspondence graph. `contacts` is **dead for resolution** — `frecency` /
   `popularity` are 0 for every row and `name` is unreliable (often a bare
-  address or junk), so {ThunderbirdDesktop::Gloda::Contacts#resolve} reads the
+  address or junk), so {ThunderbirdDesktop::Contacts#search} reads the
   *decoded* `c3author` / `c4recipients` columns instead (name + address
   together, with a natural per-message frequency). `identities(kind, value)` is
   unused too: it holds **every author**, so a domain that only ever wrote *to*
   the user would count as known the moment its mail is indexed, and an attacker
-  earns that by writing first. {Gloda::Contacts#domains_sent_to}, the
+  earns that by writing first. {Contacts#domains_sent_to}, the
   recipient-novelty check, reads `c4recipients` of Sent-folder messages instead
   (on the testbed the look-alike `northwlnd-bank.example` and the attacker's
   `kettle-co-payments.example` now warn, `lumo-studio.example` doesn't).
@@ -318,7 +318,7 @@ is **mbox** (extensionless files, `file(1)` "Mailbox text"), under
   and no `attachmentInfos`, even with the server reachable (testbed, 159: 14
   attachment mails in a folder with its Offline flag cleared). A NULL
   `c2attachmentNames` is the tell — a parsed message with none has `""` — which
-  {ThunderbirdDesktop::Gloda::Mail::Message#downloaded?} tells. Downloading the folder
+  {ThunderbirdDesktop::Mailbox::Message#downloaded?} tells. Downloading the folder
   later makes Gloda re-index them with body and attachment list. "Not stored" is left for a copy gone from the offline
   store after Gloda indexed it with a body.
 - **Read live, without a snapshot:** an mbox has no SQLite-style lock, and a

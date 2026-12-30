@@ -91,15 +91,15 @@ describe ThunderbirdDesktop::Reader do
       assert_equal [:absent, 0, nil, 0, { mail: nil, calendar: nil }],
                    [health.index, health.messages, health.newest, health.events, health.schemas]
       [-> { reader.mail.search(query: 'x', limit: 1) }, -> { reader.mail.read('m0@x') }, -> { reader.mail.folders },
-       -> { reader.contacts.resolve('jon', limit: 1) }].each { |query| assert_raises(ThunderbirdDesktop::EmptyIndex, &query) }
+       -> { reader.contacts.search(query: 'jon', limit: 1) }].each { |query| assert_raises(ThunderbirdDesktop::EmptyIndex, &query) }
     end
   end
 
   it 'reads mail, contacts and calendars, and deletes its copies when closed' do
     with_reader do |reader, dir|
       assert_equal 'Hello', reader.mail.read(reader.mail.search(query: 'plans', limit: 1).hits.first.id).body
-      assert_equal ['jon@x.example'], reader.contacts.resolve('jon', limit: 5).map(&:address)
-      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).map(&:title)
+      assert_equal ['jon@x.example'], reader.contacts.search(query: 'jon', limit: 5).hits.map(&:address)
+      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).hits.map(&:title)
       copies = -> { Dir.glob(File.join(dir, 'cache', '**', '*.sqlite')) }
       assert_equal 2, copies.call.size
       reader.close
@@ -142,7 +142,7 @@ describe ThunderbirdDesktop::Reader do
       assert_equal 0, reader.health.events
       make_calendar(dir)
       assert_equal 1, reader.health.events
-      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).map(&:title)
+      assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).hits.map(&:title)
     end
   end
 
