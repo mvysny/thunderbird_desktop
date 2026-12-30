@@ -42,7 +42,8 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 
 - `lib/thunderbird_desktop/` — `Profile` and `Accounts` find things. `Reader` reads, through `Mailbox` (over `Gloda::Mail`, `MailFolder`, `MessageStore`, `Reply`), `Gloda::Contacts` and `Calendar`; `DatabaseSnapshot` copies for them. `Drafts` opens what `MailtoUri`, `ReplyDraft` and `IcsEvent` build, through `Outbox` and `Launcher`.
 - `spec/thunderbird_desktop/` — on fixtures; needs no Thunderbird.
-- `spec/live/` — against this machine's Thunderbird.
+- `spec/live/` — against this machine's Thunderbird; `mail/` is the mailbox of `mailbox_spec.rb`.
+- `dev/testbed.rb` — `Testbed`, for the live specs only: has a real Thunderbird download and index a mailbox. We write only its input, never its stores.
 
 ## Conventions
 
@@ -57,7 +58,7 @@ Every fact lives in exactly one of these; the others link to it. A `pikuri:D_…
 ## Commands
 
 - `bundle exec rake` — specs on fixtures, rubocop, `sig/` from the YARD tags, then `design/verify_design_tripwires.sh`; CI runs it on Ruby 3.3, 3.4 and 4.0 and fails on a `sig/` diff (`.github/workflows/ci.yml`).
-- `bundle exec rake live` — starts the installed Thunderbird headless in a throwaway home and stops it; fails at once if a program it needs is missing (`spec/live/live_helper.rb`, `CONTRIBUTING.md` § "Developing"); CI runs it in a Fedora container.
+- `bundle exec rake live` — starts the installed Thunderbird headless in throwaway homes, empty and with a small mailbox, and stops it; fails at once as root or if a program it needs is missing (`spec/live/live_helper.rb`, `CONTRIBUTING.md` § "Developing"); CI runs it in a Fedora container.
 - `bundle exec rspec spec/thunderbird_desktop/profile_spec.rb:42` — one test.
 
 ## Skills this project follows

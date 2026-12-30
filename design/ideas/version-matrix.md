@@ -29,8 +29,8 @@ second packager, with its own default preferences: what its search setting start
 
 ## First step
 
-A `debian:testing` job in CI running `rake live`, then `debian:stable`. The mailbox follows once
-`real-mailbox-on-fedora.md` has one.
+A `debian:testing` job in CI running `rake live`, then `debian:stable`. `rake live` includes a
+small mailbox, whose dovecot 2.4 configuration an older dovecot won't take.
 
 ## Open
 
