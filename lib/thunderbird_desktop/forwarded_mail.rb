@@ -119,7 +119,7 @@ module ThunderbirdDesktop
 
       name = part.header[:content_type]&.filename if name == ''
       name unless name == ''
-    rescue EncodingError # an encoded word beside raw bytes, which the mail gem can't join
+    rescue EncodingError, TypeError # as in .decode_word, or an encoded word beside raw bytes
       name = Utf8.of(part.header[:content_disposition]&.value)[/filename\s*=\s*"?([^";]+)/i, 1]
       decode(name) if name
     end
@@ -150,16 +150,25 @@ module ThunderbirdDesktop
     end
     private_class_method :mail_name
 
+    # A header's text with its encoded words decoded, each on its own: one that the +mail+ gem
+    # can't decode stays as sent, and spoils no other.
+    #
     # @api private
-    # @param raw [String] a header's text as sent.
-    # @return [String] valid UTF-8, its encoded words decoded; or as sent if there is a
-    #   UTF-16 one inside another, which the +mail+ gem can't join.
+    # @param raw [String] as sent.
+    # @return [String] valid UTF-8.
     def self.decode(raw)
-      text = Utf8.of(raw)
-      Utf8.of(::Mail::Encodings.value_decode(text))
-    rescue EncodingError
-      text
+      # From the bytes, as a word may have some of its own charset unescaped: =?iso-8859-1?Q?Fakt\xFAra?=
+      Utf8.of(::Mail::Encodings.collapse_adjacent_encodings(raw.b).map { decode_word(_1) }.join)
     end
+
+    # @param text [String] with one encoded word at most, or several of one charset.
+    # @return [String] valid UTF-8.
+    def self.decode_word(text)
+      Utf8.of(::Mail::Encodings.value_decode(text))
+    rescue EncodingError, TypeError # a TypeError for =?internal?Q?Hi?=, an encoding that Ruby has but is nil
+      Utf8.of(text)
+    end
+    private_class_method :decode_word
 
     # Yields every leaf part with its Gloda-style part path (+"1.2.2"+:
     # the root is +1+) and its {.kind}.

@@ -173,19 +173,25 @@ describe ThunderbirdDesktop::ForwardedMail do
       "=?UTF-8?Q?Fakt=C3=BAra?= za \xE8aj" => "Faktúra za \uFFFDaj", # mail.subject raises
       "Fakt\xFAra" => "Fakt\uFFFDra",
       "Faktúra\r\n za čaj" => 'Faktúra za čaj',
+      "=?iso-8859-1?Q?Fakt\xFAra?= za \xE8aj" => "Faktúra za \uFFFDaj", # a raw byte in the word too
+      # A space between two words is not part of the text (RFC 2047, 6.2).
+      '=?ISO-2022-JP-2?B?YWJjZA==?= =?UTF-8?Q?Fakt=C3=BAra?=' => '=?ISO-2022-JP-2?B?YWJjZA==?=Faktúra',
+      '=?internal?Q?Hi?= 4471' => '=?internal?Q?Hi?= 4471',
       '=?big5?B?=?UTF-16LE?B?YQ==?=' => '=?big5?B?=?UTF-16LE?B?YQ==?=', # a word in a word
       '' => '' }.each do |sent, subject|
       forward = described_class.parse('Subject: '.b + sent.b + "\r\n\r\nHello".b)
       assert_equal subject, forward.subject
       assert_predicate forward.subject, :valid_encoding?
     end
+    assert_predicate described_class.parse('Subject: =?UTF8-KDDI?B?68q5?=').subject, :valid_encoding? # no such letters
     assert_nil described_class.parse("From: sami@example.com\r\n\r\nHello").subject
   end
 
   it "names a forward by its subject also if that can't be decoded" do
-    subject = '=?big5?B?=?UTF-16LE?B?YQ==?='
-    tree = "Content-Type: message/rfc822\n\nSubject: #{subject}\nContent-Type: text/plain; charset=utf-8\n\nHello"
-    assert_equal ["#{subject}.eml"], listed(tree)
+    ['=?big5?B?=?UTF-16LE?B?YQ==?=', '=?internal?Q?Hi?='].each do |subject|
+      tree = "Content-Type: message/rfc822\n\nSubject: #{subject}\nContent-Type: text/plain; charset=utf-8\n\nHello"
+      assert_equal ["#{subject}.eml"], listed(tree)
+    end
   end
 
   it 'takes the next name for an empty one' do

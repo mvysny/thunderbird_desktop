@@ -3845,11 +3845,18 @@ module ThunderbirdDesktop
     # _@return_ — +"Lunch on Friday.eml"+ or +"ForwardedMessage.eml"+.
     def self.mail_name: (::Mail::Part part) -> String
 
-    # _@param_ `raw` — a header's text as sent.
+    # A header's text with its encoded words decoded, each on its own: one that the +mail+ gem
+    # can't decode stays as sent, and spoils no other.
     # 
-    # _@return_ — valid UTF-8, its encoded words decoded; or as sent if there is a
-    # UTF-16 one inside another, which the +mail+ gem can't join.
+    # _@param_ `raw` — as sent.
+    # 
+    # _@return_ — valid UTF-8.
     def self.decode: (String raw) -> String
+
+    # _@param_ `text` — with one encoded word at most, or several of one charset.
+    # 
+    # _@return_ — valid UTF-8.
+    def self.decode_word: (String text) -> String
 
     # Yields every leaf part with its Gloda-style part path (+"1.2.2"+:
     # the root is +1+) and its {.kind}.
