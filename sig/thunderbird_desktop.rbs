@@ -123,6 +123,8 @@ module ThunderbirdDesktop
   class Gloda
     PART_CAP: Integer
     ADDRESS_END: Regexp
+    HEADER_ADDRESS: Regexp
+    NOBODY: Regexp
     RECIPIENTS: String
 
     # _@param_ `text` — a mail's body, as Gloda keeps it.
@@ -131,20 +133,36 @@ module ThunderbirdDesktop
     def self.cut?: (String text) -> bool
 
     # Removes the literal +undefined+ that Gloda writes at the end of
-    # +c3author+ / +c4recipients+, once for each person without a name in the
-    # address book:
+    # +c3author+ when the author isn't in the address book, and keeps the name
+    # that stands there when they are:
     # 
-    #   Gloda.strip_undefined('Mira <mira@lumo.example>, bob@x.example undefined undefined')
-    #   # => "Mira <mira@lumo.example>, bob@x.example"
+    #   Gloda.strip_undefined('Mira <mira@lumo.example> undefined')  # => "Mira <mira@lumo.example>"
+    #   Gloda.strip_undefined('juha@x.example Juha Salo')            # => "juha@x.example Juha Salo"
     # 
-    # Only what follows the last address is touched, so a person named
+    # Only what follows the address is touched, so a person named
     # "undefined" survives. A substring filter on the raw column needs no
     # stripping: the suffix never stops a substring from matching.
     # 
-    # _@param_ `cell` — a +c3author+ or +c4recipients+ value.
+    # _@param_ `cell` — a +c3author+ value; {strip_names} is for +c4recipients+.
     # 
     # _@return_ — +cell+ without the suffix; +nil+ stays +nil+.
     def self.strip_undefined: (String? cell) -> String?
+
+    # Removes the address-book names that Gloda writes at the end of
+    # +c4recipients+, an +undefined+ for each person without one:
+    # 
+    #   Gloda.strip_names('Mira <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined Ilse Berg')
+    #   # => "Mira <mira@lumo.example>, tomas@garden.example"
+    # 
+    # They would read as the last recipient's, and nothing tells whose they are:
+    # Ilse is in the mail's +Cc+. Such a name can be an address too, and is told from a
+    # recipient by the space before it. So one like +Pia <pia@old.example>+ or
+    # +Lind, pia@old.example+ still passes for a recipient.
+    # 
+    # _@param_ `cell` — a +c4recipients+ value.
+    # 
+    # _@return_ — the +To+ header's part of it, +""+ if the mail has none; +nil+ stays +nil+.
+    def self.strip_names: (String? cell) -> String?
 
     # Folds the case of any script, where SQLite's +LIKE+ and +lower+ know only
     # ASCII. {#with_fresh_db}'s connection has it as an SQL function:
@@ -2422,7 +2440,7 @@ module ThunderbirdDesktop
     # recipients). Tolerates the real-data noise: missing brackets, quoted
     # nicknames.
     # 
-    # _@param_ `cell` — with {Gloda.strip_undefined} applied.
+    # _@param_ `cell` — without what Gloda adds, but for an author's name.
     # 
     # _@param_ `needles` — {#fold}ed query terms.
     # 

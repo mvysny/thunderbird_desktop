@@ -14,13 +14,6 @@ This file is the work for 2026-12-30: what gives a wrong answer, and the mails t
 
 ## Next, a case at a time
 
-1. **People who are in the address book.** Gloda adds their names to `c4recipients` after the last address
-   (`GlodaFundAttr.sys.mjs`, not tried on a real Thunderbird). On a made-up profile with the cell
-   `Mira Koskinen <mira@lumo.example>, tomas@garden.example Mira Koskinen undefined`, a contact search for "mira"
-   also finds `tomas@garden.example`, named Mira Koskinen: the wrong person's address. `Hit#to` shows the name
-   after Tomas too. It takes a last recipient without a name, and somebody on the mail with a card.
-   First a live spec, with a card in the testbed's address book. Lean for the fix: ignore what follows the last
-   address in `c4recipients`.
 2. **The mails that are only a file** in `spec/live/mail/` and an `it`, one per fact in `design/thunderbird.md`:
    - the Outlook, Apple Mail and odd-leaf samples, with `compare-forwards`. First of these, as the numbering of
      attachments was measured on 159 alone, and a wrong number opens another attachment;
