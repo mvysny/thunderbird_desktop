@@ -407,7 +407,7 @@ tell "no events" from "nothing cached" ({ThunderbirdDesktop::Calendar#event_coun
   `Recurrence` expands it; a search without a range, and a read, date it at
   its current occurrence instead. An edited occurrence's `recurrence_id` is the
   instant it replaces, so the expansion drops that date and the row reports it
-  (`pikuri:D_recurrence_expansion`).
+  (`D_recurrence_expansion`).
 
 Companions: `cal_todos` (VTODO, same shape); `cal_properties(item_id, key,
 value, recurrence_id, recurrence_id_tz, cal_id)` (DESCRIPTION, LOCATION, …), where an

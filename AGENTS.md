@@ -21,6 +21,7 @@ anything itself, and never changes Thunderbird's own data.
 | `CONTRIBUTING.md` | what to install to develop it, the steps to cut a release | — |
 | `AGENTS.md` (this) | promises, invariants, the module map, conventions, commands | every turn |
 | `design/thunderbird.md` | what Thunderbird does on disk and takes on its command line, each fact with version and date | lazy |
+| `design/decisions.md` | why this and not that — `D_` entries, FAQ-shaped | lazy |
 | `design/ideas/` | not yet decided — one file per idea, `ls` is the index, `waiting/` for what can't start yet, deleted on graduation | transient |
 | doc comments | what one symbol does and why it is shaped so | at the symbol |
 
