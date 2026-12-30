@@ -121,7 +121,8 @@ describe ThunderbirdDesktop::Reader do
     with_reader do |reader, dir|
       SQLite3::Database.new(File.join(dir, 'calendar-data', 'local.sqlite')) { |db| db.execute('ALTER TABLE cal_events DROP COLUMN flags') }
       [-> { reader.calendar.search(query: 'x', limit: 1) }, -> { reader.calendar.read('e1') }].each do |query|
-        assert_match(/calendar \(.*flags/, assert_raises(ThunderbirdDesktop::UnsupportedSchema, &query).message)
+        assert_equal "can't read this version of Thunderbird's calendar (no such column: flags).",
+                     assert_raises(ThunderbirdDesktop::UnsupportedSchema, &query).message
       end
     end
   end

@@ -41,4 +41,7 @@ small mailbox, whose dovecot 2.4 configuration an older dovecot won't take.
   next surprise before a user does. Who reads a red nightly?
 - `Q_calendar_schema`: 163.0b4's calendar has schema 24, where 162.0 has 23. An empty one reads fine; what
   changed isn't known.
+- `Q_changed_meaning`: a missing column raises `UnsupportedSchema`, but one that kept its name and changed
+  its meaning, say a date in milliseconds, is read wrong in silence. Only a test with real mail and events
+  on that version finds it.
 - `Q_images`: Debian unstable changes daily, so a red run may be Debian's fault. Pin images by date?

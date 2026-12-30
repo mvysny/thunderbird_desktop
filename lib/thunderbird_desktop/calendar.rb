@@ -295,7 +295,7 @@ module ThunderbirdDesktop
         yield @conns.values
       end
     rescue SQLite3::SQLException => e
-      raise UnsupportedSchema, "can't read this version of Thunderbird's calendar (#{e.message})."
+      raise UnsupportedSchema.new('calendar', e.message)
     rescue SQLite3::Exception, SystemCallError => e
       raise UnreadableDatabase.new('calendar', e)
     end
