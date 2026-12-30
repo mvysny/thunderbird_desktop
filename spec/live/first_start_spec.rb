@@ -10,12 +10,13 @@ require_relative 'live_helper'
 describe 'a first start of the installed Thunderbird' do
   # @return [Array<Integer>] pids of the Thunderbirds started in +home+.
   def started_in(home)
-    Dir.glob('/proc/[0-9]*').select do |dir|
+    dirs = Dir.glob('/proc/[0-9]*').select do |dir|
       File.read("#{dir}/comm").start_with?('thunderbird') &&
         File.binread("#{dir}/environ").split("\0").include?("HOME=#{home}")
     rescue SystemCallError # gone meanwhile, or another user's
       false
-    end.map { File.basename(_1).to_i }
+    end
+    dirs.map { File.basename(_1).to_i }
   end
 
   # @param seconds [Integer]
@@ -34,8 +35,10 @@ describe 'a first start of the installed Thunderbird' do
   def assert_isolated
     seen = "#{@home}/seen"
     stand_in = "#{@home}/stand-in"
-    File.write(stand_in, "#!/bin/sh\necho \"$HOME|$XDG_CONFIG_HOME|$MOZ_HEADLESS\" > '#{seen}.tmp' && mv '#{seen}.tmp' '#{seen}'\n",
-               perm: 0o755)
+    File.write(stand_in, <<~SH, perm: 0o755)
+      #!/bin/sh
+      echo "$HOME|$XDG_CONFIG_HOME|$MOZ_HEADLESS" > '#{seen}.tmp' && mv '#{seen}.tmp' '#{seen}'
+    SH
     ThunderbirdDesktop::Launcher.new(thunderbird_bin: stand_in).launch('')
     wait_for('stand-in', seconds: 5) { File.exist?(seen) }
     assert_equal "#{@home}|#{@home}/.config|1", File.read(seen).chomp
@@ -94,7 +97,8 @@ describe 'a first start of the installed Thunderbird' do
     # Below the EmptyIndex, for the columns the queries name.
     gloda = ThunderbirdDesktop::Gloda.new(gloda_path: profile.gloda_path, cache_dir: "#{@home}/snapshot")
     mail = ThunderbirdDesktop::Gloda::Mail.new(gloda:)
-    assert_empty mail.search(query: 'invoice', limit: 5, from: 'a', to: 'b', subject: 'c', after: Time.at(0), before: Time.now)
+    assert_empty mail.search(query: 'invoice', limit: 5, from: 'a', to: 'b', subject: 'c', after: Time.at(0),
+                             before: Time.now)
     assert_empty mail.search(query: '', limit: 5)
     gloda.close
   end

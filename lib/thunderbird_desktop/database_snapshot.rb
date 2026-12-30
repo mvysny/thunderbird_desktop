@@ -100,6 +100,9 @@ module ThunderbirdDesktop
       [counter, read_bytes(wal, 16, 8), File.size?(wal)].freeze
     end
 
+    # @param path [String]
+    # @param offset [Integer]
+    # @param length [Integer]
     # @return [String, nil] exactly +length+ bytes, or +nil+ if the file is
     #   missing or too short.
     def self.read_bytes(path, offset, length)
@@ -163,6 +166,8 @@ module ThunderbirdDesktop
 
     private
 
+    # @param attempts [Integer]
+    # @param backoff [Float]
     # @return [String, nil] why the last try failed, or +nil+ once a
     #   settled copy is in place.
     def copy_bracketed(attempts, backoff)
@@ -219,6 +224,8 @@ module ThunderbirdDesktop
 
     # A reflink where the filesystem has them, else a full copy.
     #
+    # @param from [String]
+    # @param to [String]
     # @return [String, nil] +cp+'s complaint, or +nil+ on success.
     def cp(from, to)
       output, status = Open3.capture2e('cp', '--reflink=auto', '-f', from, to)

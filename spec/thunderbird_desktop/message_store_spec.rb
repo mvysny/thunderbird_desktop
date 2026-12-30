@@ -73,7 +73,7 @@ describe ThunderbirdDesktop::MessageStore do
     end
   end
 
-  it "maps a second account on the same host to its own directory, by prefs.js" do
+  it 'maps a second account on the same host to its own directory, by prefs.js' do
     uri = 'imap://other%40example.com@imap.example.com/INBOX'
 
     with_store(mbox: mbox_message('target@x', 'second account'), path: %w[ImapMail imap.example-1.com],

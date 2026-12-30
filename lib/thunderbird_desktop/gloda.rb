@@ -70,6 +70,8 @@ module ThunderbirdDesktop
     PART_CAP = 20 * 1024
 
     # A literal +undefined+ right after an address, closing +>+ or bare.
+    #
+    # @return [Regexp]
     UNDEFINED_AFTER_ADDRESS = /(>|@[^\s<>,;"']+) undefined\b/
 
     # Removes the literal +undefined+ Gloda writes after every address in
@@ -124,7 +126,8 @@ module ThunderbirdDesktop
     #
     # @param fts [Boolean] whether the block queries the +fts+ table, which is
     #   then built first if need be.
-    # @yield [SQLite3::Database] the fresh snapshot connection.
+    # @yieldparam db [SQLite3::Database] the fresh snapshot connection.
+    # @yieldreturn [Object]
     # @return [Object] the block's value.
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] when Thunderbird is busy and no copy exists yet.
@@ -148,6 +151,7 @@ module ThunderbirdDesktop
     # settles for the older copy ({DatabaseSnapshot#refresh}), so several queries
     # that make one answer belong in one block. The lock spans it.
     #
+    # @yieldreturn [Object]
     # @return [Object] the block's value.
     # @raise [EmptyIndex] when there is no index file.
     # @raise [Busy] when Thunderbird is busy and no copy exists yet.
@@ -208,6 +212,7 @@ module ThunderbirdDesktop
 
     private
 
+    # @yieldreturn [Object]
     # @return [Object] the block's value.
     # @raise [UnsupportedSchema]
     # @raise [UnreadableDatabase]

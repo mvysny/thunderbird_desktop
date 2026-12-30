@@ -14,5 +14,5 @@ module ThunderbirdDesktop
   #   @return [String] decoded: UTF-8 for a text part, binary otherwise. Also
   #     binary, as the sender wrote it, for a text that is neither in the charset
   #     it names nor in UTF-8.
-  Attachment = Data.define(:handle, :name, :content_type, :bytes)
+  class Attachment < Data.define(:handle, :name, :content_type, :bytes); end
 end

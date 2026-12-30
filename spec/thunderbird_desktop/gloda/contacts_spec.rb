@@ -70,7 +70,7 @@ describe ThunderbirdDesktop::Gloda::Contacts do
   it 'ranks the real contact above a same-name spoofer, with the Sent signal' do
     with_contacts do |contacts|
       cands = contacts.resolve('martin', limit: 10)
-      addrs = cands.map { |c| c.address }
+      addrs = cands.map(&:address)
       assert_equal 'martin@vysny.me', addrs.first, 'the mailed contact ranks first'
       assert_includes addrs, 'evil@phish.example', 'the spoofer still surfaces (honest)'
       assert_operator addrs.index('martin@vysny.me'), :<, addrs.index('evil@phish.example')
@@ -85,7 +85,7 @@ describe ThunderbirdDesktop::Gloda::Contacts do
 
   it 'never surfaces my own address or a co-recipient for a name query' do
     with_contacts do |contacts|
-      addrs = contacts.resolve('martin', limit: 10).map { |c| c.address }
+      addrs = contacts.resolve('martin', limit: 10).map(&:address)
       refute_includes addrs, 'me@example.com', 'own address on the Sent message is filtered out'
     end
   end
@@ -100,7 +100,7 @@ describe ThunderbirdDesktop::Gloda::Contacts do
 
   it 'returns every matching recipient in a multi-recipient cell (domain query)' do
     with_contacts do |contacts|
-      addrs = contacts.resolve('acme', limit: 10).map { |c| c.address }
+      addrs = contacts.resolve('acme', limit: 10).map(&:address)
       assert_equal %w[alice@acme.com bob@acme.com], addrs.sort
     end
   end

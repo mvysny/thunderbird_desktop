@@ -129,7 +129,8 @@ describe ThunderbirdDesktop::Profile do
       roots = %i[snap apt xdg].to_h { |variant| [variant, File.join(home, variant.to_s)] }
       FileUtils.mkdir_p([roots[:apt], File.join(roots[:xdg], 'b.default-release')])
       File.write(File.join(roots[:xdg], 'profiles.ini'),
-                 "[Profile1]\nPath=a.default\n[InstallX]\nDefault=b.default-release\n[Profile0]\nPath=b.default-release\n")
+                 "[Profile1]\nPath=a.default\n[InstallX]\nDefault=b.default-release\n" \
+                 "[Profile0]\nPath=b.default-release\n")
       File.write(File.join(roots[:xdg], 'b.default-release', 'global-messages-db.sqlite'), 'x' * 1_200_000)
 
       assert_equal "#{roots[:snap]}: no such folder; #{roots[:apt]}: no profiles.ini; #{roots[:xdg]}: " \
@@ -193,7 +194,8 @@ describe ThunderbirdDesktop::Profile do
           profile = Profile.discover(profile_dir: File.join(home, 'profile'))
           File.write(profile.prefs_path, prefs) if prefs
           File.write(File.join(profile.dir, 'compatibility.ini'),
-                     "[Compatibility]\nLastVersion=162.0\nLastPlatformDir=#{home}/program\nLastAppDir=#{home}/program\n")
+                     "[Compatibility]\nLastVersion=162.0\n" \
+                     "LastPlatformDir=#{home}/program\nLastAppDir=#{home}/program\n")
           yield profile, home
         end
       end
@@ -266,7 +268,7 @@ describe ThunderbirdDesktop::Profile do
         with_profile(defaults: { 'all-redhat.js' => pref(false) }) do |profile, home|
           program = "#{home}/caf".b + "\xE9".b
           File.rename(File.join(home, 'program'), program)
-          File.binwrite(File.join(profile.dir, 'compatibility.ini'), "LastPlatformDir=".b + program + "\n")
+          File.binwrite(File.join(profile.dir, 'compatibility.ini'), "LastPlatformDir=#{program}\n")
           assert_equal :off, profile.gloda_setting
         end
       end
