@@ -6,7 +6,7 @@ require_relative '../../dev/testbed'
 
 # Mail that this machine's own Thunderbird downloaded and indexed, and events it
 # stored, read while it still runs. The mail is in mail/*.eml, the events in
-# calendar.ics.
+# calendars/*.ics.
 #
 # Not on a snap, which has a /tmp of its own and so can't open the profile there.
 describe 'a mailbox the installed Thunderbird wrote',
@@ -23,6 +23,10 @@ describe 'a mailbox the installed Thunderbird wrote',
   def mail(*names) = names.map { File.binread("#{__dir__}/mail/#{_1}.eml") }
 
   # @param name [String]
+  # @return [String]
+  def calendar(name) = File.read("#{__dir__}/calendars/#{name}.ics", encoding: 'UTF-8')
+
+  # @param name [String]
   # @return [Array<Array>] the account's folders of that name, without Local Folders' own.
   def folders(name)
     @reader.mail.folders.select { _1.named?(name) && _1.account == 'alex@novak.example' }
@@ -37,8 +41,10 @@ describe 'a mailbox the installed Thunderbird wrote',
                  'Junk' => mail('kettle-prize') },
       special_use: { 'Kôš' => '\Trash', 'Junk' => '\Junk' }
     )
-    calendar = File.read("#{__dir__}/calendar.ics", encoding: 'UTF-8')
-    @testbed = Testbed.start(home: @home, account:, calendar:, **confinement)
+    subscribed = [Testbed::NetworkCalendar.new(name: 'Work', ics: calendar('work'), offline: true),
+                  Testbed::NetworkCalendar.new(name: 'Family', ics: calendar('family'), offline: false)]
+    @testbed = Testbed.start(home: @home, account:, calendar: calendar('home'), network_calendars: subscribed,
+                             **confinement)
     profile = ThunderbirdDesktop::Profile.discover(profile_dir: @testbed.profile_dir)
     @reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{@home}/snapshot")
   end
@@ -99,7 +105,7 @@ describe 'a mailbox the installed Thunderbird wrote',
 
   it 'finds and reads an event, its guests included' do
     page = @reader.calendar.search(query: 'kosice', limit: 5)
-    assert_equal [1, []], [page.hits.size, page.unsearched_calendars]
+    assert_equal 1, page.hits.size
     # In a local calendar, as Thunderbird names the one it makes in English.
     event = @reader.calendar.read(page.hits.first.id)
     assert_equal ['Home', 'Dentist, check-up', 'CONFIRMED'], [event.calendar, event.title, event.status]
@@ -145,6 +151,23 @@ describe 'a mailbox the installed Thunderbird wrote',
     hits = @reader.calendar.search(query: 'rent', after: Time.local(2026, 10, 1), limit: 9).hits
     assert_equal [10, 11, 12].map { Time.utc(2026, _1, 1) }, hits.map(&:start)
     assert(hits.all? { _1.recurring? && _1.all_day? })
+  end
+
+  it 'finds the events of a network calendar with Offline Support' do
+    hits = @reader.calendar.search(query: 'budget', limit: 5).hits
+    # Outlook's name for the zone, which the feed defines itself.
+    found = hits.map { [_1.calendar, _1.location, _1.start, _1.start_tz] }
+    assert_equal [['Work', 'Teams', Time.utc(2026, 10, 20, 12), 'Central Europe Standard Time']], found
+
+    # At 10:00 in Helsinki, but for the one moved by a day; the clocks went back on 25 October.
+    hits = @reader.calendar.search(query: 'one-to-one', after: Time.utc(2026, 10, 1), limit: 9).hits
+    assert_equal [Time.utc(2026, 10, 21, 7), Time.utc(2026, 10, 29, 11), Time.utc(2026, 11, 4, 8)], hits.map(&:start)
+    assert_equal(hits.map(&:start), hits.map { @reader.calendar.read(_1.id).start })
+  end
+
+  it 'names a network calendar without Offline Support, whose events it cannot find' do
+    page = @reader.calendar.search(query: 'birthday', limit: 5)
+    assert_equal [[], ['Family']], [page.hits, page.unsearched_calendars]
   end
 
   # Nested, as RSpec runs these after all of the above, whose mailbox they change.

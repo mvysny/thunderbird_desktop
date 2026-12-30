@@ -40,8 +40,19 @@ class Testbed
     def initialize(address:, name:, folders:, special_use: {}) = super
   end
 
+  # A calendar elsewhere that the user subscribed to.
+  #
+  # @!attribute [r] name
+  #   @return [String]
+  # @!attribute [r] ics
+  #   @return [String] its events, as iCalendar text
+  # @!attribute [r] offline
+  #   @return [Boolean] whether its Offline Support is on; without it Thunderbird
+  #     keeps the events in memory only.
+  class NetworkCalendar < Data.define(:name, :ics, :offline); end
+
   # Returns once the mail is downloaded, indexed and committed, and the events are
-  # in the calendar.
+  # in the calendars.
   #
   # @param home [String] an empty folder, Thunderbird's home; the caller deletes it.
   # @param account [Account]
@@ -57,14 +68,16 @@ class Testbed
   # @param account [Account]
   # @param calendar [String, nil] iCalendar text, whose events go to the local
   #   calendar that every new profile has.
+  # @param network_calendars [Array<NetworkCalendar>]
   # @param command [Array<String>] what starts Thunderbird, as +%w[flatpak run org.mozilla.thunderbird]+.
   # @param env [Hash{String => String}] what the command needs in its environment.
   # @param profile_dir [String] in +home+; a sandboxed Thunderbird doesn't see all of it.
-  def initialize(home:, account:, calendar: nil, command: ['thunderbird'], env: {},
-                 profile_dir: File.join(home, 'profile'))
+  def initialize(home:, account:, calendar: nil, network_calendars: [], command: ['thunderbird'],
+                 env: {}, profile_dir: File.join(home, 'profile'))
     @home = home
     @account = account
     @calendar = calendar
+    @network_calendars = network_calendars
     @command = command
     @env = env
     @profile_dir = profile_dir
@@ -78,6 +91,7 @@ class Testbed
     @session = Session.start(home: @home, profile_dir: @profile_dir, command: @command, env: @env)
     sync
     run('add-events.js', @calendar) if @calendar
+    @network_calendars.each { subscribe(_1) }
     started = true
   ensure # not a rescue, which a SIGTERM's SignalException would pass
     stop unless started
@@ -107,6 +121,16 @@ class Testbed
     counts = @account.folders.to_h { |folder, messages| ["#{@account.address}/#{folder}", messages.size] }
     included = include && "#{@account.address}/#{include}"
     run('sync.js', Dovecot::PASSWORD, counts, included)
+  end
+
+  # @param calendar [NetworkCalendar]
+  # @return [void]
+  def subscribe(calendar)
+    # In the profile, as a sandboxed Thunderbird may see nothing else.
+    file = File.join(@profile_dir, "#{calendar.name}.ics")
+    File.write(file, calendar.ics)
+    events = calendar.ics.scan(/^UID:.*/).uniq.size # an edited occurrence is part of its series
+    run('subscribe.js', calendar.name, "file://#{file}", events, calendar.offline)
   end
 
   # @param script [String] a file in +testbed/js/+.

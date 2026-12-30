@@ -1,8 +1,8 @@
 # Test against a real mailbox, natively on Fedora
 
 **Begun:** `rake live` has the installed Thunderbird download, index and serve a few mails,
-Trash and Junk included, and the events of a local calendar (`dev/testbed.rb`, `spec/live/mailbox_spec.rb`), in
-about 5 s. No test covers the rest of what a real Thunderbird writes: most mail shapes, network calendars, and
+Trash and Junk included, and the events of a local and two network calendars (`dev/testbed.rb`, `spec/live/mailbox_spec.rb`), in
+about 5 s. No test covers the rest of what a real Thunderbird writes: most mail shapes, and
 the contacts. pikuri's testbed had many of them, until it was dropped on 2026-12-30
 (`pikuri:D_thunderbird_testbed`); its samples and scripts are in pikuri's git at `babeb47e`, in
 `pikuri-thunderbird/dev/testbed/`. The specs on fixtures hold what we believe Thunderbird writes; the first real profile proved
@@ -13,8 +13,10 @@ strangers counted as correspondents).
 
 Each is a mail in `spec/live/mail/` or an option of `Testbed`, and one `it`:
 
-1. **A cached network calendar** in `cache.sqlite`, as pikuri's: of type `ics`, with a `file://` address and
-   `cache.enabled`. Beside it one without the cache, which `Page#unsearched_calendars` has to name.
+1. **A bug the network calendar found: a series in a Windows time zone isn't expanded.** Outlook's feeds name
+   theirs `Central Europe Standard Time`, which `Recurrence#zone` doesn't know, so a search finds a weekly
+   meeting only at its first date, and only the log says so. It needs a table from Windows names to Olson's, as
+   Unicode CLDR's `windowsZones.xml`. To test, give `spec/live/calendars/work.ics`'s "Budget review" an `RRULE`.
 2. **The contacts.** `Contacts` reads the index's own author and recipient columns, so they need no address
    book, only mail: a Sent folder (`special_use`), whose people rank first and make `domains_sent_to`; a
    stranger who writes under a friend's name; a name with a comma, and an address without a name.
