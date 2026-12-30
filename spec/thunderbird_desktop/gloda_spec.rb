@@ -24,9 +24,15 @@ describe ThunderbirdDesktop::Gloda do
 
   def add_message(fake) = fake.mail(from: 'eve@x.example', subject: 'Z', body: 'a zebra appeared')
 
-  it 'strips the literal undefined only right after an address' do
+  it 'strips every literal undefined, but only after the last address' do
     assert_equal 'Mira <mira@lumo.example>, bob@x.example',
-                 Gloda.strip_undefined('Mira <mira@lumo.example> undefined, bob@x.example undefined')
+                 Gloda.strip_undefined('Mira <mira@lumo.example>, bob@x.example undefined undefined')
+    # Of three people, the second is in the address book.
+    assert_equal 'A <a@x.example>, B <b@x.example>, C <c@x.example> Bob',
+                 Gloda.strip_undefined('A <a@x.example>, B <b@x.example>, C <c@x.example> undefined Bob undefined')
+    assert_equal 'undefined <u@x.example>, B <b@x.example>',
+                 Gloda.strip_undefined('undefined <u@x.example>, B <b@x.example> undefined undefined')
+    assert_equal 'undisclosed-recipients:;', Gloda.strip_undefined('undisclosed-recipients:;')
     assert_equal 'Undefined <u@x.example>', Gloda.strip_undefined('Undefined <u@x.example> undefined')
     assert_equal 'me@x.example', Gloda.strip_undefined('me@x.example')
     assert_equal 'Martin <m@x.example> Martin Vyšný', Gloda.strip_undefined('Martin <m@x.example> Martin Vyšný')

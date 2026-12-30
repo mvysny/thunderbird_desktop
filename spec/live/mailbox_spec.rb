@@ -33,13 +33,19 @@ describe 'a mailbox the installed Thunderbird wrote',
            .map { [_1.path, _1.role, _1.messages, _1.searched] }
   end
 
+  # @param query [String]
+  # @return [Array<Array>] the contacts found: address, name, how many mails, and how many the user sent.
+  def people(query)
+    @reader.contacts.search(query:, limit: 5).hits.map { [_1.address, _1.name, _1.count, _1.sent] }
+  end
+
   before(:context) do
     @home = Dir.mktmpdir('thunderbird-live-')
     account = Testbed::Account.new(
       address: 'alex@novak.example', name: 'Alex Novak',
-      folders: { 'INBOX' => mail('invoice', 'lunch', 'lunch-reply'), 'Kôš' => mail('kettle-tips'),
-                 'Junk' => mail('kettle-prize') },
-      special_use: { 'Kôš' => '\Trash', 'Junk' => '\Junk' }
+      folders: { 'INBOX' => mail('invoice', 'lunch', 'lunch-reply', 'stranger-1', 'stranger-2'),
+                 'Sent' => mail('kiln-day'), 'Kôš' => mail('kettle-tips'), 'Junk' => mail('kettle-prize') },
+      special_use: { 'Sent' => '\Sent', 'Kôš' => '\Trash', 'Junk' => '\Junk' }
     )
     subscribed = [Testbed::NetworkCalendar.new(name: 'Work', ics: calendar('work'), offline: true),
                   Testbed::NetworkCalendar.new(name: 'Family', ics: calendar('family'), offline: false)]
@@ -58,8 +64,8 @@ describe 'a mailbox the installed Thunderbird wrote',
   it 'has every message in its index, and its search on' do
     health = @reader.health
     puts "Thunderbird #{health.thunderbird_version}, Gloda schema #{health.schemas[:mail]}, #{health.messages} messages"
-    assert_equal [:on, :present, 3], [health.search_setting, health.index, health.messages]
-    assert_equal 3, @reader.mail.stats.downloaded
+    assert_equal [:on, :present, 6], [health.search_setting, health.index, health.messages]
+    assert_equal 6, @reader.mail.stats.downloaded
     assert health.profile.mail_account?
   end
 
@@ -101,6 +107,28 @@ describe 'a mailbox the installed Thunderbird wrote',
     %w[trash Kôš junk].each do |name|
       assert_raises(ThunderbirdDesktop::FolderNotIndexed, name) { @reader.mail.search(folder: name, limit: 5) }
     end
+  end
+
+  it 'tells the people a mail went to, and nothing that Gloda adds' do
+    hit = @reader.mail.search(subject: 'kiln day', limit: 5).hits.first
+    assert_equal '"Koskinen, Mira" <mira@lumo-studio.example>, Virtánen, Jana <jana@pottery.example>, ' \
+                 'tomas@garden.example', hit.to
+    assert_equal hit.to, @reader.mail.read(hit.id).to
+  end
+
+  it "finds a person's address, and puts whom the user wrote to before a stranger of the same name" do
+    # The stranger wrote twice, and the user to Jana once.
+    assert_equal [['jana@pottery.example', 'Virtánen, Jana', 1, 1],
+                  ['jana.virtanen@prizes.example', 'Jana Virtánen', 2, 0]], people('jana virtanen')
+    # An author, a recipient, and "Koskinen, Mira" beside others.
+    assert_equal [['mira@lumo-studio.example', 'Mira Koskinen', 3, 1]], people('koskinen')
+    # An address without a name.
+    assert_equal [['tomas@garden.example', nil, 1, 1]], people('tomas')
+  end
+
+  it 'tells the domains the user has sent mail to from those that only wrote' do
+    domains = %w[prizes.example garden.example lumo-studio.example kettle.example]
+    assert_equal %w[garden.example lumo-studio.example], @reader.contacts.domains_sent_to(domains)
   end
 
   it 'finds and reads an event, its guests included' do

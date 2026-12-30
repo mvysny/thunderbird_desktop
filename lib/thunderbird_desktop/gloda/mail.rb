@@ -84,7 +84,7 @@ module ThunderbirdDesktop
       # @param limit [Integer] max hits after dedup.
       # @param from [String, nil] substring match on the author, in any case;
       #   no character is a wildcard.
-      # @param to [String, nil] the same on the recipients.
+      # @param to [String, nil] the same on the +To+ recipients.
       # @param subject [String, nil] the same on the subject.
       # @param after [Time, nil] only messages on/after this instant.
       # @param before [Time, nil] only messages on/before this instant.

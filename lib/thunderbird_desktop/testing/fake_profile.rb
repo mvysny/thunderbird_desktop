@@ -374,7 +374,7 @@ module ThunderbirdDesktop
           SQL
           db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
                      [db.last_insert_row_id, body, subject.sub(/\A(?:Re:\s*)+/i, ''), names, author,
-                      recipients.map { "#{_1} undefined" }.join(', ')])
+                      recipients.join(', ') + (' undefined' * recipients.size)])
         end
       end
 

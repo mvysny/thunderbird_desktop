@@ -170,10 +170,15 @@ So search only when the file exists *and* the setting isn't known to be off
   `kettle-co-payments.example` now warn, `lumo-studio.example` doesn't).
 - **A literal `undefined` in the author/recipient text.** Gloda writes
   `Mira Koskinen <mira@lumo-studio.example> undefined` into
-  `c3author` / `c4recipients` for every address but the owner's own as
-  author (the owner as a recipient gets it too), probably an address-book
-  field for a contact that isn't in the address book. Both views strip it
+  `c3author` / `c4recipients`. It stands for the address-book name of a person without one, and Gloda
+  appends these at the end, one per person, `Cc` and `Bcc` included, not after each address:
+  `Mira <…>, Jana <…> undefined undefined`. The owner as author gets none, as a recipient one
+  (`GlodaFundAttr.sys.mjs`, and seen on 162.0-1.fc45, 2026-12-30). Both views strip it
   through {ThunderbirdDesktop::Gloda.strip_undefined}.
+- **`c4recipients` has the `To` header only**, no `Cc` and no `Bcc` (`_indexRecipients` in
+  `GlodaFundAttr.sys.mjs`; of those Gloda adds a display name from the address book, if there is one). Their
+  addresses are in `messageAttributes`: the attribute `involves` has a row per person of a message, whose `value`
+  is an `identities.id`, the author's and the `Bcc` ones included (162.0-1.fc45, over IMAP, 2026-12-30).
 - **A comma inside a name isn't always quoted there.** `"Koskinen, Mira" <…>` keeps its quotes, but the same
   name sent as an encoded word (`=?UTF-8?Q?Koskinen=2C_Mira?=`) is stored as `Koskinen, Mira <…>`, so the
   columns can't be split at commas alone (162.0-1.fc45, over IMAP, 2026-12-30).

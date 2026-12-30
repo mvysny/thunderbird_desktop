@@ -75,24 +75,31 @@ module ThunderbirdDesktop
     # @return [Boolean] whether it looks cut at {PART_CAP}.
     def self.cut?(text) = text.bytesize >= PART_CAP
 
-    # A literal +undefined+ right after an address, closing +>+ or bare.
+    # An address's end: its closing +>+, or a bare one from its +@+ on.
     #
     # @return [Regexp]
-    UNDEFINED_AFTER_ADDRESS = /(>|@[^\s<>,;"']+) undefined\b/
+    ADDRESS_END = />|@[^\s<>,;"']+/
+    private_constant :ADDRESS_END
 
-    # Removes the literal +undefined+ Gloda writes after every address in
-    # +c3author+ / +c4recipients+ but the owner's own as author:
+    # Removes the literal +undefined+ that Gloda writes at the end of
+    # +c3author+ / +c4recipients+, once for each person without a name in the
+    # address book:
     #
-    #   Gloda.strip_undefined('Mira <mira@lumo.example> undefined, bob@x.example undefined')
+    #   Gloda.strip_undefined('Mira <mira@lumo.example>, bob@x.example undefined undefined')
     #   # => "Mira <mira@lumo.example>, bob@x.example"
     #
-    # Only the word right after an address goes, so a person named
-    # "Undefined" survives. A substring filter on the raw column needs no
+    # Only what follows the last address is touched, so a person named
+    # "undefined" survives. A substring filter on the raw column needs no
     # stripping: the suffix never stops a substring from matching.
     #
     # @param cell [String, nil] a +c3author+ or +c4recipients+ value.
     # @return [String, nil] +cell+ without the suffix; +nil+ stays +nil+.
-    def self.strip_undefined(cell) = cell&.gsub(UNDEFINED_AFTER_ADDRESS, '\1')
+    def self.strip_undefined(cell)
+      return cell unless cell&.match?(ADDRESS_END)
+
+      *start, rest = cell.rpartition(ADDRESS_END)
+      [*start, rest.gsub(/ undefined\b/, '')].join
+    end
 
     # Folds the case of any script, where SQLite's +LIKE+ and +lower+ know only
     # ASCII. {#with_fresh_db}'s connection has it as an SQL function:

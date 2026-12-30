@@ -122,21 +122,22 @@ module ThunderbirdDesktop
   # @api private
   class Gloda
     PART_CAP: Integer
-    UNDEFINED_AFTER_ADDRESS: Regexp
+    ADDRESS_END: Regexp
 
     # _@param_ `text` — a mail's body, as Gloda keeps it.
     # 
     # _@return_ — whether it looks cut at {PART_CAP}.
     def self.cut?: (String text) -> bool
 
-    # Removes the literal +undefined+ Gloda writes after every address in
-    # +c3author+ / +c4recipients+ but the owner's own as author:
+    # Removes the literal +undefined+ that Gloda writes at the end of
+    # +c3author+ / +c4recipients+, once for each person without a name in the
+    # address book:
     # 
-    #   Gloda.strip_undefined('Mira <mira@lumo.example> undefined, bob@x.example undefined')
+    #   Gloda.strip_undefined('Mira <mira@lumo.example>, bob@x.example undefined undefined')
     #   # => "Mira <mira@lumo.example>, bob@x.example"
     # 
-    # Only the word right after an address goes, so a person named
-    # "Undefined" survives. A substring filter on the raw column needs no
+    # Only what follows the last address is touched, so a person named
+    # "undefined" survives. A substring filter on the raw column needs no
     # stripping: the suffix never stops a substring from matching.
     # 
     # _@param_ `cell` — a +c3author+ or +c4recipients+ value.
@@ -277,7 +278,7 @@ module ThunderbirdDesktop
       # 
       # _@param_ `from` — substring match on the author, in any case; no character is a wildcard.
       # 
-      # _@param_ `to` — the same on the recipients.
+      # _@param_ `to` — the same on the +To+ recipients.
       # 
       # _@param_ `subject` — the same on the subject.
       # 
@@ -915,7 +916,7 @@ module ThunderbirdDesktop
     # 
     # _@param_ `from` — a part of the author, in any case; no character is a wildcard.
     # 
-    # _@param_ `to` — the same of the recipients.
+    # _@param_ `to` — the same of the +To+ recipients, not the +Cc+ ones.
     # 
     # _@param_ `subject` — the same of the subject.
     # 
@@ -1025,7 +1026,7 @@ module ThunderbirdDesktop
     # @!attribute [r] from
     #   @return [String, nil] the author, name and address
     # @!attribute [r] to
-    #   @return [String, nil] every recipient, Cc included
+    #   @return [String, nil] the +To+ recipients; Thunderbird's index has the +Cc+ ones elsewhere
     # @!attribute [r] subject
     #   @return [String, nil] without its +Re:+, which Gloda drops
     # @!attribute [r] folder
@@ -1048,7 +1049,7 @@ module ThunderbirdDesktop
       # _@return_ — the author, name and address
       attr_reader from: String?
 
-      # _@return_ — every recipient, Cc included
+      # _@return_ — the +To+ recipients; Thunderbird's index has the +Cc+ ones elsewhere
       attr_reader to: String?
 
       # _@return_ — without its +Re:+, which Gloda drops
