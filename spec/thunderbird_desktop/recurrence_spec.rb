@@ -73,7 +73,7 @@ describe ThunderbirdDesktop::Recurrence do
   # A stranger's invitation can carry the rule, and ice_cube has no loop guard.
   it 'refuses what it cannot bound or read' do
     ['RRULE:FREQ=SECONDLY', 'RRULE:FREQ=DAILY;COUNT=5000', 'RRULE:FREQ=WEEKLY;BYDAY=XX',
-     'EXRULE:FREQ=WEEKLY', 'EXDATE:tomorrow'].each do |line|
+     'EXRULE:FREQ=WEEKLY', 'EXDATE:tomorrow', 'EXDATE:20261399', 'RDATE:20260102T990000'].each do |line|
       assert_raises(Recurrence::Unexpandable, line) do
         starts(start: Time.utc(2026, 1, 1), tz: 'UTC', lines: [line], after: Time.utc(2026, 1, 1), before: nil)
       end

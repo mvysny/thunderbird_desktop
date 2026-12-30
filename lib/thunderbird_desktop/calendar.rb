@@ -411,7 +411,7 @@ module ThunderbirdDesktop
       before = frame(hit, before)
       recurrence(hit, cal_id, series).starts(after:, before:).map { |start| starting_at(hit, start) }
     rescue Recurrence::Unexpandable => e
-      ThunderbirdDesktop.logger.warn("not expanding recurring event #{hit[:id]}: #{e.message}")
+      log_unexpandable(cal_id, e)
       stored = hit[:start].between?(after || hit[:start], before || hit[:start])
       stored ? [hit] : []
     end
@@ -439,7 +439,7 @@ module ThunderbirdDesktop
       start = rec.starts(after: today, before: nil).first || rec.starts(after: nil, before: today - 1).last
       start ? starting_at(hit, start) : hit
     rescue Recurrence::Unexpandable => e
-      ThunderbirdDesktop.logger.warn("not expanding recurring event #{hit[:id]}: #{e.message}")
+      log_unexpandable(cal_id, e)
       hit
     end
 
@@ -449,6 +449,15 @@ module ThunderbirdDesktop
     def pick_current(hits, today)
       upcoming = hits.select { |h| h[:start] && h[:start] >= frame(h, today) }
       upcoming.empty? ? hits.max_by { |h| h[:start].to_i } : upcoming.min_by { |h| h[:start] }
+    end
+
+    # Names the calendar, not the event: the organizer's program wrote the UID.
+    #
+    # @param cal_id [String]
+    # @param error [Recurrence::Unexpandable]
+    # @return [void]
+    def log_unexpandable(cal_id, error)
+      ThunderbirdDesktop.logger.warn("not expanding a recurring event in calendar #{cal_id}: #{error.message}")
     end
 
     # @param hit [Hash] a master's (see {#search_db}).
