@@ -5,14 +5,15 @@ calendars, and open a new mail, a reply or an event in it for you to review. It 
 Thunderbird's own files and command line. It never touches the network, never sends or imports
 anything itself, and never changes Thunderbird's own data.
 
-**Not released yet**, and its API still changes. It grew in
+Its API still changes: before 1.0, a breaking change bumps the minor version, and the
+[`CHANGELOG.md`](CHANGELOG.md) says how to migrate. It grew in
 [pikuri](https://github.com/mvysny/pikuri), whose `pikuri-thunderbird` makes tools for an AI agent of
 it; this gem knows nothing of LLMs. Where it is heading: [`design/ideas/`](design/ideas/).
 
 ## Try it
 
 ```ruby
-gem 'thunderbird_desktop', git: 'https://github.com/mvysny/thunderbird_desktop.git', branch: 'master'
+gem 'thunderbird_desktop', '~> 0.1.0' # in your Gemfile, or: gem install thunderbird_desktop
 ```
 
 ```ruby

@@ -25,10 +25,11 @@ Gem::Specification.new do |spec|
   spec.metadata = {
     'source_code_uri' => spec.homepage,
     'bug_tracker_uri' => "#{spec.homepage}/issues",
+    'changelog_uri' => "#{spec.homepage}/blob/master/CHANGELOG.md",
     'rubygems_mfa_required' => 'true'
   }
 
-  spec.files = Dir['lib/**/*.rb', 'sig/**/*.rbs', 'LICENSE*', 'README.md', 'design/thunderbird.md']
+  spec.files = Dir['lib/**/*.rb', 'sig/**/*.rbs', 'LICENSE*', 'README.md', 'CHANGELOG.md', 'design/thunderbird.md']
   spec.require_paths = ['lib']
 
   spec.add_dependency 'zeitwerk', '~> 2.7'

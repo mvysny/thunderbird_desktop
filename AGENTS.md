@@ -18,6 +18,7 @@ anything itself, and never changes Thunderbird's own data.
 | File | Owns | Loaded |
 |---|---|---|
 | `README.md` | the pitch, a tour of the public API, why a mail isn't found, the versions tested | — |
+| `CHANGELOG.md` | what each release changed for the gem's users; such a change adds its line under Unreleased | — |
 | `CONTRIBUTING.md` | what to install to develop it, the steps to cut a release | — |
 | `AGENTS.md` (this) | promises, invariants, the module map, conventions, commands | every turn |
 | `design/thunderbird.md` | what Thunderbird does on disk and takes on its command line, each fact with version and date | lazy |

@@ -70,21 +70,20 @@ THUNDERBIRD_FLATPAK=org.mozilla.thunderbird_esr bundle exec rake live   # one
 
 ## Releasing
 
-`0.2.0` stands for the new version. The first release, 0.1.0, needs a few things more:
-[`release-0-1-0.md`](design/ideas/waiting/release-0-1-0.md).
+`0.2.0` stands for the new version. Before 1.0, a breaking change bumps the minor version, anything else the patch.
 
 1. **Master is green:** `bundle exec rake` and `bundle exec rake live` pass here, and CI passes on the
    commit you are about to release.
-2. **README is current:** "Try it" shows the main happy path, "Tested with" the versions tested.
+2. **README is current:** "Try it" shows the main happy path and the new version, "Tested with" the versions tested.
 3. **Bump the version** in `lib/thunderbird_desktop/version.rb`.
 4. **`bundle install`**, so `Gemfile.lock` records the new version: CI installs from the lockfile frozen
    and fails on a stale one.
 5. **`CHANGELOG.md`:** rename `## [Unreleased]` to `## [0.2.0] - <YYYY-MM-DD>` and open a fresh, empty
    `## [Unreleased]` above it.
-6. **Commit** the three files: `Release 0.2.0`.
-7. **`bundle exec rake release`** builds `pkg/thunderbird_desktop-0.2.0.gem`, tags `v0.2.0`, pushes the
-   commit and the tag, and pushes the gem to rubygems.org. It refuses a dirty tree, and asks for an OTP
-   (the gemspec sets `rubygems_mfa_required`).
+6. **Commit** it all: `Release 0.2.0`.
+7. **`bundle exec rake release`** builds `pkg/thunderbird_desktop-0.2.0.gem`, checks the version and its
+   CHANGELOG heading, runs `rake` once more, tags `v0.2.0`, pushes the commit and the tag, and pushes the gem
+   to rubygems.org. It refuses a dirty tree, and asks for an OTP (the gemspec sets `rubygems_mfa_required`).
 
    On a new machine, `gem signin` first, in your own terminal: answer **y** to `push_rubygem` (it defaults
    to No) and leave the gem scope blank, or the push fails with "This API key cannot perform the specified
