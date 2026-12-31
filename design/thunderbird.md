@@ -201,8 +201,9 @@ So search only when the file exists *and* the setting isn't known to be off
   `List-Post: NO` and `<MAILTO:…>` give none, and `<mailto:dev@lists.example?subject=x>` an address with the `?subject=x`
   in it. **A mail with only its headers has none**, whatever its `List-Post` (testbed, 162.0-1.fc45 and Debian's 153.7.0
   ESR alike, 2026-12-31): the header is read only from the whole mail, by `/<mailto:([^<>]+)>/` (162's source, only read).
-- **A reply can give a list its poster's name in `To`.** What the compose window has for a mail `From: Jon Snow via Dev
-  <dev@lists.example>`, `To: Dev <dev@lists.example>`, with a `List-Post`, by its `Reply-To` (same versions and day):
+- **A reply can give a list its poster's name in `To`**, which {ThunderbirdDesktop::Contacts} knows by its ` via `. What
+  the compose window has for a mail `From: Jon Snow via Dev <dev@lists.example>`, `To: Dev <dev@lists.example>`, with a
+  `List-Post`, by its `Reply-To` (same versions and day):
 
   | `Reply-To` | Reply | Reply All | Reply List |
   |---|---|---|---|

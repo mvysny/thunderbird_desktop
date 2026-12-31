@@ -39,6 +39,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
     'empty group at the end' => { To: 'tomas@garden.example, Team: ;' },
     'to a list' => { To: 'dev@lists.example' },
     'to a list with a List-Post' => { To: 'ops@lists.example' },
+    'reply to a list with a List-Post' => { To: 'Jon Snow via Ops <ops@lists.example>' },
     'to somebody named by a stranger' => { To: 'kim@snow.example' },
     'myself too' => { To: "tomas@garden.example, #{me}", Cc: 'Tomas <tomas@garden.example>' },
     'later card' => { To: 'lena@later.example' },
@@ -172,7 +173,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
   it "finds a list with a List-Post by no poster's name, and shows a stranger's name for nobody who has another" do
     assert_equal [['dev@lists.example', 'Jon Snow via Dev', 3, 1], ['jon@snow.example', 'Jon Snow', 2, 0]],
                  people('jon snow')
-    assert_equal [['ops@lists.example', 'Ops', 3, 1]], people('ops')
+    assert_equal [['ops@lists.example', 'Ops', 4, 2]], people('ops')
     assert_equal [['nell@member.example', 'Nell Frost', 1, 0]], people('nell')
     assert_equal [['kim@snow.example', 'Kim Snow', 3, 1]], people('kim')
     assert_equal [['kim@snow.example', 'The Boss', 3, 1]], people('boss')

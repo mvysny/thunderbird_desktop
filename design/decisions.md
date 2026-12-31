@@ -130,4 +130,4 @@ the same {ThunderbirdDesktop::Reader}.
 - **Put whoever has the name as their own first**, taking the name in most of somebody's mails for it — tried, and wrong
   for people who use two. The user had written to `Mira <mk@x.example>` 3 times and she had signed as Mira Koskinen
   twice, but `mira koskinen` gave a stranger of that name with one mail before her. The guess was for a mailing list
-  that has a poster's name, `Jon Snow via Dev`, and Gloda tells those: `thunderbird.md`, `mailing-list`.
+  that has a poster's name, `Jon Snow via Dev`, and Gloda tells those lists: `thunderbird.md`, `mailing-list`.

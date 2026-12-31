@@ -119,8 +119,9 @@ module ThunderbirdDesktop
     # accents aside (but +strauss+ may miss a +Strauß+): +mar vys+ and +martin@vys+ find him too, +artin+
     # doesn't. A card's names, nickname and addresses count together, and it gives a hit per address.
     #
-    # A mailing list isn't found by the poster's name in +From: Jon Snow via Dev <dev@lists.example>+, unless the
-    # mail has no usable +List-Post+ or only its headers downloaded, or a card or a +To+, also the user's, calls it so.
+    # A mailing list isn't found by the poster's name in +From: Jon Snow via Dev <dev@lists.example>+, nor by that in
+    # the +To+ of a reply. It is if no such mail has a usable +List-Post+ and is downloaded whole, if a +To+ has the
+    # name without the word +via+, or if a card has it.
     # Somebody known from +Cc+ alone isn't found by name once a mail from their address has it as its +List-Post+ too:
     # a list, or a person in whose name a stranger sent such a mail.
     #
@@ -274,11 +275,15 @@ module ThunderbirdDesktop
         [id, *texts] if texts.any?
       end.first(SCAN)
       mails = Gloda::People.of(db, rows.map(&:first))
+      lists = db.execute('SELECT value FROM identities WHERE id IN (SELECT identityID FROM list_posts)').flatten.to_set
       rows.each_with_object({}) do |(id, author, recipients), all|
         people = mails[id]
         found = author ? extract(people.from_header(author), [people.author].compact, needles) : {}
         # Of a mailing list without a List-Post, To has the name, and From may have the poster's.
         named = recipients ? extract(people.to_header(recipients), people.to, needles) : {}
+        # A reply to Jon Snow via Dev <dev@lists.example> has that in To. Thunderbird takes no such name for the list's
+        # either, when it collects addresses (design/thunderbird.md, "Address books").
+        named.reject! { |address, (_, name)| name.include?(' via ') && lists.include?(address) }
         found.update(named) { |_, poster, list| list.last.empty? ? poster : list }
         found.each do |gloda_address, (address, name)|
           _, names = all[gloda_address] ||= [address, Hash.new(0)]

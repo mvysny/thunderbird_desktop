@@ -175,6 +175,27 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  # As a reply to such a post has it, the user's or another's.
+  it "leaves a poster's name in To to the mailing list that posted under it" do
+    with_fake do |fake, contacts|
+      via = { to: ['Jon Snow via Dev <dev@lists.example>'], subject: 's' }
+      fake.mail(from: 'Jon Snow via Dev <dev@lists.example>', to: ['Dev <dev@lists.example>'], subject: 's',
+                list: 'dev@lists.example')
+      fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 's')
+      [{ from: 'me@example.com', folder: 'Sent' }, { from: 'Ann <ann@x.example>' },
+       { from: 'Ann <ann@x.example>', list: 'dev@lists.example' }].each.with_index(2) do |mail, count|
+        fake.mail(**via, **mail)
+        assert_equal [['jon@snow.example', 'Jon Snow']], hits(contacts, 'jon snow', :name)
+        assert_equal [['dev@lists.example', 'Dev', count, 1]], hits(contacts, 'dev', :name, :count, :sent)
+      end
+      # Somebody who is no list keeps theirs, here only in To.
+      fake.mail(from: 'fax@x.example', subject: 's')
+      fake.mail(from: 'me@example.com', to: ['Jon Snow via Fax <fax@x.example>'], subject: 's', folder: 'Sent')
+      assert_equal [['fax@x.example', 'Jon Snow via Fax'], ['jon@snow.example', 'Jon Snow']],
+                   hits(contacts, 'jon snow', :name)
+    end
+  end
+
   # An unencoded address outside ASCII is garbled in Gloda.
   it 'adds up the mails of an address that Gloda has whole and garbled, each once' do
     with_fake do |fake, contacts|
