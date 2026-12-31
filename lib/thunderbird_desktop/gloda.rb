@@ -129,6 +129,18 @@ module ThunderbirdDesktop
     SQL
     private_constant :RECIPIENTS
 
+    # The mails whose author is the mailing list they came through, as in +From: Jon Snow via Dev
+    # <dev@lists.example>+: the name there is a poster's. A view too, of +messageID+ and the list's +identityID+.
+    #
+    # @return [String]
+    LIST_POSTS = <<~SQL
+      CREATE TEMP VIEW list_posts AS
+      SELECT a.messageID, a.value AS identityID FROM messageAttributes a
+      CROSS JOIN headers h ON h.messageID = a.messageID AND h.header = 'from' AND h.identityID = a.value
+      WHERE a.attributeID = (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'mailing-list')
+    SQL
+    private_constant :LIST_POSTS
+
     # Removes the literal +undefined+ that Gloda writes at the end of
     # +c3author+ when the author isn't in the address book, and keeps the name
     # that stands there when they are:
@@ -311,6 +323,7 @@ module ThunderbirdDesktop
       @db.create_function('casefold', 1) { |func, text| func.result = text && Gloda.casefold(text.to_s) }
       @db.execute(HEADERS)
       @db.execute(RECIPIENTS)
+      @db.execute(LIST_POSTS)
     end
 
     # Build an external-content FTS5 index over Gloda's decoded columns into

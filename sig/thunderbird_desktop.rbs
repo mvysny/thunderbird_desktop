@@ -125,6 +125,7 @@ module ThunderbirdDesktop
     ADDRESS_END: Regexp
     HEADERS: String
     RECIPIENTS: String
+    LIST_POSTS: String
 
     # Whether a mail's body looks cut at {PART_CAP}, or up to 2 below it: Gloda
     # drops the newlines at the end after it counted them, and a cut often falls
@@ -2457,15 +2458,14 @@ module ThunderbirdDesktop
   # 
   # A mail counts for the people that Gloda's own rows have for it. Somebody is found by their card, by
   # the one name Gloda has for all their mails, or by another in a decoded +c3author+ / +c4recipients+,
-  # which lack the +Cc+ and +Bcc+ people. Gloda's can be a stranger's: that of a mailing list is
-  # often its first poster's, +Jon Snow via Dev+. Never go by +identities+ alone: it holds every author, so a domain
+  # which lack the +Cc+ and +Bcc+ people. A poster's in a mailing list's +From+, +Jon Snow via Dev+, isn't the
+  # list's; one without a +List-Post+ can't be told. Never go by +identities+ alone: it has every author, so a domain
   # that only ever wrote to the user would count as known.
   class Contacts
     SCAN: Integer
     SENT_WEIGHT: Integer
     SENT_PRIORITY: Integer
     EMAIL_RE: Regexp
-    INVOLVED: String
     PIECE: Regexp
     SURNAME: Regexp
 
@@ -2486,9 +2486,8 @@ module ThunderbirdDesktop
     # accents aside (but +strauss+ may miss a +Strauß+): +mar vys+ and +martin@vys+ find him too, +artin+
     # doesn't. A card's names, nickname and addresses count together, and it gives a hit per address.
     # 
-    # First comes an address that is the whole +query+, then whoever has the name themselves, on their card or
-    # in most of their mails, before a +Jon Snow via Dev+; of these, whoever is in a book or was mailed by the user
-    # comes before a stranger. The rest is by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
+    # First comes an address that is the whole +query+, then whoever is in a book or was mailed by the user.
+    # The rest is by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
     # auto-picks — several people/addresses come back and disambiguation is
     # the caller's job (silently choosing one sends mail to
     # the wrong person). Reverse lookup (address → who?) is
@@ -2545,7 +2544,7 @@ module ThunderbirdDesktop
     # Whoever matches in the mails, and those of +carded+ who are in one:
     # 
     #   mailed(db, %w[mira], needles, Set[])
-    #   # => { "mira@lumo.example" => { count: 42, sent: 12, name: "Mira Koskinen", own: true }, … }
+    #   # => { "mira@lumo.example" => { count: 42, sent: 12, name: "Mira Koskinen" }, … }
     # 
     # _@param_ `db`
     # 
@@ -2555,7 +2554,7 @@ module ThunderbirdDesktop
     # 
     # _@param_ `carded` — addresses.
     # 
-    # _@return_ — by address, +own+ being whether they have the name themselves.
+    # _@return_ — by address.
     def mailed: (
                   SQLite3::Database db,
                   ::Array[String] terms,
@@ -2571,18 +2570,11 @@ module ThunderbirdDesktop
     # 
     # _@param_ `ids` — of +messages+; the first {SCAN} that match are read.
     # 
-    # _@param_ `needles` — none for everybody.
-    # 
-    # _@param_ `wanted` — whom to look for, by Gloda's address; +nil+ for everybody.
+    # _@param_ `needles`
     # 
     # _@return_ — by the address that Gloda has, which
     # can be garbled: the one in the mail, and in how many mails each name is.
-    def names: (
-                 SQLite3::Database db,
-                 ::Array[Integer] ids,
-                 ::Array[Regexp] needles,
-                 ?::Set[String]? wanted
-               ) -> ::Hash[String, [String, ::Hash[String, Integer]]]
+    def names: (SQLite3::Database db, ::Array[Integer] ids, ::Array[Regexp] needles) -> ::Hash[String, [String, ::Hash[String, Integer]]]
 
     # The mails to look for names in: the {SCAN} best that have any of the terms as a whole word,
     # and the {SCAN} best that have words starting with each of them. The first are
@@ -2595,16 +2587,6 @@ module ThunderbirdDesktop
     # 
     # _@return_ — ids of +messages+.
     def candidates: (SQLite3::Database db, ::Array[String] terms) -> ::Array[Integer]
-
-    # The mails to tell by what most mails call these people: the newest of each, then the second of each, …
-    # and at most a hundred of each, as a mail to thousands takes long to read.
-    # 
-    # _@param_ `db`
-    # 
-    # _@param_ `ids` — of +identities+.
-    # 
-    # _@return_ — {SCAN} ids of +messages+ at most.
-    def newest: (SQLite3::Database db, ::Array[Integer] ids) -> ::Array[Integer]
 
     # _@param_ `db`
     # 
@@ -4810,6 +4792,8 @@ module ThunderbirdDesktop
       # 
       # _@param_ `references` — the ids of the mails before it in its thread, oldest first.
       # 
+      # _@param_ `list` — the address of the mailing list it came through, for its +List-Post+.
+      # 
       # _@return_ — what {Mailbox#read} takes.
       def mail: (
                   from: String,
@@ -4823,7 +4807,8 @@ module ThunderbirdDesktop
                   ?attachments: ::Hash[String, String],
                   ?downloaded: bool,
                   ?id: String?,
-                  ?references: ::Array[String]
+                  ?references: ::Array[String],
+                  ?list: String?
                 ) -> String
 
       # Adds somebody to an address book, with or without mail. Before their first mail, or that has
@@ -4965,6 +4950,8 @@ module ThunderbirdDesktop
       # 
       # _@param_ `attachments`
       # 
+      # _@param_ `list`
+      # 
       # _@return_ — the mail's source, with CRLF line ends.
       def eml: (
                  from: String,
@@ -4976,7 +4963,8 @@ module ThunderbirdDesktop
                  id: String,
                  references: ::Array[String],
                  body: String,
-                 attachments: ::Hash[String, String]
+                 attachments: ::Hash[String, String],
+                 list: String?
                ) -> String
 
       # _@param_ `content_type` — the +Content-Type+, and the headers after it.
@@ -5004,6 +4992,8 @@ module ThunderbirdDesktop
       # _@param_ `to`
       # 
       # _@param_ `cc`
+      # 
+      # _@param_ `list`
       def index: (
                    String path,
                    String id,
@@ -5013,7 +5003,8 @@ module ThunderbirdDesktop
                    subject: String,
                    author: String,
                    to: ::Array[String],
-                   cc: ::Array[String]
+                   cc: ::Array[String],
+                   list: String?
                  ) -> void
 
       # _@param_ `db`

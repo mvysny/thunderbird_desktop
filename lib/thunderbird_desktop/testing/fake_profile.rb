@@ -60,7 +60,8 @@ module ThunderbirdDesktop
       ATTACHMENT_INFOS = 51
 
       # @return [Hash{String => Integer}] the ids of the attributes that hold a mail's people.
-      PEOPLE = { 'from' => 43, 'to' => 44, 'cc' => 45, 'bcc' => 46, 'involves' => 52, 'recipients' => 53 }.freeze
+      PEOPLE = { 'from' => 43, 'to' => 44, 'cc' => 45, 'bcc' => 46, 'involves' => 52, 'recipients' => 53,
+                 'mailing-list' => 56 }.freeze
 
       # @return [String] the index's tables, as far as the gem reads them.
       GLODA_SCHEMA = <<~SQL.freeze
@@ -179,21 +180,23 @@ module ThunderbirdDesktop
       # @param id [String, nil] its +Message-ID+ without the angle brackets. Give two
       #   the same for one mail in two folders, as Gmail's labels do.
       # @param references [Array<String>] the ids of the mails before it in its thread, oldest first.
+      # @param list [String, nil] the address of the mailing list it came through, for its +List-Post+.
       # @return [String] what {Mailbox#read} takes.
       def mail(from:, subject:, body: '', to: [USER], cc: [], reply_to: nil, date: nil, folder: 'Inbox',
-               attachments: {}, downloaded: true, id: nil, references: [])
+               attachments: {}, downloaded: true, id: nil, references: [], list: nil)
         date ||= FIRST_DATE + (60 * @mails)
         @mails += 1
         id ||= "mail-#{@mails}@fake.example"
         path = server_path(folder)
         folder(folder) unless @searched.key?(path)
         if downloaded
-          store(path, date, eml(from:, to:, cc:, reply_to:, subject:, date:, id:, references:, body:, attachments:))
+          store(path, date, eml(from:, to:, cc:, reply_to:, subject:, date:, id:, references:, body:, attachments:,
+                                list:))
         end
         return id unless @searched[path]
 
         index(path, id, date, downloaded ? attachments : nil,
-              body: (cut(body) if downloaded), subject:, author: from, to:, cc:)
+              body: (cut(body) if downloaded), subject:, author: from, to:, cc:, list: (list if downloaded))
         id
       end
 
@@ -389,10 +392,12 @@ module ThunderbirdDesktop
       # @param references [Array<String>]
       # @param body [String]
       # @param attachments [Hash{String => String}]
+      # @param list [String, nil]
       # @return [String] the mail's source, with CRLF line ends.
-      def eml(from:, to:, cc:, reply_to:, subject:, date:, id:, references:, body:, attachments:)
+      def eml(from:, to:, cc:, reply_to:, subject:, date:, id:, references:, body:, attachments:, list:)
         header = ::Mail.new
-        { 'From' => from, 'To' => to.join(', '), 'Cc' => cc.join(', '), 'Reply-To' => reply_to, 'Subject' => subject }
+        { 'From' => from, 'To' => to.join(', '), 'Cc' => cc.join(', '), 'Reply-To' => reply_to, 'Subject' => subject,
+          'List-Post' => list && "<mailto:#{list}>" }
           .each { |name, value| header[name] = value.gsub(/[[:cntrl:]]/, ' ') unless value.to_s.empty? }
         header.date = date
         header.message_id = "<#{id}>"
@@ -429,8 +434,9 @@ module ThunderbirdDesktop
       # @param author [String]
       # @param to [Array<String>]
       # @param cc [Array<String>]
+      # @param list [String, nil]
       # @return [void]
-      def index(path, id, date, attachments, body:, subject:, author:, to:, cc:)
+      def index(path, id, date, attachments, body:, subject:, author:, to:, cc:, list:)
         infos = attachments.to_h.each_with_index.map do |(name, bytes), i|
           type = type_of(name)
           [name, type, type == 'message/rfc822' ? 0 : bytes.bytesize, "1.#{i + 2}", nil, false]
@@ -438,12 +444,13 @@ module ThunderbirdDesktop
         # A forwarded mail's own name isn't among the searched ones.
         names = infos.filter_map { |name, type| name unless type == 'message/rfc822' }.join("\n") if attachments
         on(@profile.gloda_path) do |db|
-          from, *receivers = [[author], to, cc].map { |people| identities(db, people) }
+          from, *receivers, lists = [[author], to, cc, [list].compact].map { |people| identities(db, people) }
           added = receivers.flatten.uniq - from
           author_text = [author, *(card_name(db, from.first) unless author.include?(ADDRESS))].join(' ')
           to_text = [to.join(', '), *added.map { |id| card_name(db, id) }].join(' ')
           people = { 'from' => from.first, 'to' => receivers[0], 'cc' => receivers[1], 'bcc' => [],
-                     'involves' => from + added, 'recipients' => added }.transform_keys(PEOPLE)
+                     'involves' => from + added, 'recipients' => added,
+                     'mailing-list' => (lists if list) }.compact.transform_keys(PEOPLE)
           json = JSON.generate(attachments ? { **people, ATTACHMENT_INFOS => infos } : people)
           db.execute(<<~SQL, [prtime(date), id, json, folder_uri(path)])
             INSERT INTO messages(folderID, date, headerMessageID, deleted, jsonAttributes)
@@ -452,8 +459,8 @@ module ThunderbirdDesktop
           db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
                      [message = db.last_insert_row_id, body, subject.sub(/\A(?:Re:\s*)+/i, ''), names, author_text,
                       to_text])
-          (from + added).each do |identity|
-            db.execute('INSERT INTO messageAttributes VALUES (?,?,?)', [message, PEOPLE['involves'], identity])
+          { 'involves' => from + added, 'mailing-list' => lists }.each do |name, ids|
+            ids.each { |id| db.execute('INSERT INTO messageAttributes VALUES (?,?,?)', [message, PEOPLE[name], id]) }
           end
         end
       end

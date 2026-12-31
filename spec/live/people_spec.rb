@@ -38,6 +38,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
     'spaces in an address' => { To: 'Abe <abe @ odd.example>' },
     'empty group at the end' => { To: 'tomas@garden.example, Team: ;' },
     'to a list' => { To: 'dev@lists.example' },
+    'to a list with a List-Post' => { To: 'ops@lists.example' },
     'to somebody named by a stranger' => { To: 'kim@snow.example' },
     'myself too' => { To: "tomas@garden.example, #{me}", Cc: 'Tomas <tomas@garden.example>' },
     'later card' => { To: 'lena@later.example' },
@@ -53,6 +54,10 @@ describe 'the people of a mail the installed Thunderbird indexed',
     # As a list rewrites the From of a sender whose domain has DMARC.
     'list' => { From: 'Jon Snow via Dev <dev@lists.example>', To: 'Dev <dev@lists.example>' },
     'another to the list' => { From: 'Zoe <zoe@member.example>', To: 'Dev <dev@lists.example>' },
+    'list with a List-Post' => { From: 'Jon Snow via Ops <ops@lists.example>', To: 'Ops <ops@lists.example>',
+                                 'List-Post': '<mailto:ops@lists.example>' },
+    'another to that' => { From: 'Nell Frost <nell@member.example>', To: 'Ops <ops@lists.example>',
+                           'List-Post': '<https://lists.example/ops>, <mailto:ops@lists.example>' },
     'member' => { From: 'Jon Snow <jon@snow.example>', To: me },
     'to the member' => { From: 'Zoe <zoe@member.example>', To: 'jon@snow.example' },
     'stranger' => { From: 'eve@evil.example', To: me, Cc: 'The Boss <kim@snow.example>' },
@@ -135,7 +140,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
         FROM messages m JOIN messagesText_content c ON c.docid = m.id
         CROSS JOIN attributeDefinitions d CROSS JOIN json_each(m.jsonAttributes, '$."' || d.id || '"') person
         JOIN identities i ON i.id = person.value JOIN contacts p ON p.id = i.contactID
-        WHERE d.extensionName = 'built-in' AND d.name IN ('from', 'to', 'cc', 'bcc', 'recipients')
+        WHERE d.extensionName = 'built-in' AND d.name IN ('from', 'to', 'cc', 'bcc', 'recipients', 'mailing-list')
       SQL
     end
     alex = ['alex@novak.example', 'Alex Novak']
@@ -146,6 +151,8 @@ describe 'the people of a mail the installed Thunderbird indexed',
     assert_equal [['pia@lind.example', 'Pia Lind <pia@old.example>']], rows['address on a card']['to']
     assert_equal [['salo@inbox.example', 'Salo, Juhani']], rows['author with a comma']['from']
     assert_equal [%w[Recipients Recipients]], rows['no address']['to']
+    ops = [['ops@lists.example', 'Jon Snow via Ops']]
+    assert_equal([ops, ops, []], ['list with a List-Post', 'another to that', 'list'].map { rows[_1]['mailing-list'] })
     assert_includes rows['no brackets']['to'], ['"bill bill"@odd.example'] * 2
     assert_includes rows['outside ASCII']['to'], ["j\uFFFDrg@b\uFFFDcher.example"] * 2
   ensure
@@ -162,10 +169,11 @@ describe 'the people of a mail the installed Thunderbird indexed',
     assert_equal [['otto@empty.example', nil, 1, 1]], people('otto')
   end
 
-  it "finds a member of a list by name before the list, and shows a stranger's name for nobody who has another" do
-    assert_equal [['jon@snow.example', 'Jon Snow', 2, 0], ['dev@lists.example', 'Jon Snow via Dev', 3, 1]],
-                 people('jon')
-    assert_equal %w[jon@snow.example], @reader.contacts.search(query: 'jon snow', limit: 1).hits.map(&:address)
+  it "finds a list with a List-Post by no poster's name, and shows a stranger's name for nobody who has another" do
+    assert_equal [['dev@lists.example', 'Jon Snow via Dev', 3, 1], ['jon@snow.example', 'Jon Snow', 2, 0]],
+                 people('jon snow')
+    assert_equal [['ops@lists.example', 'Ops', 3, 1]], people('ops')
+    assert_equal [['nell@member.example', 'Nell Frost', 1, 0]], people('nell')
     assert_equal [['kim@snow.example', 'Kim Snow', 3, 1]], people('kim')
     assert_equal [['kim@snow.example', 'The Boss', 3, 1]], people('boss')
   end
