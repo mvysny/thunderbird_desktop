@@ -12,15 +12,13 @@ module ThunderbirdDesktop
     #     people.to.map(&:address)    # => ["mira@lumo.example", "tomas@garden.example"]
     #     to = people.to_header('Mira <mira@lumo.example>, tomas@garden.example undefined Tomas Berg')
     #     to.text                     # => "Mira <mira@lumo.example>, tomas@garden.example"
-    #     to.cards                    # => { "tomas@garden.example" => "Tomas Berg" }
     #   end
     #
     # == Implementation details
     #
     # Gloda appends a space and a name for each person of {#added}, in that order: the one on
     # the card they had when it indexed the mail, or +undefined+ without a card. {Person#name}
-    # is that name too, unless the card came or changed later. Then nothing tells whose name is
-    # where, and nobody of {#to} gets one, unless the mail has only one recipient.
+    # is that name too, unless the card came or changed later.
     #
     # @!attribute [r] author
     #   @return [Person, nil] one of them, if there are several
@@ -40,9 +38,7 @@ module ThunderbirdDesktop
       #
       # @!attribute [r] text
       #   @return [String, nil] the header; +nil+ if nothing tells where it ends
-      # @!attribute [r] cards
-      #   @return [Hash{String => String}] the names in the address book by {Person#address}
-      class Header < Data.define(:text, :cards); end
+      class Header < Data.define(:text); end
 
       # @return [Array<String>] the attributes that hold them, in +messages.jsonAttributes+.
       ATTRIBUTES = %w[from to recipients].freeze
@@ -93,21 +89,12 @@ module ThunderbirdDesktop
       # @param cell [String] the mail's +c4recipients+.
       # @return [Header] of +To+; its text is +""+ if the mail has none.
       def to_header(cell)
-        header = known(cell, to, added)
-        return header if header
-
-        text = up_to_last(cell)
-        # What follows is the name of the only one, unless it looks like more of the header, or like the names
-        # of more people, which are another mail's (design/thunderbird.md).
-        if text && added.one? && !text.end_with?(',')
-          name = cell.delete_prefix(text)[/\A (?!undefined\b)[[:alnum:]].*/m]
-        end
-        Header.new(text:, cards: name ? { added.first.address => name.strip } : {})
+        known(cell, to, added) || Header.new(text: up_to_last(cell))
       end
 
       # @param cell [String] the mail's +c3author+.
       # @return [Header] of +From+; a card we don't know stays in the text, as it can only be the author's.
-      def from_header(cell) = known(cell, [author].compact, [author].compact) || Header.new(text: cell, cards: {})
+      def from_header(cell) = known(cell, [author].compact, [author].compact) || Header.new(text: cell)
 
       private
 
@@ -123,9 +110,8 @@ module ThunderbirdDesktop
         return unless names.all?
 
         nil while added.empty? && text.delete_suffix!(' undefined')
-        cards = added.map(&:address).zip(names.reverse).to_h.reject { |_, name| name == 'undefined' }
         # A part of a name is left if we know only another part of it.
-        Header.new(text:, cards:) if cards.empty? || header?(text, people)
+        Header.new(text:) if names.all?('undefined') || header?(text, people)
       end
 
       # @param text [String]

@@ -79,22 +79,11 @@ describe ThunderbirdDesktop::Gloda::People do
     end
   end
 
-  it 'tells whose name in the address book it is, if Gloda has all of them' do
-    header = 'a@x.example, b@x.example, c@x.example'
-    people = mail_to({ 'a@x.example' => 'Ann', 'b@x.example' => 'b@x.example', 'c@x.example' => 'Lee, Cid' })
-    { 'Ann undefined Lee, Cid' => { 'a@x.example' => 'Ann', 'c@x.example' => 'Lee, Cid' },
-      'undefined undefined undefined' => {}, 'Ann Bob Lee, Cid' => {}, 'Ann Lee undefined Lee, Cid' => {} }
-      .each do |names, cards|
-        found = people.to_header("#{header} #{names}")
-        assert_equal [header, cards], [found.text, found.cards], names
-      end
-  end
-
   it "tells the author's name in the address book" do
     { 'juha@x.example Juha Salo' => 'Juha Salo', 'Juha <juha@x.example> Salo, Juha' => 'Salo, Juha',
       'juha@x.example juha@old.example' => 'juha@old.example' }.each do |cell, card|
       found = mail_from('juha@x.example', card).from_header(cell)
-      assert_equal [cell.delete_suffix(" #{card}"), [card]], [found.text, found.cards.values]
+      assert_equal cell.delete_suffix(" #{card}"), found.text
       # One that Gloda doesn't have can only be the author's too.
       assert_equal cell, mail_from('juha@x.example').from_header(cell).text
     end

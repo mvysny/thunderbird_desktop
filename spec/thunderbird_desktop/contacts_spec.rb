@@ -9,7 +9,8 @@ describe ThunderbirdDesktop::Contacts do
     Dir.mktmpdir do |dir|
       fake = ThunderbirdDesktop::Testing::FakeProfile.new(File.join(dir, 'profile'))
       gloda = ThunderbirdDesktop::Gloda.new(gloda_path: fake.profile.gloda_path, cache_dir: File.join(dir, 'cache'))
-      yield fake, described_class.new(gloda:)
+      books = ThunderbirdDesktop::AddressBooks.new(profile: fake.profile, cache_dir: File.join(dir, 'books'))
+      yield fake, described_class.new(gloda:, books:)
     ensure
       gloda&.close
     end
@@ -139,7 +140,7 @@ describe ThunderbirdDesktop::Contacts do
       # Nor another one of that mail, whose card Gloda knows.
       fake.mail(from: 'eve@x.example', to: ['Bob Lee <bob@x.example>', 'ann@x.example'], subject: 'subj')
       write(fake, 'c4recipients', 'bob@x.example, ann@x.example Bob Lee Ann Berg')
-      %w[lee berg].each { |query| assert_empty contacts.search(query:, limit: 9).hits }
+      assert_empty contacts.search(query: 'berg', limit: 9).hits
       assert_equal([1, 1], %w[bob ann].map { |query| contacts.search(query:, limit: 9).hits.first.count })
     end
   end
@@ -152,13 +153,82 @@ describe ThunderbirdDesktop::Contacts do
       fake.mail(from: 'Jon Snow via Dev <dev@lists.example>', to: [list], subject: 'first')
       [list, 'dev@lists.example'].each { |to| 3.times { fake.mail(from: 'ann@x.example', to: [to], subject: 'post') } }
       2.times { fake.mail(from: me, to: [list], subject: 'mine', folder: 'Sent') }
+      fake.contact('Dev', ['dev@lists.example'], book: 'Collected Addresses')
       2.times { fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 'hi') }
       ['jon', 'jon snow'].each do |query|
         assert_equal(['jon@snow.example'], contacts.search(query:, limit: 1).hits.map(&:address))
-        assert_equal([['jon@snow.example', 2, 0], ['dev@lists.example', 1, 0]],
+        assert_equal([['jon@snow.example', 2, 0], ['dev@lists.example', 9, 2]],
                      contacts.search(query:, limit: 9).hits.map { [_1.address, _1.count, _1.sent] })
       end
       assert_equal([9, 'Dev'], contacts.search(query: 'dev', limit: 1).hits.first.to_h.values_at(:count, :name))
+      # The one mail to this list tells its name too.
+      fake.mail(from: 'Jon Snow via Ops <ops@lists.example>', to: ['Ops <ops@lists.example>'], subject: 'first')
+      fake.mail(from: me, to: ['ops@lists.example'], subject: 'mine', folder: 'Sent')
+      assert_equal 'jon@snow.example', contacts.search(query: 'jon snow', limit: 1).hits.first.address
+    end
+  end
+
+  # @return [Array<Array>] of each hit, the address and these of its fields.
+  def hits(contacts, query, *fields)
+    contacts.search(query:, limit: 9).hits.map { _1.to_h.values_at(:address, *fields) }
+  end
+
+  it 'gives one hit per address over the address books and the mails, whichever has the name' do
+    with_fake do |fake, contacts|
+      2.times { fake.mail(from: 'Mary Smith <mary@x.example>', subject: 's') }
+      fake.contact('', ['mary@x.example'], book: 'Work') # doesn't hide the name in the next book
+      fake.contact('Grandma', ['Mary@x.example', 'gm@home.example'], nickname: 'Nana', book: 'Family')
+      fake.contact('Collected Mary', ['mary@x.example'], book: 'Collected Addresses')
+      mary = ['mary@x.example', 'Grandma', 2, 0, 2, %i[address_book mail]]
+      home = ['gm@home.example', 'Grandma', 0, 0, 0, [:address_book]]
+      fields = %i[name count sent score sources]
+      assert_equal [mary], hits(contacts, 'mary smith', *fields)
+      ['grandma', 'nan', 'gra home.ex'].each { |name| assert_equal [mary, home], hits(contacts, name, *fields), name }
+    end
+    by_hand = described_class::Contact.new(address: 'a@x.example', name: nil, count: 1, sent: 0, score: 1)
+    assert_equal [:mail], by_hand.sources
+  end
+
+  it 'puts whom the user mailed at a bare address before a namesake who wrote more' do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'Mira Koskinen <mk@x.example>', subject: 's')
+      3.times { fake.mail(from: 'me@example.com', to: ['mk@x.example'], subject: 's', folder: 'Sent') }
+      20.times { fake.mail(from: 'Mira Koskinen <mira@phish.example>', subject: 's') }
+      assert_equal [['mk@x.example', 4, 3], ['mira@phish.example', 20, 0]], hits(contacts, 'mira kos', :count, :sent)
+      fake.contact('Mira Koskinen', ['new@x.example'])
+      assert_equal %w[mk@x.example new@x.example mira@phish.example], hits(contacts, 'mira koskinen').flatten
+    end
+  end
+
+  it 'finds everybody in a book, and all mails to somebody, by a start that more mails have than it scans' do
+    with_fake do |fake, contacts|
+      fake.contact('Margaret Hill', ['mh@x.example'])
+      fake.mail(from: 'me@example.com', to: ['Marta <marta@x.example>'], subject: 's', folder: 'Sent')
+      (described_class::SCAN + 1).times { fake.mail(from: 'Martin <martin@x.example>', subject: 's') }
+      assert_equal [['marta@x.example', 1], ['mh@x.example', 0], ['martin@x.example', 0]], hits(contacts, 'mar', :sent)
+    end
+  end
+
+  it 'puts the address that was asked for first' do
+    with_fake do |fake, contacts|
+      3.times { fake.mail(from: 'Jon <jon@acme.example>', subject: 's') }
+      fake.mail(from: 'jo@acme.example', subject: 's')
+      assert_equal %w[jo@acme.example jon@acme.example], hits(contacts, ' Jo@acme.example ').flatten
+    end
+  end
+
+  it 'searches the address books without a mail index, and tells what it could not search' do
+    with_fake do |fake, contacts|
+      fake.contact('Mira', ['mira@x.example'])
+      fake.contact('Bob', ['bob@x.example'], book: 'Work')
+      page = contacts.search(query: 'mira', limit: 9)
+      assert_equal ['mira@x.example'], page.hits.map(&:address)
+      assert_equal([['mail index', :empty]], page.unsearched.map { _1.to_h.values })
+      assert_raises(ThunderbirdDesktop::EmptyIndex) { contacts.search(query: 'nobody', limit: 9) }
+      File.write(File.join(fake.profile.dir, 'abook-1.sqlite'), 'garbage' * 1000)
+      fake.mail(from: 'eve@x.example', subject: 's')
+      page = contacts.search(query: 'bob', limit: 9)
+      assert_equal [[], [['Work', :unreadable]]], [page.hits, page.unsearched.map { _1.to_h.values }]
     end
   end
 
@@ -171,12 +241,13 @@ describe ThunderbirdDesktop::Contacts do
       assert_equal ['The Boss'], name['jon']
       fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 'hi')
       assert_equal ['Jon Snow'], name['jon']
-      assert_equal([3], contacts.search(query: 'boss', limit: 9).hits.map(&:count)) # those in the Cc
+      assert_equal([7], contacts.search(query: 'boss', limit: 9).hits.map(&:count)) # under any name
     end
   end
 
-  it 'finds the only recipient of a mail by the name on a card that Gloda lacks, be it in a Cc' do
+  it 'finds somebody on a card in their mails, whatever follows the header there' do
     with_fake do |fake, contacts|
+      fake.contact('Tomas Berg', ['tomas@garden.example'])
       me = ThunderbirdDesktop::Testing::FakeProfile::USER
       add = lambda do |text, **people|
         fake.mail(from: me, subject: 'subj', folder: 'Sent', **people)
@@ -198,19 +269,6 @@ describe ThunderbirdDesktop::Contacts do
       add["#{me}, tomas@garden.example, #{me} Tomas Koskinen", to: [me, 'tomas@garden.example']]
       assert_empty contacts.search(query: 'koskinen', limit: 9).hits
       assert_equal(['me@example.com'], contacts.search(query: 'me', limit: 9).hits.map(&:address))
-    end
-  end
-
-  it 'finds the only recipient by their card after an address that is in quotes too' do
-    with_fake do |fake, contacts|
-      { "'ann@x.example' <ann@x.example> Ann Lee" => 'ann@x.example',
-        %("'cid@x.example'" <cid@x.example> Cid Lee) => 'cid@x.example',
-        '"bob@x.example" <Bob@x.example> Bob Lee' => 'bob@x.example' }.each do |text, address|
-        fake.mail(from: 'eve@x.example', to: [address], subject: 'subj')
-        write(fake, 'c4recipients', text)
-      end
-      assert_equal %w[ann@x.example bob@x.example cid@x.example],
-                   contacts.search(query: 'lee', limit: 9).hits.map(&:address)
     end
   end
 
@@ -236,7 +294,7 @@ describe ThunderbirdDesktop::Contacts do
         write(fake, 'c4recipients', "#{header} undefined")
       end
       %w[recipients bill].each { |query| assert_empty contacts.search(query:, limit: 9).hits, query }
-      assert_equal([['jörg@odd.example', 1]], # from the To
+      assert_equal([['jörg@odd.example', 2]], # by the To
                    contacts.search(query: 'odd', limit: 9).hits.map { [_1.address, _1.count] })
     end
   end
@@ -260,6 +318,7 @@ describe ThunderbirdDesktop::Contacts do
         fake.mail(from: 'eve@x.example', to: ['ann@x.example'], subject: 'subj')
         SQLite3::Database.new(fake.profile.gloda_path) do |db|
           db.execute('UPDATE messages SET jsonAttributes = ? WHERE id = (SELECT max(id) FROM messages)', [json])
+          db.execute('DELETE FROM messageAttributes')
         end
       end
       fake.mail(from: 'eve@x.example', to: ['ann@x.example'], cc: ['bob@x.example'], subject: 'subj', folder: 'Sent')

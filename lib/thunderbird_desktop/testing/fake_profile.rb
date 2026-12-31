@@ -87,6 +87,9 @@ module ThunderbirdDesktop
         CREATE TABLE cal_recurrence(cal_id TEXT, item_id TEXT, icalString TEXT);
       SQL
 
+      # @return [String] an address book's table, as far as the gem reads it.
+      BOOK_SCHEMA = 'PRAGMA user_version = 4; CREATE TABLE properties(card TEXT, name TEXT, value TEXT);'
+
       # @return [String] the id of the calendar that {#event} adds to.
       CALENDAR = 'fake-calendar'
 
@@ -102,7 +105,7 @@ module ThunderbirdDesktop
       attr_reader :profile
 
       # @param dir [String] a folder that is empty or not there yet.
-      # @yieldparam fake [FakeProfile] to add mail and events to.
+      # @yieldparam fake [FakeProfile] to add mail, events and contacts to.
       # @yieldreturn [void]
       # @return [Profile]
       def self.create(dir)
@@ -120,6 +123,9 @@ module ThunderbirdDesktop
         @mails = 0
         @events = 0
         @unsearched = 0
+        @contacts = 0
+        @books = AddressBooks::BUILT_IN.values.to_h { |book| book.values_at('description', 'filename') }
+        @cards = {}
         FileUtils.mkdir_p(@profile.calendar_dir)
         write_settings
         on(@profile.gloda_path) { |db| db.execute_batch(GLODA_SCHEMA) }
@@ -189,6 +195,38 @@ module ThunderbirdDesktop
         index(path, id, date, downloaded ? attachments : nil,
               body: (cut(body) if downloaded), subject:, author: from, to:, cc:)
         id
+      end
+
+      # Adds somebody to an address book, with or without mail. Before their first mail, or that has
+      # no card's name in the index, as in a real one:
+      #
+      #   fake.contact('Mira Koskinen', ['mira@lumo.example', 'mk@home.example'], nickname: 'Grandma')
+      #   fake.contact('Dev', ['dev@lists.example'], book: 'Collected Addresses')
+      #   fake.contact('Jon Snow', ['jon@acme.example'], book: 'Work')  # makes that book
+      #   reader.contacts.search(query: 'grandma', limit: 5).hits.map(&:address)
+      #   # => ["mira@lumo.example", "mk@home.example"]
+      #
+      # @param name [String] the display name; the last word is the last name.
+      # @param addresses [Array<String>]
+      # @param nickname [String, nil]
+      # @param book [String] its name; the two that every profile has are named as in English.
+      # @return [void]
+      def contact(name, addresses, nickname: nil, book: 'Personal Address Book')
+        @books[book] ||= new_book(book)
+        path = File.join(@profile.dir, @books[book])
+        on(path) { |db| db.execute_batch(BOOK_SCHEMA) } unless File.exist?(path)
+        first, _, last = name.rpartition(' ')
+        properties = { 'DisplayName' => name, 'FirstName' => first, 'LastName' => last, 'NickName' => nickname,
+                       'PrimaryEmail' => addresses[0], 'SecondEmail' => addresses[1] }
+        lines = [['FN', name], ['N', "#{last};#{first};;;"], ['NICKNAME', nickname], *addresses.map { ['EMAIL', _1] }]
+        lines = lines.map { |key, value| "#{key}:#{value.to_s.gsub("\n", '\n')}".scan(/.{1,60}/).join("\r\n ") }
+        properties['_vCard'] = ['BEGIN:VCARD', 'VERSION:4.0', *lines, 'END:VCARD', ''].join("\r\n")
+        id = "contact-#{@contacts += 1}"
+        on(path) do |db|
+          properties.reject { |_, value| value.to_s.empty? }
+                    .each { |row| db.execute('INSERT INTO properties VALUES (?,?,?)', [id, *row]) }
+        end
+        addresses.each { |address| @cards[address.downcase] ||= name }
       end
 
       # Adds an event to the calendar, taking what {Drafts#event} takes and more:
@@ -261,6 +299,15 @@ module ThunderbirdDesktop
       end
 
       private
+
+      # @param name [String] a local address book's.
+      # @return [String] its file.
+      def new_book(name)
+        file = "abook-#{@books.size - 1}.sqlite"
+        append_prefs({ 'description' => name, 'dirType' => 101, 'filename' => file }
+                       .transform_keys { |pref| "ldap_2.servers.book#{@books.size - 1}.#{pref}" })
+        file
+      end
 
       # Opened anew for each write: an open connection could hold a lock that the
       # reader's copy then has to wait for.
@@ -390,11 +437,11 @@ module ThunderbirdDesktop
         end
         # A forwarded mail's own name isn't among the searched ones.
         names = infos.filter_map { |name, type| name unless type == 'message/rfc822' }.join("\n") if attachments
-        # The names on their cards, but nobody has one.
-        author_text = author.include?(ADDRESS) ? author : "#{author} undefined"
         on(@profile.gloda_path) do |db|
           from, *receivers = [[author], to, cc].map { |people| identities(db, people) }
           added = receivers.flatten.uniq - from
+          author_text = [author, *(card_name(db, from.first) unless author.include?(ADDRESS))].join(' ')
+          to_text = [to.join(', '), *added.map { |id| card_name(db, id) }].join(' ')
           people = { 'from' => from.first, 'to' => receivers[0], 'cc' => receivers[1], 'bcc' => [],
                      'involves' => from + added, 'recipients' => added }.transform_keys(PEOPLE)
           json = JSON.generate(attachments ? { **people, ATTACHMENT_INFOS => infos } : people)
@@ -404,11 +451,18 @@ module ThunderbirdDesktop
           SQL
           db.execute('INSERT INTO messagesText_content VALUES (?,?,?,?,?,?)',
                      [message = db.last_insert_row_id, body, subject.sub(/\A(?:Re:\s*)+/i, ''), names, author_text,
-                      to.join(', ') + (' undefined' * added.size)])
+                      to_text])
           (from + added).each do |identity|
             db.execute('INSERT INTO messageAttributes VALUES (?,?,?)', [message, PEOPLE['involves'], identity])
           end
         end
+      end
+
+      # @param db [SQLite3::Database]
+      # @param id [Integer] of Gloda's row for somebody.
+      # @return [String] what Gloda adds to a mail's text for them.
+      def card_name(db, id)
+        @cards.fetch(db.get_first_value('SELECT value FROM identities WHERE id = ?', [id]), 'undefined')
       end
 
       # @param db [SQLite3::Database]
@@ -421,14 +475,15 @@ module ThunderbirdDesktop
 
       # @param db [SQLite3::Database]
       # @param person [String]
-      # @return [Integer] the id of Gloda's row for their address, which keeps the first name it had.
+      # @return [Integer] the id of Gloda's row for their address, which keeps the name on their card or the
+      #   first one it had.
       def identity(db, person)
         name, address = person.match(/\A(.*)<([^<>]*)>\s*\z/m)&.captures || ['', person]
         address = address.strip.downcase
         known = db.get_first_value('SELECT id FROM identities WHERE value = ?', [address])
         return known if known
 
-        name = name.delete('"').strip
+        name = @cards.fetch(address, name).delete('"').strip
         db.execute('INSERT INTO contacts(name) VALUES (?)', [name.empty? ? address : name])
         db.execute("INSERT INTO identities(contactID, kind, value) VALUES (?, 'email', ?)",
                    [db.last_insert_row_id, address])

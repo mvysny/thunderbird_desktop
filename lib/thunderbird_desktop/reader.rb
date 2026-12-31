@@ -60,7 +60,8 @@ module ThunderbirdDesktop
       @gloda = Gloda.new(gloda_path: profile.gloda_path, cache_dir: File.join(cache_dir, 'mail'))
       @backend = Gloda::Mail.new(gloda: @gloda)
       @mail = Mailbox.new(backend: @backend, profile:)
-      @contacts = Contacts.new(gloda: @gloda)
+      @books = AddressBooks.new(profile:, cache_dir: File.join(cache_dir, 'contacts'))
+      @contacts = Contacts.new(gloda: @gloda, books: @books)
       @calendar = Calendar.new(profile:, cache_dir: File.join(cache_dir, 'calendar'))
     end
 
@@ -99,6 +100,7 @@ module ThunderbirdDesktop
     # @return [void]
     def close
       @gloda.delete_snapshot
+      @books.delete_snapshot
       @calendar.delete_snapshot
     end
   end
