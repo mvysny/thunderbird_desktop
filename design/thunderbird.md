@@ -201,6 +201,15 @@ So search only when the file exists *and* the setting isn't known to be off
   `List-Post: NO` and `<MAILTO:…>` give none, and `<mailto:dev@lists.example?subject=x>` an address with the `?subject=x`
   in it. **A mail with only its headers has none**, whatever its `List-Post` (testbed, 162.0-1.fc45 and Debian's 153.7.0
   ESR alike, 2026-12-31): the header is read only from the whole mail, by `/<mailto:([^<>]+)>/` (162's source, only read).
+- **A reply can give a list its poster's name in `To`.** What the compose window has for a mail `From: Jon Snow via Dev
+  <dev@lists.example>`, `To: Dev <dev@lists.example>`, with a `List-Post`, by its `Reply-To` (same versions and day):
+
+  | `Reply-To` | Reply | Reply All | Reply List |
+  |---|---|---|---|
+  | none | `Jon Snow via Dev <dev@…>` | `Jon Snow via Dev <dev@…>` | `dev@…` |
+  | Jon | `Jon Snow <jon@…>` | Jon, `Dev <dev@…>` | `dev@…` |
+  | the list | `Jon Snow via Dev <dev@…>` | `Dev <dev@…>` | `dev@…` |
+  | the list, Jon | `Jon Snow via Dev <dev@…>` | `Dev <dev@…>`, Jon | `dev@…` |
 - **A mail can have the old names of a deleted one.** For a mail with the `Message-ID` of one that was just deleted,
   Gloda takes over that row: `jsonAttributes` and the body are the new mail's, `c3author` and `c4recipients` stay the
   old one's (`GlodaDatastore.sys.mjs`; seen when a mail in Drafts was replaced by one in Sent with other recipients,
@@ -567,7 +576,11 @@ entry says that it was only read in 162's source. The gem's reader is {Thunderbi
   `.description`, its name. An LDAP directory has a `.filename` but no `dirType`. The Personal Address Book (`pab`) and
   Collected Addresses (`history`) are default preferences, so `prefs.js` has only what changed, as a new name.
 - **A removed book loses its prefs and its file.** An upgrade leaves backups such as `abook.v3.sqlite` (read).
-- **Collected Addresses gets whom the user sends mail to** (read), under the name the mail has for them, lists too.
+- **Collected Addresses gets whom the user sends mail to**, under the name the mail has for them, but a mailing list
+  without one: a reply to `Jon Snow via Dev <dev@lists.example>` left a card with only the address, while `Zed Quux`,
+  `Mono` and `Lind, Pia` kept theirs. Thunderbird drops a name with ` via ` in it, and any name of a Reply List, as it "may
+  contain the sender's name" (`_collectAddressesToAddressBook` in `MessageSend.sys.mjs`: read in 162; of the ESR, only
+  that its `omni.ja` has the test for ` via `).
 
 ## SQLite locking
 

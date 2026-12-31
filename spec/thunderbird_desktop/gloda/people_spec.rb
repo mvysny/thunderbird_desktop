@@ -28,8 +28,8 @@ describe ThunderbirdDesktop::Gloda::People do
     people = mail_to({ 'mira@lumo.example' => 'Koskinen, Mira', 'jana@pottery.example' => 'Virtánen, Jana',
                        'tomas@garden.example' => 'tomas@garden.example' },
                      { 'ilse@berg.example' => 'Ilse Berg', 'pia@lind.example' => 'pia@old.example' })
-    assert_equal to, people.to_header("#{to} Koskinen, Mira undefined undefined Ilse Berg pia@old.example").text
-    assert_equal to, people.to_header("#{to} undefined undefined  undefined undefined").text # an empty card
+    assert_equal to, people.to_header("#{to} Koskinen, Mira undefined undefined Ilse Berg pia@old.example")
+    assert_equal to, people.to_header("#{to} undefined undefined  undefined undefined") # an empty card
   end
 
   it 'keeps a header whole, however it writes the last recipient' do
@@ -46,9 +46,9 @@ describe ThunderbirdDesktop::Gloda::People do
       'Bob <bob@old.example> <bob@x.example>' => 'bob@x.example', 'Recipients' => 'Recipients' }.each do |last, address|
       to = "Mira <mira@lumo.example>, #{last}"
       people = mail_to({ **nameless(address), 'mira@lumo.example' => 'Mira Koskinen' }, nameless('b@y.example'))
-      assert_equal to, people.to_header("#{to} undefined Mira Koskinen undefined").text
+      assert_equal to, people.to_header("#{to} undefined Mira Koskinen undefined")
       # With a card that came later, a bit after the last address can be lost, but no address.
-      later = people.to_header("#{to} undefined Mira Koskinen Later <b@old.example>").text
+      later = people.to_header("#{to} undefined Mira Koskinen Later <b@old.example>")
       next unless later # as for "bob lee"@x.example
 
       assert_operator to, :start_with?, later
@@ -58,23 +58,23 @@ describe ThunderbirdDesktop::Gloda::People do
 
   it "tells a card's name from a part of the header" do
     ['Mira <Lumo>', '(old) Mira', 'Mira, m@old.example', 'Mira <m@x.example>', 'm@x.example', 'M :;'].each do |name|
-      assert_equal 'm@x.example', mail_to({ 'm@x.example' => name }).to_header("m@x.example #{name}").text, name
+      assert_equal 'm@x.example', mail_to({ 'm@x.example' => name }).to_header("m@x.example #{name}"), name
     end
     # Known by a part of it, as by her first mail.
     assert_equal 'mira@x.example, tomas@x.example',
                  mail_to({ 'mira@x.example' => 'Koskinen', **nameless('tomas@x.example') })
-                   .to_header('mira@x.example, tomas@x.example Mira Koskinen undefined').text
+                   .to_header('mira@x.example, tomas@x.example Mira Koskinen undefined')
     # Another's address has hers in it.
     assert_equal 'hanna@x.example, anna@x.example',
                  mail_to(nameless('hanna@x.example', 'anna@x.example'))
-                   .to_header('hanna@x.example, anna@x.example Hanna Later undefined').text
+                   .to_header('hanna@x.example, anna@x.example Hanna Later undefined')
   end
 
   it 'keeps only the header of a mail to nobody but a Bcc' do
     { 'Noor' => 'Noor', 'Noor <n@old.example>' => 'n@x.example' }.each do |card, known|
       people = mail_to({}, { 'n@x.example' => known })
       ['undisclosed-recipients: ;', 'Nezverejnení príjemcovia:;', '"Undisclosed recipients":;', ''].each do |to|
-        assert_equal to, people.to_header("#{to} #{card}").text
+        assert_equal to, people.to_header("#{to} #{card}")
       end
     end
   end
@@ -83,11 +83,11 @@ describe ThunderbirdDesktop::Gloda::People do
     { 'juha@x.example Juha Salo' => 'Juha Salo', 'Juha <juha@x.example> Salo, Juha' => 'Salo, Juha',
       'juha@x.example juha@old.example' => 'juha@old.example' }.each do |cell, card|
       found = mail_from('juha@x.example', card).from_header(cell)
-      assert_equal cell.delete_suffix(" #{card}"), found.text
+      assert_equal cell.delete_suffix(" #{card}"), found
       # One that Gloda doesn't have can only be the author's too.
-      assert_equal cell, mail_from('juha@x.example').from_header(cell).text
+      assert_equal cell, mail_from('juha@x.example').from_header(cell)
     end
-    assert_equal 'juha@x.example', mail_from('juha@x.example').from_header('juha@x.example undefined').text
+    assert_equal 'juha@x.example', mail_from('juha@x.example').from_header('juha@x.example undefined')
   end
 
   it 'reads a hostile header of any length at once' do
@@ -102,8 +102,8 @@ describe ThunderbirdDesktop::Gloda::People do
     all = Array.new(60_000) { "a#{_1}@x.example" }
     people = mail_to(nameless(*all))
     to = all.join(', ')
-    assert_equal to, people.to_header(to + (' undefined' * all.size)).text
-    assert_equal to, people.to_header("#{to}#{' undefined' * (all.size - 1)} Later").text
+    assert_equal to, people.to_header(to + (' undefined' * all.size))
+    assert_equal to, people.to_header("#{to}#{' undefined' * (all.size - 1)} Later")
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
     assert Regexp.linear_time?(described_class.const_get(:ADDRESS))
   end

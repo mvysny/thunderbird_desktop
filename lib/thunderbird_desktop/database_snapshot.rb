@@ -5,7 +5,7 @@ require 'open3'
 
 module ThunderbirdDesktop
   # A consistent, lock-free, on-disk copy of a live Thunderbird SQLite DB
-  # (Gloda or a calendar store), so that nothing queries the file
+  # (Gloda, a calendar store or an address book), so that nothing queries the file
   # Thunderbird holds open. Thunderbird keeps its DBs locked
   # (+locking_mode=EXCLUSIVE+), so the only live-file touch is a *bracketed*
   # +cp --reflink=auto+; every actual query runs against the copy we own.

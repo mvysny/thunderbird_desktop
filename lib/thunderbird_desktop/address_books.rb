@@ -48,6 +48,15 @@ module ThunderbirdDesktop
     # @return [Integer] how much of a name is read, in characters; an address is shorter, or none.
     CAP = 1000
 
+    # How often, and seconds apart, to try for a copy of a book that Thunderbird is writing to. Shorter than for the
+    # mail index: a card is written in no time, and each of several books is waited for.
+    #
+    # @return [Hash{Symbol => Numeric}] {DatabaseSnapshot#refresh}'s.
+    TRIES = { attempts: 3, backoff: 0.02 }.freeze
+
+    # @return [String] what every SQLite file starts with.
+    MAGIC = "SQLite format 3\0"
+
     # @return [Regexp] a vCard's +EMAIL+ line, unfolded, perhaps in a group: +ITEM1.EMAIL;TYPE="a:b":mk@x.example+.
     EMAIL = /\A(?:[\w-]+\.)?EMAIL(?:;(?>(?:[^":]|"[^"]*")*))?:(.*)\z/mn
 
@@ -120,13 +129,14 @@ module ThunderbirdDesktop
     # @raise [SystemCallError] also for a file that isn't in the profile folder.
     # @raise [DatabaseSnapshot::CopyFailed]
     def cards_in(file)
-      raise Errno::EINVAL unless file.match?(FILE)
+      raise Errno::EINVAL unless file.to_s.match?(FILE)
 
       source = File.join(@profile.dir, file)
       return [] unless File.size?(source)
+      raise SQLite3::NotADatabaseException unless File.binread(source, MAGIC.size) == MAGIC
 
       snapshot = @snapshots[file] ||= DatabaseSnapshot.new(source:, dir: @cache_dir)
-      @cards.delete(file) if snapshot.refresh
+      @cards.delete(file) if snapshot.refresh(**TRIES)
       @cards[file] ||= SQLite3::Database.new(snapshot.path) { |db| break load(db) }
     end
 

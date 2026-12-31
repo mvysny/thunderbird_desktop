@@ -59,11 +59,12 @@ describe ThunderbirdDesktop::Reader do
 
   it 'reads mail, contacts and calendars, and deletes its copies when closed' do
     with_reader do |reader, dir|
+      SQLite3::Database.new(File.join(dir, 'abook.sqlite')) { |db| db.execute_batch(ThunderbirdDesktop::Testing::FakeProfile::BOOK_SCHEMA) }
       assert_equal 'Hello', reader.mail.read(reader.mail.search(query: 'plans', limit: 1).hits.first.id).body
       assert_equal ['jon@x.example'], reader.contacts.search(query: 'jon', limit: 5).hits.map(&:address)
       assert_equal ['Standup'], reader.calendar.search(query: 'standup', limit: 5).hits.map(&:title)
       copies = -> { Dir.glob(File.join(dir, 'cache', '**', '*.sqlite')) }
-      assert_equal 2, copies.call.size
+      assert_equal %w[abook.sqlite global-messages-db.sqlite local.sqlite], copies.call.map { File.basename(_1) }.sort
       reader.close
       assert_empty copies.call
       reader.close

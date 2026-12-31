@@ -73,7 +73,7 @@ module ThunderbirdDesktop
   #   gloda = Gloda.new(gloda_path: profile.gloda_path, cache_dir: dir)
   #   gloda.available?                       # is the Gloda file present?
   #   Gloda::Mail.new(gloda: gloda)          # mail search + read
-  #   Contacts.new(gloda: gloda)             # name → address + novelty
+  #   Contacts.new(gloda: gloda, books: books) # name → address, domains sent to
   #   gloda.close                            # closes the snapshot connection
   # 
   # A view queries through {#with_fresh_db}; it never caches the connection
@@ -537,8 +537,8 @@ module ThunderbirdDesktop
     #   gloda.with_fresh_db do |db|
     #     people = Gloda::People.of(db, [7])[7]
     #     people.to.map(&:address)    # => ["mira@lumo.example", "tomas@garden.example"]
-    #     to = people.to_header('Mira <mira@lumo.example>, tomas@garden.example undefined Tomas Berg')
-    #     to.text                     # => "Mira <mira@lumo.example>, tomas@garden.example"
+    #     people.to_header('Mira <mira@lumo.example>, tomas@garden.example undefined Tomas Berg')
+    #     # => "Mira <mira@lumo.example>, tomas@garden.example"
     #   end
     # 
     # == Implementation details
@@ -581,13 +581,13 @@ module ThunderbirdDesktop
 
       # _@param_ `cell` — the mail's +c4recipients+.
       # 
-      # _@return_ — of +To+; its text is +""+ if the mail has none.
-      def to_header: (String cell) -> Header
+      # _@return_ — the +To+ header, +""+ if the mail has none; +nil+ if nothing tells where it ends.
+      def to_header: (String cell) -> String?
 
       # _@param_ `cell` — the mail's +c3author+.
       # 
-      # _@return_ — of +From+; a card we don't know stays in the text, as it can only be the author's.
-      def from_header: (String cell) -> Header
+      # _@return_ — the +From+ header; a card we don't know stays in the text, as it can only be the author's.
+      def from_header: (String cell) -> String
 
       # _@param_ `cell`
       # 
@@ -595,8 +595,8 @@ module ThunderbirdDesktop
       # 
       # _@param_ `added` — those whose names follow it; nobody for a mail whose people the index lacks.
       # 
-      # _@return_ — +nil+ if one of the names isn't what we know.
-      def known: (String cell, ::Array[Person] people, ::Array[Person] added) -> Header?
+      # _@return_ — the header; +nil+ if one of the names isn't what we know.
+      def known: (String cell, ::Array[Person] people, ::Array[Person] added) -> String?
 
       # _@param_ `text`
       # 
@@ -636,20 +636,6 @@ module ThunderbirdDesktop
         # _@return_ — the one on their card, or that of the first mail with the address,
         # a stranger's maybe, or else the address
         attr_reader name: String
-      end
-
-      # What Gloda's text of a header says.
-      # 
-      # @!attribute [r] text
-      #   @return [String, nil] the header; +nil+ if nothing tells where it ends
-      class Header < ::Data
-        def self.new: (text: String?) -> instance
-                    | (String? text) -> instance
-        alias self.[] self.new
-        def self.members: () -> ::Array[Symbol]
-
-        # _@return_ — the header; +nil+ if nothing tells where it ends
-        attr_reader text: String?
       end
     end
   end
@@ -2488,6 +2474,8 @@ module ThunderbirdDesktop
     # 
     # A mailing list isn't found by the poster's name in +From: Jon Snow via Dev <dev@lists.example>+, unless the
     # mail has no usable +List-Post+ or only its headers downloaded, or a card or a +To+, also the user's, calls it so.
+    # Somebody known from +Cc+ alone isn't found by name once a mail from their address has it as its +List-Post+ too:
+    # a list, or a person in whose name a stranger sent such a mail.
     # 
     # First comes an address that is the whole +query+, then whoever is in a book or was mailed by the user
     # (+D_contacts_order+), then the rest; among equals by {Contact#score}, +count+ and address. Never
@@ -2590,11 +2578,11 @@ module ThunderbirdDesktop
 
     # _@param_ `db`
     # 
-    # _@param_ `ids` — of +identities+.
+    # _@param_ `people` — the ids of each one's +identities+.
     # 
-    # _@return_ — in how many mails each of them is, and how many of
-    # those the user sent; without those who are in none.
-    def counts: (SQLite3::Database db, ::Array[Integer] ids) -> ::Hash[Integer, [Integer, Integer]]
+    # _@return_ — by index, in how many mails each of them is, and how
+    # many of those the user sent; without those who are in none.
+    def counts: (SQLite3::Database db, ::Array[::Array[Integer]] people) -> ::Hash[Integer, [Integer, Integer]]
 
     # Whether a mail can be sent to what Gloda has for an address. Of a broken header it has the
     # +Recipients+ of +To: Recipients+, +info@acme.example acme+, or +"bob bob"@x.example+ of
@@ -3790,6 +3778,8 @@ module ThunderbirdDesktop
     PREF: Regexp
     FILE: Regexp
     CAP: Integer
+    TRIES: ::Hash[Symbol, Numeric]
+    MAGIC: String
     EMAIL: Regexp
 
     # _@param_ `profile`
@@ -4390,7 +4380,7 @@ module ThunderbirdDesktop
   end
 
   # A consistent, lock-free, on-disk copy of a live Thunderbird SQLite DB
-  # (Gloda or a calendar store), so that nothing queries the file
+  # (Gloda, a calendar store or an address book), so that nothing queries the file
   # Thunderbird holds open. Thunderbird keeps its DBs locked
   # (+locking_mode=EXCLUSIVE+), so the only live-file touch is a *bracketed*
   # +cp --reflink=auto+; every actual query runs against the copy we own.

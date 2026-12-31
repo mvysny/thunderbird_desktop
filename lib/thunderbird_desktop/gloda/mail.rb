@@ -394,7 +394,7 @@ module ThunderbirdDesktop
       # @param recipients [String, nil] the mail's +c4recipients+.
       # @param people [Gloda::People]
       # @return [String, nil] its +To+ header, and rather names after it than a recipient less.
-      def shown(recipients, people) = recipients && (people.to_header(recipients).text || recipients)
+      def shown(recipients, people) = recipients && (people.to_header(recipients) || recipients)
 
       # @param header_msgid [String, nil] the +Message-ID+.
       # @param row_id [Integer] +messages.id+.

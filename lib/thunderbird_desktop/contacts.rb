@@ -121,6 +121,8 @@ module ThunderbirdDesktop
     #
     # A mailing list isn't found by the poster's name in +From: Jon Snow via Dev <dev@lists.example>+, unless the
     # mail has no usable +List-Post+ or only its headers downloaded, or a card or a +To+, also the user's, calls it so.
+    # Somebody known from +Cc+ alone isn't found by name once a mail from their address has it as its +List-Post+ too:
+    # a list, or a person in whose name a stranger sent such a mail.
     #
     # First comes an address that is the whole +query+, then whoever is in a book or was mailed by the user
     # (+D_contacts_order+), then the rest; among equals by {Contact#score}, +count+ and address. Never
@@ -238,14 +240,17 @@ module ThunderbirdDesktop
         carded.include?(address) || written.key?(address) ||
           (match?("#{name} #{address}", needles) && address?(address, name))
       end
-      counts = counts(db, people.map(&:first))
-      people.filter_map do |id, gloda_address, gloda_name|
-        count, sent = counts[id]
+      # Gloda can have an address twice, whole and garbled.
+      people = people.group_by { |_, address, _| written[address]&.first || address }
+      counts = counts(db, people.values.map { |rows| rows.map(&:first) })
+      people.each_with_index.filter_map do |(address, rows), i|
+        count, sent = counts[i]
         next unless count # only in deleted mails
 
-        address, names = written[gloda_address]
-        name = names&.max_by { |text, times| [times, text.length, text] }&.first || own_name(gloda_name, gloda_address)
-        [address || gloda_address, { count:, sent:, name: }]
+        names = rows.flat_map { |_, gloda_address, _| written[gloda_address]&.last.to_a }
+        name = names.max_by { |text, times| [times, text.length, text] }&.first
+        name ||= rows.map { |_, gloda_address, gloda_name| own_name(gloda_name, gloda_address) }.max
+        [address, { count:, sent:, name: }]
       end.to_h
     end
 
@@ -271,9 +276,9 @@ module ThunderbirdDesktop
       mails = Gloda::People.of(db, rows.map(&:first))
       rows.each_with_object({}) do |(id, author, recipients), all|
         people = mails[id]
-        found = author ? extract(people.from_header(author).text, [people.author].compact, needles) : {}
+        found = author ? extract(people.from_header(author), [people.author].compact, needles) : {}
         # Of a mailing list without a List-Post, To has the name, and From may have the poster's.
-        named = recipients ? extract(people.to_header(recipients).text, people.to, needles) : {}
+        named = recipients ? extract(people.to_header(recipients), people.to, needles) : {}
         found.update(named) { |_, poster, list| list.last.empty? ? poster : list }
         found.each do |gloda_address, (address, name)|
           _, names = all[gloda_address] ||= [address, Hash.new(0)]
@@ -304,18 +309,19 @@ module ThunderbirdDesktop
     end
 
     # @param db [SQLite3::Database]
-    # @param ids [Array<Integer>] of +identities+.
-    # @return [Hash{Integer => Array(Integer, Integer)}] in how many mails each of them is, and how many of
-    #   those the user sent; without those who are in none.
-    def counts(db, ids)
-      rows = db.execute(<<~SQL, [SENT_PRIORITY, JSON.generate(ids)])
-        SELECT a.value, count(*), total(fl.indexingPriority = ?) FROM json_each(?) j
-        CROSS JOIN messageAttributes a ON a.value = j.value AND a.attributeID =
+    # @param people [Array<Array<Integer>>] the ids of each one's +identities+.
+    # @return [Hash{Integer => Array(Integer, Integer)}] by index, in how many mails each of them is, and how
+    #   many of those the user sent; without those who are in none.
+    def counts(db, people)
+      rows = db.execute(<<~SQL, [SENT_PRIORITY, JSON.generate(people)])
+        SELECT j.key, count(DISTINCT m.id), count(DISTINCT CASE fl.indexingPriority WHEN ? THEN m.id END)
+        FROM json_each(?) j CROSS JOIN json_each(j.value) i
+        CROSS JOIN messageAttributes a ON a.value = i.value AND a.attributeID =
           (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'involves')
         CROSS JOIN messages m ON m.id = a.messageID
-        LEFT JOIN folderLocations fl ON fl.id = m.folderID WHERE m.deleted = 0 GROUP BY a.value
+        LEFT JOIN folderLocations fl ON fl.id = m.folderID WHERE m.deleted = 0 GROUP BY j.key
       SQL
-      rows.to_h { |id, count, sent| [id, [count, sent.to_i]] }
+      rows.to_h { |i, *numbers| [i, numbers] }
     end
 
     # Whether a mail can be sent to what Gloda has for an address. Of a broken header it has the

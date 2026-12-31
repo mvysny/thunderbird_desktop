@@ -54,8 +54,8 @@ describe ThunderbirdDesktop::Contacts do
       # One I *sent* to Martin — the Sent-folder signal (recipient is the contact,
       # author is me and must NOT surface for a "martin" query).
       fake.mail(from: me, to: ['Martin Vysny <martin@vysny.me>'], subject: 'subj', folder: 'Sent')
-      # A spoofer: mailed *as* "Martin Vysny" from a different address, more often than he did.
-      4.times { fake.mail(from: 'Martin Vysny <evil@phish.example>', subject: 'subj') }
+      # A namesake the user never wrote to, with more mails than he has.
+      4.times { fake.mail(from: 'Martin Vysny <martin@other.example>', subject: 'subj') }
       # Bare address, "undefined" name (no brackets).
       fake.mail(from: 'support@synergi.so', subject: 'subj')
       # Two recipients in one cell (domain query should return both).
@@ -64,19 +64,13 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  it 'ranks the real contact above a same-name spoofer, with the Sent signal' do
+  it 'puts whom the user mailed before a namesake with more mails, and finds both' do
     with_contacts do |contacts|
       cands = contacts.search(query: 'martin', limit: 10).hits
       addrs = cands.map(&:address)
-      assert_equal 'martin@vysny.me', addrs.first, 'the mailed contact ranks first'
-      assert_includes addrs, 'evil@phish.example', 'the spoofer still surfaces (honest)'
-      assert_operator addrs.index('martin@vysny.me'), :<, addrs.index('evil@phish.example')
-
-      real = cands.find { |c| c.address == 'martin@vysny.me' }
-      assert_equal 1, real.sent, 'the Sent message counts as mailed-to'
-      assert_equal 'Martin Vysny', real.name, 'the most-seen display name wins'
-      spoof = cands.find { |c| c.address == 'evil@phish.example' }
-      assert_equal 0, spoof.sent, 'a spoofer is never in Sent'
+      assert_equal %w[martin@vysny.me martin@other.example], addrs
+      assert_equal([[3, 1], [4, 0]], cands.map { [_1.count, _1.sent] })
+      assert_equal 'Martin Vysny', cands.first.name, 'the most-seen display name wins'
     end
   end
 
@@ -162,8 +156,35 @@ describe ThunderbirdDesktop::Contacts do
       # Gloda knows the list only of a mail whose text it has.
       fake.mail(from: 'Jon Snow via Old <old@lists.example>', list: 'old@lists.example', subject: '', downloaded: false)
       assert_equal %w[jon@snow.example old@lists.example], hits(contacts, 'jon snow').flatten
-      fake.contact('Jon Snow via Dev', ['dev@lists.example'], book: 'Collected Addresses')
+      # A card always matches. Thunderbird collects a list without a name, but the user can type this one.
+      fake.contact('Jon Snow via Dev', ['dev@lists.example'])
       assert_equal %w[dev@lists.example jon@snow.example old@lists.example], hits(contacts, 'jon snow').flatten
+    end
+  end
+
+  it "leaves the name in From only to a mailing list's own posts, and prefers that in To without a List-Post" do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'Annie <ann@x.example>', subject: 's') # so Gloda calls her this
+      fake.mail(from: 'Ann Lee <ann@x.example>', to: ['dev@lists.example'], list: 'dev@lists.example', subject: 's')
+      assert_equal [['ann@x.example', 'Ann Lee', 2]], hits(contacts, 'lee', :name, :count)
+      fake.mail(from: 'Zoe via Old <old@lists.example>', to: ['old@lists.example'], subject: 's') # and the list this
+      2.times { fake.mail(from: 'Jon via Old <old@lists.example>', to: ['old@lists.example'], subject: 's') }
+      assert_equal [['old@lists.example', 'Jon via Old']], hits(contacts, 'old', :name)
+      3.times { fake.mail(from: 'Jon via Old <old@lists.example>', to: ['Old <old@lists.example>'], subject: 's') }
+      assert_equal [['old@lists.example', 'Old']], hits(contacts, 'old', :name)
+    end
+  end
+
+  # An unencoded address outside ASCII is garbled in Gloda.
+  it 'adds up the mails of an address that Gloda has whole and garbled, each once' do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'me@example.com', to: ['Jörg <jörg@x.example>'], subject: 's', folder: 'Sent')
+      SQLite3::Database.new(fake.profile.gloda_path) do |db|
+        db.execute("UPDATE identities SET value = 'j\uFFFDrg@x.example' WHERE value = 'jörg@x.example'")
+      end
+      fake.mail(from: 'Jörg <jörg@x.example>', subject: 's')
+      fake.mail(from: 'Jörg <jörg@x.example>', to: ["j\uFFFDrg@x.example"], subject: 's')
+      assert_equal [['jörg@x.example', 'Jörg', 3, 1]], hits(contacts, 'jorg', :name, :count, :sent)
     end
   end
 
@@ -216,6 +237,11 @@ describe ThunderbirdDesktop::Contacts do
       3.times { fake.mail(from: 'Jon <jon@acme.example>', subject: 's') }
       fake.mail(from: 'jo@acme.example', subject: 's')
       assert_equal %w[jo@acme.example jon@acme.example], hits(contacts, ' Jo@acme.example ').flatten
+      # Of two with the same score, the one with more mails.
+      fake.mail(from: 'me@example.com', to: ['a@score.example'], subject: 's', folder: 'Sent')
+      4.times { fake.mail(from: 'z@score.example', subject: 's') }
+      fake.contact('', ['z@score.example'])
+      assert_equal [['z@score.example', 4], ['a@score.example', 4]], hits(contacts, 'score', :score)
     end
   end
 
@@ -387,8 +413,8 @@ describe ThunderbirdDesktop::Contacts do
 
   it 'reverse-resolves an address to its display name' do
     with_contacts do |contacts|
-      cand = contacts.search(query: 'evil@phish.example', limit: 10).hits.first
-      assert_equal 'evil@phish.example', cand.address
+      cand = contacts.search(query: 'martin@other.example', limit: 10).hits.first
+      assert_equal 'martin@other.example', cand.address
       assert_equal 'Martin Vysny', cand.name
     end
   end
@@ -409,12 +435,11 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  it 'counts a domain as known only once the user has sent mail to it (novelty)' do
+  it 'names the domains that the user has sent mail to, not those that only wrote to them' do
     with_contacts do |contacts|
-      # phish.example and synergi.so only ever wrote to the user: an attacker
-      # earns "known" by writing first, so received mail must not count.
+      # other.example and synergi.so only ever wrote to the user.
       assert_equal %w[vysny.me acme.com],
-                   contacts.domains_sent_to(%w[vysny.me acme.com phish.example synergi.so ghost.example])
+                   contacts.domains_sent_to(%w[vysny.me acme.com other.example synergi.so ghost.example])
       # A substring of a Sent recipient's domain is not that domain.
       assert_empty contacts.domains_sent_to(%w[acme.co vysny.me.evil.example])
       assert_empty contacts.domains_sent_to([])
@@ -460,7 +485,7 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  it 'cannot answer novelty when no Sent-folder mail is indexed' do
+  it 'cannot tell the domains sent to when no Sent-folder mail is indexed' do
     with_authors('Martin Vysny <martin@vysny.me>') do |contacts|
       assert_nil contacts.domains_sent_to(%w[vysny.me])
     end

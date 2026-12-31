@@ -15,6 +15,9 @@ describe ThunderbirdDesktop::AddressBooks do
   # @return [Array<Array>] each card's name and addresses.
   def cards = @books.read.first.map { [_1.name, _1.addresses] }
 
+  # @return [Array<Array>] the name of each book that can't be read, and why.
+  def unsearched = @books.read.last.map { _1.to_h.values }
+
   # Adds a card with these properties to the Personal Address Book.
   def add(**properties)
     @fake.contact('First', ['first@x.example']) unless File.exist?("#{@dir}/profile/abook.sqlite")
@@ -29,11 +32,12 @@ describe ThunderbirdDesktop::AddressBooks do
       BEGIN:VCARD
       ITEM1.EMAIL;TYPE=INTERNET,pref:ilse@one.example
       EMAIL;TYPE="a:b;c":Two@x.exa
-       mple
+       mple#{' '}
       NOTE:EMAIL:no@x.example\nEMAIL:no@x.example
        EMAIL:no@x.example
       X-EMAIL:no@x.example
-      ITEM2.EMAIL:three@x.example
+      ITEM2.EMAIL:three@x.exa
+      \tmple
       END:VCARD
     VCARD
     add(FirstName: 'Ilse', LastName: 'Berg', PrimaryEmail: 'ilse@one.example', _vCard: vcard)
@@ -54,11 +58,16 @@ describe ThunderbirdDesktop::AddressBooks do
       user_pref("ldap_2.servers.out.dirType", 101);
       user_pref("ldap_2.servers.out.description", "Out");
       user_pref("ldap_2.servers.out.filename", "../abook.sqlite");
+      user_pref("ldap_2.servers.odd.dirType", 101);
+      user_pref("ldap_2.servers.odd.description", "Odd");
+      user_pref("ldap_2.servers.odd.filename", 5);
+      user_pref("ldap_2.servers.again.dirType", 101);
+      user_pref("ldap_2.servers.again.filename", "abook-1.sqlite");
       user_pref("ldap_2.servers.new.dirType", 101);
       user_pref("ldap_2.servers.new.filename", "abook-9.sqlite");
     JS
-    cards, unsearched = @books.read
-    assert_equal [%w[Own Collected], [['Out', :unreadable]]], [cards.map(&:name), unsearched.map { _1.to_h.values }]
+    assert_equal %w[Own Collected], cards.map(&:first)
+    assert_equal [['Out', :unreadable], ['Odd', :unreadable]], unsearched
   end
 
   it 'sees a change, and deletes its copy of a book that was removed' do
@@ -74,7 +83,24 @@ describe ThunderbirdDesktop::AddressBooks do
   it 'goes on without a book that Thunderbird keeps writing to' do
     @fake.contact('Own', ['own@x.example'])
     File.write("#{@dir}/profile/abook.sqlite-journal", '')
-    assert_equal([['Personal Address Book', :busy]], @books.read.last.map { _1.to_h.values })
+    assert_equal [['Personal Address Book', :busy]], unsearched
+    names = Array.new(9) { |i| "Book #{i}" }
+    names.each { |name| @fake.contact('Own', ['own@x.example'], book: name) }
+    Dir.glob("#{@dir}/profile/abook-*.sqlite").each { |book| File.write("#{book}-journal", '') }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal ['Personal Address Book', *names], unsearched.map(&:first)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
+  end
+
+  it 'goes on without a book that is no SQLite file, or that cannot be copied' do
+    @fake.contact('Own', ['own@x.example'])
+    File.write("#{@dir}/profile/history.sqlite", 'x' * 10)
+    unreadable = ['Collected Addresses', :unreadable]
+    assert_equal [%w[Own], [unreadable]], [cards.map(&:first), unsearched]
+    # A folder in the copy's place.
+    FileUtils.mkdir_p("#{@dir}/other/a/abook.sqlite/abook.sqlite")
+    @books = described_class.new(profile: @fake.profile, cache_dir: "#{@dir}/other")
+    assert_equal [['Personal Address Book', :unreadable], unreadable], unsearched
   end
 
   it 'takes no harm from a hostile card, however long' do

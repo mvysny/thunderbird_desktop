@@ -15,7 +15,7 @@ module ThunderbirdDesktop
   #   gloda = Gloda.new(gloda_path: profile.gloda_path, cache_dir: dir)
   #   gloda.available?                       # is the Gloda file present?
   #   Gloda::Mail.new(gloda: gloda)          # mail search + read
-  #   Contacts.new(gloda: gloda)             # name → address + novelty
+  #   Contacts.new(gloda: gloda, books: books) # name → address, domains sent to
   #   gloda.close                            # closes the snapshot connection
   #
   # A view queries through {#with_fresh_db}; it never caches the connection
