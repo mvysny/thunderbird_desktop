@@ -474,7 +474,7 @@ describe ThunderbirdDesktop::Contacts do
   it 'looks through a mail to thousands for a domain in no time' do
     with_fake do |fake, contacts|
       to, cc = %w[a b].map { |name| Array.new(5000) { "#{name}#{_1}@evil.example" } }
-      fake.mail(from: 'eve@evil.example', to:, cc:, subject: 'subj')
+      fake.mail(from: 'eve@evil.example', to:, cc:, subject: 'subj', downloaded: false) # quicker to write
       fake.mail(from: ThunderbirdDesktop::Testing::FakeProfile::USER, to: ['ann@x.example'], subject: 'subj',
                 folder: 'Sent')
       contacts.domains_sent_to(['y.example']) # copies the index
@@ -518,17 +518,6 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
-  it 'ranks whom the user has sent mail to above anybody who only wrote' do
-    with_fake do |fake, contacts|
-      me = ThunderbirdDesktop::Testing::FakeProfile::USER
-      20.times { fake.mail(from: 'Mira <mira@phish.example>', subject: 'subj') }
-      2.times { fake.mail(from: me, to: ['Mira <mira@lumo.example>'], subject: 'subj', folder: 'Sent') }
-      3.times { fake.mail(from: me, to: ['Mira <mira@garden.example>'], subject: 'subj', folder: 'Sent') }
-      assert_equal([['mira@garden.example', 12], ['mira@lumo.example', 8], ['mira@phish.example', 20]],
-                   contacts.search(query: 'mira', limit: 5).hits.map { [_1.address, _1.score] })
-    end
-  end
-
   it 'finds everybody by a short start that more mails have than it scans' do
     with_fake do |fake, contacts|
       long = 'word ' * 50
@@ -545,9 +534,35 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  it 'finds somebody by the start of two words that more mails have in two people than it scans' do
+    with_fake do |fake, contacts|
+      # Gloda knows him by his address alone.
+      fake.mail(from: 'jk@x.example', subject: 's')
+      fake.mail(from: 'Jon Snow <jk@x.example>', subject: 's', body: 'word ' * 50)
+      # Both ways round, or he would rank first as the only author with one of the words.
+      two = %w[joan@x.example snow@y.example]
+      (described_class::SCAN + 2).times { |i| fake.mail(from: two[i % 2], to: [two[i % 2 - 1]], subject: 's') }
+      assert_equal(['jk@x.example'], contacts.search(query: 'jo sn', limit: 9).hits.map(&:address))
+    end
+  end
+
+  it 'finds nobody of a deleted mail' do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'Ann <ann@x.example>', to: ['Bob <bob@x.example>'], cc: ['Cid <cid@x.example>'], subject: 's')
+      SQLite3::Database.new(fake.profile.gloda_path) { |db| db.execute('UPDATE messages SET deleted = 1') }
+      fake.mail(from: 'eve@x.example', subject: 's')
+      %w[ann bob cid].each { |query| assert_empty contacts.search(query:, limit: 9).hits, query }
+    end
+  end
+
+  it 'finds nobody by a lone vowel mark, which is no word without its letter' do
+    with_authors('Ann <ann@x.example>') { |contacts| assert_empty contacts.search(query: "\u0650", limit: 9).hits }
+  end
+
   it 'finds one of thousands in a Cc in no time' do
     with_fake do |fake, contacts|
-      fake.mail(from: 'eve@x.example', to: [], cc: Array.new(10_000) { "Ann B#{_1} <a#{_1}@x.example>" }, subject: 's')
+      cc = Array.new(10_000) { "Ann B#{_1} <a#{_1}@x.example>" }
+      fake.mail(from: 'eve@x.example', to: [], cc:, subject: 's', downloaded: false) # quicker to write
       contacts.search(query: 'nobody', limit: 1) # copies the index
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       assert_equal(['a9999@x.example'], contacts.search(query: 'ann b9999', limit: 5).hits.map(&:address))

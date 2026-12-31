@@ -219,7 +219,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
 
     # Gloda takes no note of a new card of somebody it knows already, only of a change to it.
     it 'finds a recipient by the name on a card added after their first mail, but not in a mail to two' do
-      # The user has mailed Jana, so she comes before Lena, who is in more mails.
+      # Jana's one mail is from the user, so it scores 4, and Lena's three with that name score 3.
       assert_equal [['jana@pottery.example', 'Jana Virtánen', 1, 1], ['lena@later.example', 'Lena Virta', 3, 0]],
                    people('virta')
       assert_equal [['lena@later.example', 'Lena Virta', 5, 1]], people('lena')

@@ -92,7 +92,7 @@ drafts.reply(reply, body: 'Only to you.', cc: []) # to:, cc:, from: and subject:
 ### Find somebody's address
 
 Among those the user has mail from or to, not in the address books. The start of each word is enough:
-`mira kosk` and `mira@lum` find Mira Koskinen. Whom the user has sent mail to comes first.
+`mira kosk` and `mira@lum` find Mira Koskinen.
 
 ```ruby
 reader.contacts.search(query: 'mira', limit: 5).hits.each { |person| puts "#{person.name} <#{person.address}>" }

@@ -2493,10 +2493,10 @@ module ThunderbirdDesktop
     #   #      count=42, sent=12, score=78>, …]
     # 
     # Each word of the +query+ must be the start of one in the person's name or address, case and
-    # accents aside: +mar vys+ and +martin@vys+ find him too, +artin+ doesn't. The names are those that the
-    # mails wrote, those on cards of the address book ({#written}), and those in a +Cc+ or +Bcc+ ({#copied}).
-    # Whom the user has sent mail to comes before anybody who only wrote to them, however often; within
-    # both, the rank is by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
+    # accents aside (but +strauss+ may miss a +Strauß+): +mar vys+ and +martin@vys+ find him too, +artin+
+    # doesn't. The names are those that the mails wrote, those on cards of the address book ({#written}), and
+    # those in a +Cc+ or +Bcc+ ({#copied}).
+    # The addresses are ranked by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
     # auto-picks — several people/addresses come back and disambiguation is
     # the caller's job (silently choosing one sends mail to
     # the wrong person). Reverse lookup (address → who?) is
@@ -2561,8 +2561,9 @@ module ThunderbirdDesktop
     # of the terms as a whole word, and the {SCAN} best that have words starting with each of them.
     # 
     # The first are for the +Margaret+ that a +mar+ wouldn't find if the user is a +Martin+, who is in
-    # every mail. The second are for the +Jon+ that more mails to a +Jonathan+ would push out, and for a
-    # word that FTS5 has otherwise than {#fold}: of +Nguyễn Văn+ it finds only the +van+.
+    # every mail. They miss her if that mail has only her address, or Gloda has no name for her. The second are
+    # for the +Jon+ that more mails to a +Jonathan+ would push out, and for a word that FTS5 has otherwise
+    # than {#fold}: of +Nguyễn Văn+ it finds only the +van+.
     # 
     # _@param_ `db`
     # 
@@ -2586,18 +2587,16 @@ module ThunderbirdDesktop
 
     # Who is in a mail's +Cc+ or +Bcc+ but not in its +To+, once per mail:
     # 
-    #   copied(db, { 4 => ["ilse@berg.example", "Ilse Berg"] }, needles)
+    #   copied(db, { 4 => ["ilse@berg.example", "Ilse Berg"] })
     #   # => { [7, "ilse@berg.example"] => ["", "Ilse Berg", 60] }
     # 
     # _@param_ `db`
     # 
     # _@param_ `known` — {#known}.
     # 
-    # _@param_ `needles`
-    # 
     # _@return_ — as {#written}, of {SCAN} people
-    # and mails: the newest mail of each person first, a person with a whole word of the query before others.
-    def copied: (SQLite3::Database db, ::Hash[Integer, [String, String]] known, ::Array[Regexp] needles) -> ::Hash[[Integer, String], [String, String, Integer]]
+    # and mails: the newest mail of each person first.
+    def copied: (SQLite3::Database db, ::Hash[Integer, [String, String]] known) -> ::Hash[[Integer, String], [String, String, Integer]]
 
     # Whether a mail can be sent to what Gloda has for an address. Of a broken header it has the
     # +Recipients+ of +To: Recipients+, +info@acme.example acme+, or +"bob bob"@x.example+ of
@@ -2704,7 +2703,7 @@ module ThunderbirdDesktop
     # @!attribute [r] sent
     #   @return [Integer] how many of those the user sent
     # @!attribute [r] score
-    #   @return [Integer] what they are ranked by, among those with a {#sent} or those without
+    #   @return [Integer] what they are ranked by
     class Contact < ::Data
       def self.new: (address: String, name: String?, count: Integer, sent: Integer, score: Integer) -> instance
                   | (String address, String? name, Integer count, Integer sent, Integer score) -> instance
@@ -2723,7 +2722,7 @@ module ThunderbirdDesktop
       # _@return_ — how many of those the user sent
       attr_reader sent: Integer
 
-      # _@return_ — what they are ranked by, among those with a {#sent} or those without
+      # _@return_ — what they are ranked by
       attr_reader score: Integer
     end
 

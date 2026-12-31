@@ -27,13 +27,14 @@ module ThunderbirdDesktop
   class Contacts
     # @return [Integer] max matched messages scanned when tallying contact
     #   frequency in {#search} — bounds work on a very common name or a short
-    #   start of one ({#candidates}). Counts are then too low, and somebody the user
-    #   has mailed may rank as if they hadn't.
+    #   start of one ({#candidates}). Counts are then too low, and for a short start
+    #   somebody may be missing.
     SCAN = 2000
 
     # @return [Integer] extra weight a Sent-folder appearance adds over a
     #   received one. "I have *mailed* this person" is the strongest
-    #   real-contact signal, and a spoofer is never in your Sent.
+    #   real-contact signal, and a spoofer is never in your Sent — so this
+    #   is what sinks a spoofed one-off below the genuine contact.
     SENT_WEIGHT = 3
 
     # @return [Integer] Gloda's +indexingPriority+ for a Sent folder.
@@ -72,7 +73,7 @@ module ThunderbirdDesktop
     # @!attribute [r] sent
     #   @return [Integer] how many of those the user sent
     # @!attribute [r] score
-    #   @return [Integer] what they are ranked by, among those with a {#sent} or those without
+    #   @return [Integer] what they are ranked by
     class Contact < Data.define(:address, :name, :count, :sent, :score); end
 
     # What a search found.
@@ -102,10 +103,10 @@ module ThunderbirdDesktop
     #   #      count=42, sent=12, score=78>, …]
     #
     # Each word of the +query+ must be the start of one in the person's name or address, case and
-    # accents aside: +mar vys+ and +martin@vys+ find him too, +artin+ doesn't. The names are those that the
-    # mails wrote, those on cards of the address book ({#written}), and those in a +Cc+ or +Bcc+ ({#copied}).
-    # Whom the user has sent mail to comes before anybody who only wrote to them, however often; within
-    # both, the rank is by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
+    # accents aside (but +strauss+ may miss a +Strauß+): +mar vys+ and +martin@vys+ find him too, +artin+
+    # doesn't. The names are those that the mails wrote, those on cards of the address book ({#written}), and
+    # those in a +Cc+ or +Bcc+ ({#copied}).
+    # The addresses are ranked by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
     # auto-picks — several people/addresses come back and disambiguation is
     # the caller's job (silently choosing one sends mail to
     # the wrong person). Reverse lookup (address → who?) is
@@ -126,7 +127,7 @@ module ThunderbirdDesktop
       needles = words.map { |word| /(?<![[:alnum:]])#{word}/ }
       found = @gloda.with_fresh_db(fts: true) do |db|
         known = known(db, needles)
-        tally(copied(db, known, needles).merge(written(db, terms, known, needles)))
+        tally(copied(db, known).merge(written(db, terms, known, needles)))
       end
       raise EmptyIndex if found.empty? && @gloda.empty?
 
@@ -218,8 +219,9 @@ module ThunderbirdDesktop
     # of the terms as a whole word, and the {SCAN} best that have words starting with each of them.
     #
     # The first are for the +Margaret+ that a +mar+ wouldn't find if the user is a +Martin+, who is in
-    # every mail. The second are for the +Jon+ that more mails to a +Jonathan+ would push out, and for a
-    # word that FTS5 has otherwise than {#fold}: of +Nguyễn Văn+ it finds only the +van+.
+    # every mail. They miss her if that mail has only her address, or Gloda has no name for her. The second are
+    # for the +Jon+ that more mails to a +Jonathan+ would push out, and for a word that FTS5 has otherwise
+    # than {#fold}: of +Nguyễn Văn+ it finds only the +van+.
     #
     # @param db [SQLite3::Database]
     # @param terms [Array<String>]
@@ -260,22 +262,19 @@ module ThunderbirdDesktop
 
     # Who is in a mail's +Cc+ or +Bcc+ but not in its +To+, once per mail:
     #
-    #   copied(db, { 4 => ["ilse@berg.example", "Ilse Berg"] }, needles)
+    #   copied(db, { 4 => ["ilse@berg.example", "Ilse Berg"] })
     #   # => { [7, "ilse@berg.example"] => ["", "Ilse Berg", 60] }
     #
     # @param db [SQLite3::Database]
     # @param known [Hash{Integer => Array(String, String)}] {#known}.
-    # @param needles [Array<Regexp>]
     # @return [Hash{Array(Integer, String) => Array(String, String, Integer)}] as {#written}, of {SCAN} people
-    #   and mails: the newest mail of each person first, a person with a whole word of the query before others.
-    def copied(db, known, needles)
+    #   and mails: the newest mail of each person first.
+    def copied(db, known)
       return {} if known.empty?
 
-      whole = needles.map { |start| /#{start}(?![[:alnum:]])/ }
-      whole = known.select { |_, (address, name)| fold("#{name} #{address}").match?(Regexp.union(whole)) }
       # By mail and not by person, or a mail to thousands would be read thousands of times.
       ids = JSON.generate(known.keys)
-      rows = db.execute(<<~SQL, [ids, ids, JSON.generate(whole.keys), SCAN])
+      rows = db.execute(<<~SQL, [ids, ids, SCAN])
         SELECT h.identityID, fl.indexingPriority, m.id
         FROM (SELECT DISTINCT messageID FROM messageAttributes WHERE value IN (SELECT value FROM json_each(?)) AND attributeID =
           (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'involves')) r
@@ -284,8 +283,7 @@ module ThunderbirdDesktop
         LEFT JOIN folderLocations fl ON fl.id = m.folderID
         WHERE h.header IN ('to', 'cc', 'bcc') AND h.identityID IN (SELECT value FROM json_each(?)) AND m.deleted = 0
         GROUP BY m.id, h.identityID HAVING NOT max(h.header = 'to')
-        ORDER BY row_number() OVER (PARTITION BY h.identityID ORDER BY m.date DESC) > 1,
-          h.identityID IN (SELECT value FROM json_each(?)) DESC, m.date DESC LIMIT ?
+        ORDER BY row_number() OVER (PARTITION BY h.identityID ORDER BY m.date DESC) > 1, m.date DESC LIMIT ?
       SQL
       rows.to_h do |id, priority, mail|
         address, name = known[id]
@@ -318,7 +316,7 @@ module ThunderbirdDesktop
         rec[:gloda_name] = gloda_name
       end
       agg.values.map { |rec| finalize(rec) }
-         .sort_by { |c| [c.sent.positive? ? 0 : 1, -c.score, -c.count, c.address] }
+         .sort_by { |c| [-c.score, -c.count, c.address] }
     end
 
     # The people of a header who match *all* query terms, by their {#entries entry} in it, or
