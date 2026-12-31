@@ -205,6 +205,24 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  # As a list names a poster who gave no name, or one with their address in it.
+  it "takes a poster's address in a mailing list's name for no part of the list's" do
+    ["'jon@snow.example' via Dev", 'Jon Snow (jon@snow.example) via Dev'].each do |name|
+      via = %("#{name}" <dev@lists.example>)
+      [{ from: via }, { from: 'me@example.com', to: [via], folder: 'Sent' }].each do |mail|
+        with_fake do |fake, contacts|
+          fake.mail(from: 'Jon Snow <jon@snow.example>', subject: 's')
+          fake.mail(from: via, list: 'dev@lists.example', subject: 's')
+          fake.mail(subject: 's', **mail)
+          ['jon snow', 'jon@snow.example'].each do |query|
+            assert_equal [['jon@snow.example', 'Jon Snow']], hits(contacts, query, :name), [query, mail]
+          end
+          assert_equal [['dev@lists.example', nil, 2]], hits(contacts, 'dev', :name, :count)
+        end
+      end
+    end
+  end
+
   it "finds a person by the name in their own mails, though a stranger's mail has their address in its List-Post" do
     with_fake do |fake, contacts|
       fake.mail(from: 'Mira Koskinen <mira@x.example>', list: 'mira@x.example', subject: 's')
@@ -247,6 +265,33 @@ describe ThunderbirdDesktop::Contacts do
       expected = [['jörg@x.example', 'Jörg Berg', 3, 1], ['jürg@x.example', 'Jürg Snow', 3, 1]]
       assert_equal expected, hits(contacts, 'x.example', :name, :count, :sent)
       assert_equal(expected, %w[jorg jurg].flat_map { |name| hits(contacts, name, :name, :count, :sent) })
+    end
+  end
+
+  it 'finds both of two people with one garbled address in one mail' do
+    jorg, jurg = people = ['Jörg Berg <jörg@x.example>', 'Jürg Snow <jürg@x.example>']
+    garbled = people.map { |person| person.sub(/[öü](?=rg@)/, "\uFFFD") }
+    with_fake do |fake, contacts|
+      fake.mail(from: 'me@example.com', to: garbled, subject: 's')
+      write(fake, 'c4recipients', "#{people.join(', ')} undefined")
+      assert_equal [['jörg@x.example', 'Jörg Berg'], ['jürg@x.example', 'Jürg Snow']], hits(contacts, 'j', :name)
+    end
+    with_fake do |fake, contacts|
+      fake.mail(from: garbled[0], to: [garbled[1]], subject: 's')
+      write(fake, 'c3author', "#{jorg} undefined")
+      write(fake, 'c4recipients', jurg)
+      assert_equal [['jörg@x.example', 'Jörg Berg'], ['jürg@x.example', 'Jürg Snow']], hits(contacts, 'j', :name)
+    end
+  end
+
+  it 'gives nobody the name of another with the same garbled address' do
+    with_fake do |fake, contacts|
+      fake.mail(from: "Jörg Berg <j\uFFFDrg@x.example>", subject: 's')
+      write(fake, 'c3author', 'Jörg Berg <jörg@x.example> undefined')
+      fake.mail(from: "j\uFFFDrg@x.example", subject: 's')
+      write(fake, 'c3author', 'jürg@x.example undefined')
+      assert_equal [['jörg@x.example', 'Jörg Berg'], ['jürg@x.example', nil]], hits(contacts, 'x.example', :name)
+      assert_equal [['jürg@x.example', nil]], hits(contacts, 'jurg', :name)
     end
   end
 

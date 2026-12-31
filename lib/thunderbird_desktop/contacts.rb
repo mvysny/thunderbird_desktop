@@ -58,7 +58,8 @@ module ThunderbirdDesktop
     # @!attribute [r] address
     #   @return [String] lowercased
     # @!attribute [r] name
-    #   @return [String, nil] the one on their card, or else the matching one seen most, or the one Gloda has
+    #   @return [String, nil] the one on their card, or else the matching one seen most, or the one Gloda has if
+    #     their address isn't garbled there
     # @!attribute [r] count
     #   @return [Integer] in how many mails it appears, under any name; two people share the numbers if Gloda has
     #     one garbled address for both, as it can for +jörg@x.example+ and +jürg@x.example+
@@ -126,9 +127,9 @@ module ThunderbirdDesktop
     # doesn't. A card's names, nickname and addresses count together, and it gives a hit per address.
     #
     # A mailing list isn't found by the poster's name in +From: Jon Snow via Dev <dev@lists.example>+, nor by that in
-    # the +To+ of a reply. It is if no such mail has a usable +List-Post+ and is downloaded whole, or if a card has the
-    # name. A name without the word +via+ finds it too, in a +To+, or in the +From+ of a mail whose +List-Post+ is
-    # missing, unusable or not downloaded.
+    # the +To+ of a reply, nor by an address in such a name. It is if no such mail has a usable +List-Post+ and is
+    # downloaded whole, or if a card has the name. A name without the word +via+ finds it too, in a +To+, or in the
+    # +From+ of a mail whose +List-Post+ is missing, unusable or not downloaded.
     # Somebody known from +Cc+ alone isn't found by name once a mail from their address has it as its +List-Post+ too:
     # a list, or a person in whose name a stranger sent such a mail.
     #
@@ -258,7 +259,9 @@ module ThunderbirdDesktop
 
         names = rows.flat_map { |_, gloda_address, _| written.dig(gloda_address, address).to_a }
         name = names.max_by { |text, times| [times, text.length, text] }&.first
-        name ||= rows.map { |_, gloda_address, gloda_name| own_name(gloda_name, gloda_address) }.max
+        # A garbled address can be another's too, and the name theirs.
+        name ||= rows.reject { |_, gloda_address, _| gloda_address.include?("\uFFFD") }
+                     .map { |_, gloda_address, gloda_name| own_name(gloda_name, gloda_address) }.max
         [address, { count:, sent:, name: }]
       end.to_h
     end
@@ -286,17 +289,11 @@ module ThunderbirdDesktop
       lists = db.execute('SELECT value FROM identities WHERE id IN (SELECT identityID FROM list_posts)').flatten.to_set
       rows.each_with_object({}) do |(id, author, recipients), all|
         people = mails[id]
-        found = author ? extract(people.from_header(author), [people.author].compact, needles) : {}
+        found = author ? extract(people.from_header(author), [people.author].compact, needles, lists) : {}
         # Of a mailing list without a List-Post, To has the name, and From may have the poster's.
-        named = recipients ? extract(people.to_header(recipients), people.to, needles) : {}
-        # A reply to Jon Snow via Dev <dev@lists.example> has that in To, and a post whose List-Post Gloda lacks in
-        # From. Thunderbird takes no such name for the list's either, when it collects addresses (design/thunderbird.md,
-        # "Address books").
-        [found, named].each do |part|
-          part.reject! { |address, (_, name)| name.include?(' via ') && lists.include?(address) }
-        end
-        found.update(named) { |_, poster, list| list.last.empty? ? poster : list }
-        found.each do |gloda_address, (address, name)|
+        named = recipients ? extract(people.to_header(recipients), people.to, needles, lists) : {}
+        found.update(named) { |_, poster, list| list.empty? ? poster : list }
+        found.each do |(gloda_address, address), name|
           names = (all[gloda_address] ||= {})[address] ||= Hash.new(0)
           names[name] += 1 unless name.empty?
         end
@@ -361,8 +358,10 @@ module ThunderbirdDesktop
     # @param people [Array<Gloda::People::Person>] who is in it; any other address there is
     #   a part of a name.
     # @param needles [Array<Regexp>]
-    # @return [Hash{String => Array(String, String)}] the address there and the name (+""+ if none), by Gloda's address.
-    def extract(text, people, needles)
+    # @param lists [Set<String>] the known mailing lists, by Gloda's address. +Jon Snow via Dev
+    #   <dev@lists.example>+ matches by the address alone if it is one.
+    # @return [Hash{Array(String, String) => String}] the name (+""+ if none), by Gloda's address and the one there.
+    def extract(text, people, needles, lists)
       by_address = nil
       entries(text.to_s).each_with_object({}) do |entry, found|
         next unless match?(entry, needles)
@@ -372,7 +371,13 @@ module ThunderbirdDesktop
         emails = entry.scan(EMAIL_RE)
         emails.each do |email|
           person = by_address[email.downcase] || by_address[Gloda::People.plain(email)] or next
-          found[person.address] = [email.downcase, entry_name(entry, emails.first)]
+          # A reply to a list's post has the poster's name in To, and a post whose List-Post Gloda lacks in From.
+          # Thunderbird takes no such name for the list's either, when it collects addresses (design/thunderbird.md,
+          # "Address books"). In the whole entry, as the name can have an address: 'jon@snow.example' via Dev.
+          posted = lists.include?(person.address) && entry.match?(/\svia\s/)
+          next if posted && !match?(email, needles)
+
+          found[[person.address, email.downcase]] = posted ? '' : entry_name(entry, emails.first)
         end
       end
     end
