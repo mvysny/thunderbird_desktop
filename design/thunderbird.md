@@ -164,12 +164,8 @@ So search only when the file exists *and* the setting isn't known to be off
   *decoded* `c3author` / `c4recipients` columns too (name + address
   together, as each mail wrote them), and goes by the names here only for those in `Cc` and `Bcc` (below).
   `identities(kind, value)` alone tells little: it holds **every author**, so a domain that only ever wrote *to*
-  the user would count as known the moment its mail is indexed, and an attacker
-  earns that by writing first. {Contacts#domains_sent_to}, the
-  recipient-novelty check, reads the recipients of Sent-folder messages instead
-  (not an unencoded `bücher.example`, garbled there, which warns each time; `xn--…` is fine)
-  (on the testbed the look-alike `northwlnd-bank.example` and the attacker's
-  `kettle-co-payments.example` now warn, `lumo-studio.example` doesn't).
+  the user is there too, and anybody can write to them. {Contacts#domains_sent_to} reads the recipients of
+  Sent-folder messages instead (it misses an unencoded `bücher.example`, garbled there; `xn--…` is fine).
 - **A literal `undefined` in the author/recipient text.** Gloda writes
   `Mira Koskinen <mira@lumo-studio.example> undefined` into
   `c3author` / `c4recipients`. It stands for the address-book name of a person without one, and Gloda
@@ -196,8 +192,15 @@ So search only when the file exists *and* the setting isn't known to be off
   address, and follows a later edit of the card, while `c4recipients` keeps the old name. **A mail that the user then
   sends them can bring the old name back** (seen each time in one session, both versions). A card added later
   changes nothing until it is edited, but the columns of the mails that follow have its name. Without a card it is
-  the name in the first mail with the address, a stranger's maybe, or else the address. A mailing list that rewrites
+  the name in the first mail with the address, whoever wrote that mail, or else the address. A mailing list that rewrites
   `From` is called after its first poster, `Jon Snow via Dev`, while `To` has its own name (same spec, both versions).
+- **`mailing-list` is the list a mail came through**, the `identities.id` of the address in its `List-Post: <mailto:…>`.
+  `messageAttributes` has a row for it, and `jsonAttributes` a list, but no key if the mail has none. So a mail whose
+  `from` is also its `mailing-list` has a poster's name in `From`, `Jon Snow via Dev <dev@lists.example>`:
+  {ThunderbirdDesktop::Gloda}'s view `list_posts`. `<https://…>, <mailto:…>` gives the address too. A `List-Id` alone,
+  `List-Post: NO` and `<MAILTO:…>` give none, and `<mailto:dev@lists.example?subject=x>` an address with the `?subject=x`
+  in it. **A mail with only its headers has none**, whatever its `List-Post` (testbed, 162.0-1.fc45 and Debian's 153.7.0
+  ESR alike, 2026-12-31): the header is read only from the whole mail, by `/<mailto:([^<>]+)>/` (162's source, only read).
 - **A mail can have the old names of a deleted one.** For a mail with the `Message-ID` of one that was just deleted,
   Gloda takes over that row: `jsonAttributes` and the body are the new mail's, `c3author` and `c4recipients` stay the
   old one's (`GlodaDatastore.sys.mjs`; seen when a mail in Drafts was replaced by one in Sent with other recipients,

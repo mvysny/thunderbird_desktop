@@ -8,7 +8,7 @@ module ThunderbirdDesktop
   # somebody's address by name, and tell whom the user has written to before.
   #
   #   reader.contacts.search(query: 'jon', limit: 5).hits.map(&:address)  # => ["jon@acme.com", …], best first
-  #   reader.contacts.domains_sent_to(['acme.com', 'paypa1.com'])         # => ["acme.com"]
+  #   reader.contacts.domains_sent_to(['acme.com', 'lumo.example'])       # => ["acme.com"]
   #
   # Safe to share between threads: no state of its own, and {Gloda} locks.
   #
@@ -17,7 +17,7 @@ module ThunderbirdDesktop
   # A mail counts for the people that Gloda's own rows have for it. Somebody is found by their card, by
   # the one name Gloda has for all their mails, or by another in a decoded +c3author+ / +c4recipients+,
   # which lack the +Cc+ and +Bcc+ people. A poster's in a mailing list's +From+, +Jon Snow via Dev+, isn't the
-  # list's; one without a +List-Post+ can't be told. Never go by +identities+ alone: it has every author, so a domain
+  # list's. Never go by +identities+ alone: it has every author, so a domain
   # that only ever wrote to the user would count as known.
   class Contacts
     # @return [Integer] max messages whose text {#search} reads for names — bounds work on a very
@@ -25,10 +25,7 @@ module ThunderbirdDesktop
     #   for a whole word too, if only the text of their mails has the name: not their card, nor Gloda.
     SCAN = 2000
 
-    # @return [Integer] extra weight a Sent-folder appearance adds over a
-    #   received one. "I have *mailed* this person" is the strongest
-    #   real-contact signal, and a spoofer is never in your Sent — so this
-    #   is what sinks a spoofed one-off below the genuine contact.
+    # @return [Integer] what a mail that the user sent adds to {Contact#score}, beyond the 1 of any mail.
     SENT_WEIGHT = 3
 
     # @return [Integer] Gloda's +indexingPriority+ for a Sent folder.
@@ -67,7 +64,7 @@ module ThunderbirdDesktop
     # @!attribute [r] sent
     #   @return [Integer] how many of those the user sent
     # @!attribute [r] score
-    #   @return [Integer] what they are ranked by, after what {Contacts#search} puts first
+    #   @return [Integer] +count+ plus {SENT_WEIGHT} times +sent+, for the order of {Contacts#search}
     # @!attribute [r] sources
     #   @return [Array<Symbol>] where the address is: +:address_book+, +:mail+ or both
     class Contact < Data.define(:address, :name, :count, :sent, :score, :sources)
@@ -122,8 +119,11 @@ module ThunderbirdDesktop
     # accents aside (but +strauss+ may miss a +Strauß+): +mar vys+ and +martin@vys+ find him too, +artin+
     # doesn't. A card's names, nickname and addresses count together, and it gives a hit per address.
     #
-    # First comes an address that is the whole +query+, then whoever is in a book or was mailed by the user.
-    # The rest is by appearance count with a {SENT_WEIGHT Sent-folder bonus}. Never
+    # A mailing list isn't found by the poster's name in +From: Jon Snow via Dev <dev@lists.example>+, unless the
+    # mail has no usable +List-Post+ or only its headers downloaded, or a card or a +To+, also the user's, calls it so.
+    #
+    # First comes an address that is the whole +query+, then whoever is in a book or was mailed by the user
+    # (+D_contacts_order+), then the rest; among equals by {Contact#score}, +count+ and address. Never
     # auto-picks — several people/addresses come back and disambiguation is
     # the caller's job (silently choosing one sends mail to
     # the wrong person). Reverse lookup (address → who?) is
@@ -158,14 +158,11 @@ module ThunderbirdDesktop
     end
 
     # Which of +domains+ the user has *sent* mail to: a recipient of a
-    # message in a Sent folder, be it in +To+, +Cc+ or +Bcc+. For a warning before
-    # the first mail to a domain.
+    # message in a Sent folder, be it in +To+, +Cc+ or +Bcc+.
     #
-    #   contacts.domains_sent_to(['acme.com', 'paypa1.com'])  # => ['acme.com']
+    #   contacts.domains_sent_to(['acme.com', 'lumo.example'])  # => ['acme.com']
     #
-    # Received mail never counts, since an attacker earns that by writing
-    # first: a reply to a phishing mail has to warn. Sent mail archived out
-    # of the Sent folder doesn't count either, which only adds a warning.
+    # Received mail doesn't count, as anybody can write to the user, nor sent mail archived out of the Sent folder.
     #
     # @param domains [Array<String>] lowercased bare domains.
     # @return [Array<String>, nil] the subset the user has sent mail to, or

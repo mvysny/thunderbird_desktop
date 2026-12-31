@@ -115,3 +115,19 @@ the same {ThunderbirdDesktop::Reader}.
   `#close` the next query opens the same copy again, so a co-owner pays a rebuild at most.
 - **No lock, and a note that a reader is for one thread** — nothing here ran two at once. But the lock is a few
   lines, and without it whoever does would have to build a reader each, or redesign this one.
+
+## D_contacts_order — Why does a contact search put whom the user knows first and report counts, rather than judge who is genuine or guess somebody's own name?
+
+**Context.** Several people can match a name, and a namesake may have written more mails than the one who is meant.
+
+**Decision.** {ThunderbirdDesktop::Contacts#search} puts first whom the user has in a book or wrote to. Each hit has its
+`count`, `sent`, `name` and `sources`, facts from which a caller can judge.
+
+**Alternatives rejected.**
+
+- **Judge who is genuine**, and mark or drop the others — the index can't tell a stranger from a friend with a new
+  address. What to make of a doubt differs too, between an address field and a mail filter, so it is the caller's.
+- **Put whoever has the name as their own first**, taking the name in most of somebody's mails for it — tried, and wrong
+  for people who use two. The user had written to `Mira <mk@x.example>` 3 times and she had signed as Mira Koskinen
+  twice, but `mira koskinen` gave a stranger of that name with one mail before her. The guess was for a mailing list
+  that has a poster's name, `Jon Snow via Dev`, and Gloda tells those: `thunderbird.md`, `mailing-list`.
