@@ -176,7 +176,7 @@ describe ThunderbirdDesktop::Contacts do
   end
 
   # As a reply to such a post has it, the user's or another's.
-  it "leaves a poster's name in To to the mailing list that posted under it" do
+  it "takes a poster's name in To, or in a From without a List-Post, for no mailing list's" do
     with_fake do |fake, contacts|
       via = { to: ['Jon Snow via Dev <dev@lists.example>'], subject: 's' }
       fake.mail(from: 'Jon Snow via Dev <dev@lists.example>', to: ['Dev <dev@lists.example>'], subject: 's',
@@ -188,6 +188,15 @@ describe ThunderbirdDesktop::Contacts do
         assert_equal [['jon@snow.example', 'Jon Snow']], hits(contacts, 'jon snow', :name)
         assert_equal [['dev@lists.example', 'Dev', count, 1]], hits(contacts, 'dev', :name, :count, :sent)
       end
+      # Two of its posts that Gloda has no List-Post of: one with only its headers, one without any.
+      fake.mail(from: 'Jon Snow via Dev <dev@lists.example>', list: 'dev@lists.example', subject: 's',
+                downloaded: false)
+      fake.mail(from: 'Jon Snow via Dev <dev@lists.example>', subject: 's')
+      assert_equal [['jon@snow.example', 'Jon Snow']], hits(contacts, 'jon snow', :name)
+      assert_equal [['dev@lists.example', 'Dev', 6, 1]], hits(contacts, 'dev', :name, :count, :sent)
+      # Only the word: a name can have its letters.
+      fake.mail(from: 'Ann <ann@x.example>', to: ['Olivia Fans <dev@lists.example>'], subject: 's')
+      assert_equal [['dev@lists.example', 'Olivia Fans']], hits(contacts, 'olivia', :name)
       # Somebody who is no list keeps theirs, here only in To.
       fake.mail(from: 'fax@x.example', subject: 's')
       fake.mail(from: 'me@example.com', to: ['Jon Snow via Fax <fax@x.example>'], subject: 's', folder: 'Sent')
@@ -196,16 +205,55 @@ describe ThunderbirdDesktop::Contacts do
     end
   end
 
+  it "finds a person by the name in their own mails, though a stranger's mail has their address in its List-Post" do
+    with_fake do |fake, contacts|
+      fake.mail(from: 'Mira Koskinen <mira@x.example>', list: 'mira@x.example', subject: 's')
+      assert_empty hits(contacts, 'koskinen')
+      fake.mail(from: 'Mira Koskinen <mira@x.example>', subject: 's')
+      assert_equal [['mira@x.example', 'Mira Koskinen', 2]], hits(contacts, 'koskinen', :name, :count)
+    end
+  end
+
   # An unencoded address outside ASCII is garbled in Gloda.
   it 'adds up the mails of an address that Gloda has whole and garbled, each once' do
     with_fake do |fake, contacts|
       fake.mail(from: 'me@example.com', to: ['Jörg <jörg@x.example>'], subject: 's', folder: 'Sent')
-      SQLite3::Database.new(fake.profile.gloda_path) do |db|
-        db.execute("UPDATE identities SET value = 'j\uFFFDrg@x.example' WHERE value = 'jörg@x.example'")
-      end
+      garble(fake, 'jörg@x.example')
       fake.mail(from: 'Jörg <jörg@x.example>', subject: 's')
-      fake.mail(from: 'Jörg <jörg@x.example>', to: ["j\uFFFDrg@x.example"], subject: 's')
-      assert_equal [['jörg@x.example', 'Jörg', 3, 1]], hits(contacts, 'jorg', :name, :count, :sent)
+      both = ['Jörg <jörg@x.example>', "j\uFFFDrg@x.example"]
+      fake.mail(from: 'Jörg <jörg@x.example>', to: both, subject: 's')
+      fake.mail(from: 'me@example.com', to: both, subject: 's', folder: 'Sent')
+      assert_equal [['jörg@x.example', 'Jörg', 4, 2]], hits(contacts, 'jorg', :name, :count, :sent)
+    end
+  end
+
+  it 'keeps two people apart whose addresses are the same once garbled' do
+    jorg, jurg = people = ['Jörg Berg <jörg@x.example>', 'Jürg Snow <jürg@x.example>']
+    with_fake do |fake, contacts|
+      fake.mail(from: 'me@example.com', to: people, subject: 's', folder: 'Sent')
+      2.times { fake.mail(from: jurg, subject: 's') }
+      expected = [['jürg@x.example', 'Jürg Snow', 3], ['jörg@x.example', 'Jörg Berg', 1]]
+      assert_equal expected, hits(contacts, 'x.example', :name, :count)
+      assert_equal(expected, %w[jurg jorg].flat_map { |name| hits(contacts, name, :name, :count) })
+    end
+    # And if Gloda has only the garbled one, for both, whose numbers are then one.
+    with_fake do |fake, contacts|
+      fake.mail(from: 'me@example.com', to: [jorg], subject: 's', folder: 'Sent')
+      garble(fake, 'jörg@x.example')
+      2.times do
+        fake.mail(from: "Jürg Snow <j\uFFFDrg@x.example>", subject: 's')
+        write(fake, 'c3author', "#{jurg} undefined")
+      end
+      expected = [['jörg@x.example', 'Jörg Berg', 3, 1], ['jürg@x.example', 'Jürg Snow', 3, 1]]
+      assert_equal expected, hits(contacts, 'x.example', :name, :count, :sent)
+      assert_equal(expected, %w[jorg jurg].flat_map { |name| hits(contacts, name, :name, :count, :sent) })
+    end
+  end
+
+  # Has Gloda's row for this address as it is after a header with it unencoded.
+  def garble(fake, address)
+    SQLite3::Database.new(fake.profile.gloda_path) do |db|
+      db.execute('UPDATE identities SET value = ? WHERE value = ?', [address.gsub(/[^ -~]/, "\uFFFD"), address])
     end
   end
 
@@ -228,6 +276,7 @@ describe ThunderbirdDesktop::Contacts do
     end
     by_hand = described_class::Contact.new(address: 'a@x.example', name: nil, count: 1, sent: 0, score: 1)
     assert_equal [:mail], by_hand.sources
+    assert_empty described_class::Page.new(hits: [by_hand], more: false).unsearched
   end
 
   it 'puts whom the user mailed before a namesake, whatever name their own mails have' do

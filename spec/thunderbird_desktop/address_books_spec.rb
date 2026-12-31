@@ -92,6 +92,12 @@ describe ThunderbirdDesktop::AddressBooks do
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
   end
 
+  it 'takes a book whose file is still empty for one without cards' do
+    @fake.contact('Own', ['own@x.example'])
+    File.write("#{@dir}/profile/history.sqlite", '')
+    assert_equal [%w[Own], []], [cards.map(&:first), unsearched]
+  end
+
   it 'goes on without a book that is no SQLite file, or that cannot be copied' do
     @fake.contact('Own', ['own@x.example'])
     File.write("#{@dir}/profile/history.sqlite", 'x' * 10)

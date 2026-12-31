@@ -60,7 +60,8 @@ module ThunderbirdDesktop
     # @!attribute [r] name
     #   @return [String, nil] the one on their card, or else the matching one seen most, or the one Gloda has
     # @!attribute [r] count
-    #   @return [Integer] in how many mails it appears, under any name
+    #   @return [Integer] in how many mails it appears, under any name; two people share the numbers if Gloda has
+    #     one garbled address for both, as it can for +jörg@x.example+ and +jürg@x.example+
     # @!attribute [r] sent
     #   @return [Integer] how many of those the user sent
     # @!attribute [r] score
@@ -95,6 +96,11 @@ module ThunderbirdDesktop
     # @!attribute [r] unsearched
     #   @return [Array<Unsearched>] where somebody could be who wasn't found
     class Page < Data.define(:hits, :more, :unsearched)
+      # @param hits [Array<Contact>]
+      # @param more [Boolean]
+      # @param unsearched [Array<Unsearched>]
+      def initialize(hits:, more:, unsearched: []) = super
+
       # @return [Boolean] whether more matched than +limit+.
       def more? = more
     end
@@ -120,8 +126,9 @@ module ThunderbirdDesktop
     # doesn't. A card's names, nickname and addresses count together, and it gives a hit per address.
     #
     # A mailing list isn't found by the poster's name in +From: Jon Snow via Dev <dev@lists.example>+, nor by that in
-    # the +To+ of a reply. It is if no such mail has a usable +List-Post+ and is downloaded whole, if a +To+ has the
-    # name without the word +via+, or if a card has it.
+    # the +To+ of a reply. It is if no such mail has a usable +List-Post+ and is downloaded whole, or if a card has the
+    # name. A name without the word +via+ finds it too, in a +To+, or in the +From+ of a mail whose +List-Post+ is
+    # missing, unusable or not downloaded.
     # Somebody known from +Cc+ alone isn't found by name once a mail from their address has it as its +List-Post+ too:
     # a list, or a person in whose name a stranger sent such a mail.
     #
@@ -145,7 +152,7 @@ module ThunderbirdDesktop
       query = Utf8.of(query).unicode_normalize(:nfc)
       # Folded before it is split, as the names are: हिन्दी is two words with its marks and one without.
       terms, words = [query, fold(query)].map { |text| text.scan(/[[:alnum:]]+/).uniq }
-      return Page.new(hits: [], more: false, unsearched: []) if terms.empty? || words.empty?
+      return Page.new(hits: [], more: false) if terms.empty? || words.empty?
 
       needles = words.map { |word| /(?<![[:alnum:]])#{word}/ }
       cards, unsearched = @books.read
@@ -241,14 +248,15 @@ module ThunderbirdDesktop
         carded.include?(address) || written.key?(address) ||
           (match?("#{name} #{address}", needles) && address?(address, name))
       end
-      # Gloda can have an address twice, whole and garbled.
-      people = people.group_by { |_, address, _| written[address]&.first || address }
+      # Gloda can have an address twice, whole and garbled, and one garbled address for two people.
+      people = people.flat_map { |row| (written[row[1]]&.keys || [row[1]]).map { |address| [address, row] } }
+                     .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       counts = counts(db, people.values.map { |rows| rows.map(&:first) })
       people.each_with_index.filter_map do |(address, rows), i|
         count, sent = counts[i]
         next unless count # only in deleted mails
 
-        names = rows.flat_map { |_, gloda_address, _| written[gloda_address]&.last.to_a }
+        names = rows.flat_map { |_, gloda_address, _| written.dig(gloda_address, address).to_a }
         name = names.max_by { |text, times| [times, text.length, text] }&.first
         name ||= rows.map { |_, gloda_address, gloda_name| own_name(gloda_name, gloda_address) }.max
         [address, { count:, sent:, name: }]
@@ -257,13 +265,13 @@ module ThunderbirdDesktop
 
     # The authors and +To+ recipients of these mails who match, under the names that the mails wrote:
     #
-    #   names(db, [7, 8], needles)  # => { "mira@lumo.example" => ["mira@lumo.example", { "Mira" => 2 }] }
+    #   names(db, [7, 8], needles)  # => { "mira@lumo.example" => { "mira@lumo.example" => { "Mira" => 2 } } }
     #
     # @param db [SQLite3::Database]
     # @param ids [Array<Integer>] of +messages+; the first {SCAN} that match are read.
     # @param needles [Array<Regexp>]
-    # @return [Hash{String => Array(String, Hash{String => Integer})}] by the address that Gloda has, which
-    #   can be garbled: the one in the mail, and in how many mails each name is.
+    # @return [Hash{String => Hash{String => Hash{String => Integer}}}] by the address that Gloda has, which
+    #   can be garbled, and the one in the mail: in how many mails each name is.
     def names(db, ids, needles)
       rows = db.execute(<<~SQL, [JSON.generate(ids)])
         SELECT c.docid, c.docid IN (SELECT messageID FROM list_posts), c.c3author, c.c4recipients
@@ -281,12 +289,15 @@ module ThunderbirdDesktop
         found = author ? extract(people.from_header(author), [people.author].compact, needles) : {}
         # Of a mailing list without a List-Post, To has the name, and From may have the poster's.
         named = recipients ? extract(people.to_header(recipients), people.to, needles) : {}
-        # A reply to Jon Snow via Dev <dev@lists.example> has that in To. Thunderbird takes no such name for the list's
-        # either, when it collects addresses (design/thunderbird.md, "Address books").
-        named.reject! { |address, (_, name)| name.include?(' via ') && lists.include?(address) }
+        # A reply to Jon Snow via Dev <dev@lists.example> has that in To, and a post whose List-Post Gloda lacks in
+        # From. Thunderbird takes no such name for the list's either, when it collects addresses (design/thunderbird.md,
+        # "Address books").
+        [found, named].each do |part|
+          part.reject! { |address, (_, name)| name.include?(' via ') && lists.include?(address) }
+        end
         found.update(named) { |_, poster, list| list.last.empty? ? poster : list }
         found.each do |gloda_address, (address, name)|
-          _, names = all[gloda_address] ||= [address, Hash.new(0)]
+          names = (all[gloda_address] ||= {})[address] ||= Hash.new(0)
           names[name] += 1 unless name.empty?
         end
       end
@@ -357,9 +368,10 @@ module ThunderbirdDesktop
         next unless match?(entry, needles)
 
         by_address ||= people.to_h { |person| [Gloda::People.plain(person.address), person] }
+                             .merge(people.to_h { |person| [person.address, person] })
         emails = entry.scan(EMAIL_RE)
         emails.each do |email|
-          person = by_address[Gloda::People.plain(email)] or next
+          person = by_address[email.downcase] || by_address[Gloda::People.plain(email)] or next
           found[person.address] = [email.downcase, entry_name(entry, emails.first)]
         end
       end

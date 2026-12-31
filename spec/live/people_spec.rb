@@ -59,6 +59,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
                                  'List-Post': '<mailto:ops@lists.example>' },
     'another to that' => { From: 'Nell Frost <nell@member.example>', To: 'Ops <ops@lists.example>',
                            'List-Post': '<https://lists.example/ops>, <mailto:ops@lists.example>' },
+    'list without its List-Post' => { From: 'Jon Snow via Ops <ops@lists.example>', To: me },
     'member' => { From: 'Jon Snow <jon@snow.example>', To: me },
     'to the member' => { From: 'Zoe <zoe@member.example>', To: 'jon@snow.example' },
     'stranger' => { From: 'eve@evil.example', To: me, Cc: 'The Boss <kim@snow.example>' },
@@ -173,7 +174,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
   it "finds a list with a List-Post by no poster's name, and shows a stranger's name for nobody who has another" do
     assert_equal [['dev@lists.example', 'Jon Snow via Dev', 3, 1], ['jon@snow.example', 'Jon Snow', 2, 0]],
                  people('jon snow')
-    assert_equal [['ops@lists.example', 'Ops', 4, 2]], people('ops')
+    assert_equal [['ops@lists.example', 'Ops', 5, 2]], people('ops')
     assert_equal [['nell@member.example', 'Nell Frost', 1, 0]], people('nell')
     assert_equal [['kim@snow.example', 'Kim Snow', 3, 1]], people('kim')
     assert_equal [['kim@snow.example', 'The Boss', 3, 1]], people('boss')
