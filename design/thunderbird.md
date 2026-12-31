@@ -164,12 +164,8 @@ So search only when the file exists *and* the setting isn't known to be off
   *decoded* `c3author` / `c4recipients` columns too (name + address
   together, as each mail wrote them), and goes by the names here only for those in `Cc` and `Bcc` (below).
   `identities(kind, value)` alone tells little: it holds **every author**, so a domain that only ever wrote *to*
-  the user would count as known the moment its mail is indexed, and an attacker
-  earns that by writing first. {Contacts#domains_sent_to}, the
-  recipient-novelty check, reads the recipients of Sent-folder messages instead
-  (not an unencoded `bücher.example`, garbled there, which warns each time; `xn--…` is fine)
-  (on the testbed the look-alike `northwlnd-bank.example` and the attacker's
-  `kettle-co-payments.example` now warn, `lumo-studio.example` doesn't).
+  the user is there too, and anybody can write to them. {Contacts#domains_sent_to} reads the recipients of
+  Sent-folder messages instead (it misses an unencoded `bücher.example`, garbled there; `xn--…` is fine).
 - **A literal `undefined` in the author/recipient text.** Gloda writes
   `Mira Koskinen <mira@lumo-studio.example> undefined` into
   `c3author` / `c4recipients`. It stands for the address-book name of a person without one, and Gloda
@@ -196,20 +192,32 @@ So search only when the file exists *and* the setting isn't known to be off
   address, and follows a later edit of the card, while `c4recipients` keeps the old name. **A mail that the user then
   sends them can bring the old name back** (seen each time in one session, both versions). A card added later
   changes nothing until it is edited, but the columns of the mails that follow have its name. Without a card it is
-  the name in the first mail with the address, a stranger's maybe, or else the address. A mailing list that rewrites
-  `From` is called after its first poster, `Jon Snow via Dev`. So somebody in `To` is found only by the names in
-  `c4recipients`, where `undefined` tells who had no card then. The one on a card counts if the mail has only one
-  recipient, or if all of them there are what `contacts` has now: else nothing tells where a name ends and the next
-  one's starts (same spec, both versions).
+  the name in the first mail with the address, whoever wrote that mail, or else the address. A mailing list that rewrites
+  `From` is called after its first poster, `Jon Snow via Dev`, while `To` has its own name (same spec, both versions).
+- **`mailing-list` is the list a mail came through**, the `identities.id` of the address in its `List-Post: <mailto:…>`.
+  `messageAttributes` has a row for it, and `jsonAttributes` a list, but no key if the mail has none. So a mail whose
+  `from` is also its `mailing-list` has a poster's name in `From`, `Jon Snow via Dev <dev@lists.example>`:
+  {ThunderbirdDesktop::Gloda}'s view `list_posts`. `<https://…>, <mailto:…>` gives the address too. A `List-Id` alone,
+  `List-Post: NO` and `<MAILTO:…>` give none, and `<mailto:dev@lists.example?subject=x>` an address with the `?subject=x`
+  in it. **A mail with only its headers has none**, whatever its `List-Post` (testbed, 162.0-1.fc45 and Debian's 153.7.0
+  ESR alike, 2026-12-31): the header is read only from the whole mail, by `/<mailto:([^<>]+)>/` (162's source, only read).
+- **A reply can give a list its poster's name in `To`**, which {ThunderbirdDesktop::Contacts} knows by its ` via `. What
+  the compose window has for a mail `From: Jon Snow via Dev <dev@lists.example>`, `To: Dev <dev@lists.example>`, with a
+  `List-Post`, by its `Reply-To` (same versions and day):
+
+  | `Reply-To` | Reply | Reply All | Reply List |
+  |---|---|---|---|
+  | none | `Jon Snow via Dev <dev@…>` | `Jon Snow via Dev <dev@…>` | `dev@…` |
+  | Jon | `Jon Snow <jon@…>` | Jon, `Dev <dev@…>` | `dev@…` |
+  | the list | `Jon Snow via Dev <dev@…>` | `Dev <dev@…>` | `dev@…` |
+  | the list, Jon | `Jon Snow via Dev <dev@…>` | `Dev <dev@…>`, Jon | `dev@…` |
 - **A mail can have the old names of a deleted one.** For a mail with the `Message-ID` of one that was just deleted,
   Gloda takes over that row: `jsonAttributes` and the body are the new mail's, `c3author` and `c4recipients` stay the
   old one's (`GlodaDatastore.sys.mjs`; seen when a mail in Drafts was replaced by one in Sent with other recipients,
   162.0-1.fc45 and Debian's 153.7.0 ESR, 2026-12-31). Thunderbird's own drafts get a new `Message-ID` each time they are
-  saved or sent (162.0-1.fc45), so it takes another program that keeps it. An only recipient gets no name that
-  starts with `undefined`: in `xen@x.example undefined Tomas Berg`, Tomas's is nobody's. But if the text ends in as
+  saved or sent (162.0-1.fc45), so it takes another program that keeps it. If the text ends in as
   many `undefined` as the new mail has recipients, only those come off: of `xen@x.example undefined Tomas Berg undefined`,
-  `to` keeps Tomas's name, and Xen is found by it. And nothing tells that a `Bcc` was changed from Tomas to Bea: she
-  is found by the name on his card.
+  `to` keeps Tomas's name, and Xen is found by it.
 - **Odd headers leave odd people.** `To: Recipients` gives the address `Recipients`, `Bob bob@x.example` gives
   `"bob bob"@x.example`, and an unencoded `jörg@bücher.example` has U+FFFD for its `ö` and `ü`. An empty group gives
   nobody, and `<mailto:bob@x.example>` gives `bob@x.example` (same spec, both versions). Letters beyond Latin-1 become
@@ -554,6 +562,27 @@ user turns it on (`initHomeCalendar`, source and first start of 162.0, 2026-12-3
 `moz-storage-calendar://`, with the id in `calendar.list.sortOrder`. An event added to it over Marionette is in
 `local.sqlite` (162.0-1.fc45, 2026-12-30).
 
+## Address books (`abook.sqlite`, `history.sqlite`, `abook-1.sqlite`, …)
+
+Written by 162.0-1.fc45 and Debian's 153.7.0 ESR alike, through Thunderbird's own modules (2026-12-31), unless an
+entry says that it was only read in 162's source. The gem's reader is {ThunderbirdDesktop::AddressBooks}.
+
+- **A book is an SQLite file in the profile folder**, `user_version` 4, WAL, locked while Thunderbird runs, with new cards
+  in the `-wal`. `properties(card, name, value)` has a row per property: `DisplayName`, `FirstName`, `LastName`,
+  `NickName`, `PrimaryEmail`, `SecondEmail` and `_vCard`; an empty one has no row. A card from before version 4 may
+  have no `_vCard` (read).
+- **A third address is only in `_vCard`**, as an `EMAIL` line. Thunderbird writes the vCard anew, in the version it came in
+  (3.0 or 4.0), with names of properties in capitals, groups kept (`ITEM1.EMAIL;TYPE=INTERNET,pref:…`) and lines folded.
+- **`prefs.js` says which books there are**: `ldap_2.servers.<id>.dirType` (101 a local one, 102 CardDAV), `.filename` and
+  `.description`, its name. An LDAP directory has a `.filename` but no `dirType`. The Personal Address Book (`pab`) and
+  Collected Addresses (`history`) are default preferences, so `prefs.js` has only what changed, as a new name.
+- **A removed book loses its prefs and its file.** An upgrade leaves backups such as `abook.v3.sqlite` (read).
+- **Collected Addresses gets whom the user sends mail to**, under the name the mail has for them, but a mailing list
+  without one: a reply to `Jon Snow via Dev <dev@lists.example>` left a card with only the address, while `Zed Quux`,
+  `Mono` and `Lind, Pia` kept theirs. Thunderbird drops a name with ` via ` in it, and any name of a Reply List, as it "may
+  contain the sender's name" (`_collectAddressesToAddressBook` in `MessageSend.sys.mjs`: read in 162; of the ESR, only
+  that its `omni.ja` has the test for ` via `).
+
 ## SQLite locking
 
 Thunderbird opens its DBs with `locking_mode=EXCLUSIVE`, so a plain
@@ -686,14 +715,14 @@ identity its `From` names, its quote shown as one.
 ## Files never touched
 
 The guarantee is an **allowlist, not a blocklist**: the backends open only
-`global-messages-db.sqlite` and `calendar-data/*.sqlite` (plus their snapshot
-copies), discovery reads `profiles.ini`, `compatibility.ini` and `prefs.js` (its `mail.server.*` and
+`global-messages-db.sqlite`, `calendar-data/*.sqlite` and the address books that `prefs.js` names, each an `*.sqlite`
+in the profile folder itself (plus their snapshot copies), discovery reads `profiles.ini`, `compatibility.ini` and `prefs.js` (its `mail.server.*` and
 `mailnews.database.global.indexer.enabled` lines only — passwords live in
 `logins.json`, not there), and the attachment reader and the reply read its
 account graph — the `mail.server.*`, `mail.account.*`, `mail.identity.*` and
 `mail.accountmanager.defaultaccount` lines ({ThunderbirdDesktop::Accounts}) —
 and the mbox files under `ImapMail/` and `Mail/`. The calendar search reads its `calendar.registry.*` lines
-({ThunderbirdDesktop::CalendarRegistry}). Nothing else in
+({ThunderbirdDesktop::CalendarRegistry}), the contact search its `ldap_2.servers.*` ones. Nothing else in
 the profile directory is ever opened, and outside it only the default preferences: the program's
 own `defaults/pref/*.js` and an admin's under `/etc/thunderbird/` — so no enumeration of what-to-avoid is load-bearing,
 and a wrong name below changes nothing.

@@ -15,7 +15,7 @@ module ThunderbirdDesktop
   #   gloda = Gloda.new(gloda_path: profile.gloda_path, cache_dir: dir)
   #   gloda.available?                       # is the Gloda file present?
   #   Gloda::Mail.new(gloda: gloda)          # mail search + read
-  #   Contacts.new(gloda: gloda)             # name → address + novelty
+  #   Contacts.new(gloda: gloda, books: books) # name → address, domains sent to
   #   gloda.close                            # closes the snapshot connection
   #
   # A view queries through {#with_fresh_db}; it never caches the connection
@@ -128,6 +128,18 @@ module ThunderbirdDesktop
         SELECT 1 FROM headers h WHERE h.messageID = a.messageID AND h.header IN ('to', 'cc', 'bcc') AND h.identityID = i.id)
     SQL
     private_constant :RECIPIENTS
+
+    # The mails whose author is the mailing list they came through, as in +From: Jon Snow via Dev
+    # <dev@lists.example>+: the name there is a poster's. A view too, of +messageID+ and the list's +identityID+.
+    #
+    # @return [String]
+    LIST_POSTS = <<~SQL
+      CREATE TEMP VIEW list_posts AS
+      SELECT a.messageID, a.value AS identityID FROM messageAttributes a
+      CROSS JOIN headers h ON h.messageID = a.messageID AND h.header = 'from' AND h.identityID = a.value
+      WHERE a.attributeID = (SELECT id FROM attributeDefinitions WHERE extensionName = 'built-in' AND name = 'mailing-list')
+    SQL
+    private_constant :LIST_POSTS
 
     # Removes the literal +undefined+ that Gloda writes at the end of
     # +c3author+ when the author isn't in the address book, and keeps the name
@@ -311,6 +323,7 @@ module ThunderbirdDesktop
       @db.create_function('casefold', 1) { |func, text| func.result = text && Gloda.casefold(text.to_s) }
       @db.execute(HEADERS)
       @db.execute(RECIPIENTS)
+      @db.execute(LIST_POSTS)
     end
 
     # Build an external-content FTS5 index over Gloda's decoded columns into

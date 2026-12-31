@@ -92,11 +92,14 @@ drafts.reply(reply, body: 'Only to you.', cc: []) # to:, cc:, from: and subject:
 
 ### Find somebody's address
 
-Among those the user has mail from or to, not in the address books. The start of each word is enough:
-`mira kosk` and `mira@lum` find Mira Koskinen.
+In the address books, and among those the user has mail from or to. The start of each word is enough:
+`mira kosk` and `mira@lum` find Mira Koskinen. Whom the user knows comes first.
 
 ```ruby
-reader.contacts.search(query: 'mira', limit: 5).hits.each { |person| puts "#{person.name} <#{person.address}>" }
+page = reader.contacts.search(query: 'mira', limit: 5)
+page.hits.each { |person| puts "#{person.name} <#{person.address}>" }
+page.hits.first.sources # => [:address_book, :mail], or one of them
+page.unsearched.each { |place| puts "not searched: #{place.name}, #{place.reason}" } # an empty mail index, a damaged book
 ```
 
 ### Search the calendars
@@ -139,6 +142,7 @@ dir = Dir.mktmpdir # delete it after the test
 profile = ThunderbirdDesktop::Testing::FakeProfile.create("#{dir}/profile") do |fake|
   fake.mail(from: 'Mira <mira@lumo.example>', subject: 'Invoice 4471', attachments: { 'invoice.pdf' => '%PDF-1.7' })
   fake.event(title: 'Standup', start: Time.new(2026, 11, 26, 10), repeats: 'FREQ=WEEKLY')
+  fake.contact('Mira Koskinen', ['mira@lumo.example'], nickname: 'Grandma')
 end
 reader = ThunderbirdDesktop.open(profile:, cache_dir: "#{dir}/cache")
 
@@ -157,8 +161,8 @@ change in any release; most of it is marked `@api private`.
 
 - Linux, with Thunderbird from your distro, as a snap or as Flathub's Flatpak. With mail accounts in two of
   them, say which one to use: `Profile.discover(profile_dir: '…')`.
-- For mail and contacts: Thunderbird's search, *Settings → General → Turn on search across all email
-  accounts*. It is on by default, but not in Fedora's package.
+- For mail, and people in no address book: Thunderbird's search, *Settings → General → Turn on search across all
+  email accounts*. It is on by default, but not in Fedora's package.
 - For calendars: events kept on disk, so a local calendar, or a network one with *Offline Support* on. A search
   names the others, and those that Thunderbird itself switched off, after a failed login for example.
   One that you switched off isn't searched, nor named.

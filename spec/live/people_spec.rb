@@ -38,6 +38,9 @@ describe 'the people of a mail the installed Thunderbird indexed',
     'spaces in an address' => { To: 'Abe <abe @ odd.example>' },
     'empty group at the end' => { To: 'tomas@garden.example, Team: ;' },
     'to a list' => { To: 'dev@lists.example' },
+    'to a list with a List-Post' => { To: 'ops@lists.example' },
+    'reply to a list with a List-Post' => { To: 'Jon Snow via Ops <ops@lists.example>' },
+    'reply to a list with a poster without a name' => { To: %("'jon@snow.example' via Ops" <ops@lists.example>) },
     'to somebody named by a stranger' => { To: 'kim@snow.example' },
     'myself too' => { To: "tomas@garden.example, #{me}", Cc: 'Tomas <tomas@garden.example>' },
     'later card' => { To: 'lena@later.example' },
@@ -53,6 +56,11 @@ describe 'the people of a mail the installed Thunderbird indexed',
     # As a list rewrites the From of a sender whose domain has DMARC.
     'list' => { From: 'Jon Snow via Dev <dev@lists.example>', To: 'Dev <dev@lists.example>' },
     'another to the list' => { From: 'Zoe <zoe@member.example>', To: 'Dev <dev@lists.example>' },
+    'list with a List-Post' => { From: 'Jon Snow via Ops <ops@lists.example>', To: 'Ops <ops@lists.example>',
+                                 'List-Post': '<mailto:ops@lists.example>' },
+    'another to that' => { From: 'Nell Frost <nell@member.example>', To: 'Ops <ops@lists.example>',
+                           'List-Post': '<https://lists.example/ops>, <mailto:ops@lists.example>' },
+    'list without its List-Post' => { From: 'Jon Snow via Ops <ops@lists.example>', To: me },
     'member' => { From: 'Jon Snow <jon@snow.example>', To: me },
     'to the member' => { From: 'Zoe <zoe@member.example>', To: 'jon@snow.example' },
     'stranger' => { From: 'eve@evil.example', To: me, Cc: 'The Boss <kim@snow.example>' },
@@ -135,7 +143,7 @@ describe 'the people of a mail the installed Thunderbird indexed',
         FROM messages m JOIN messagesText_content c ON c.docid = m.id
         CROSS JOIN attributeDefinitions d CROSS JOIN json_each(m.jsonAttributes, '$."' || d.id || '"') person
         JOIN identities i ON i.id = person.value JOIN contacts p ON p.id = i.contactID
-        WHERE d.extensionName = 'built-in' AND d.name IN ('from', 'to', 'cc', 'bcc', 'recipients')
+        WHERE d.extensionName = 'built-in' AND d.name IN ('from', 'to', 'cc', 'bcc', 'recipients', 'mailing-list')
       SQL
     end
     alex = ['alex@novak.example', 'Alex Novak']
@@ -146,6 +154,8 @@ describe 'the people of a mail the installed Thunderbird indexed',
     assert_equal [['pia@lind.example', 'Pia Lind <pia@old.example>']], rows['address on a card']['to']
     assert_equal [['salo@inbox.example', 'Salo, Juhani']], rows['author with a comma']['from']
     assert_equal [%w[Recipients Recipients]], rows['no address']['to']
+    ops = [['ops@lists.example', 'Jon Snow via Ops']]
+    assert_equal([ops, ops, []], ['list with a List-Post', 'another to that', 'list'].map { rows[_1]['mailing-list'] })
     assert_includes rows['no brackets']['to'], ['"bill bill"@odd.example'] * 2
     assert_includes rows['outside ASCII']['to'], ["j\uFFFDrg@b\uFFFDcher.example"] * 2
   ensure
@@ -162,12 +172,37 @@ describe 'the people of a mail the installed Thunderbird indexed',
     assert_equal [['otto@empty.example', nil, 1, 1]], people('otto')
   end
 
-  it "finds a member of a list by name before the list, and shows a stranger's name for nobody who has another" do
-    assert_equal [['jon@snow.example', 'Jon Snow', 2, 0], ['dev@lists.example', 'Jon Snow via Dev', 1, 0]],
-                 people('jon')
-    assert_equal %w[jon@snow.example], @reader.contacts.search(query: 'jon snow', limit: 1).hits.map(&:address)
+  it "finds a list with a List-Post by no poster's name, and shows a stranger's name for nobody who has another" do
+    assert_equal [['dev@lists.example', 'Jon Snow via Dev', 3, 1], ['jon@snow.example', 'Jon Snow', 2, 0]],
+                 people('jon snow')
+    # That other list has no List-Post.
+    assert_equal %w[jon@snow.example dev@lists.example], people('jon@snow.example').map(&:first)
+    assert_equal [['ops@lists.example', 'Ops', 6, 3]], people('ops')
+    assert_equal [['nell@member.example', 'Nell Frost', 1, 0]], people('nell')
     assert_equal [['kim@snow.example', 'Kim Snow', 3, 1]], people('kim')
-    assert_equal [['kim@snow.example', 'The Boss', 1, 0]], people('boss')
+    assert_equal [['kim@snow.example', 'The Boss', 3, 1]], people('boss')
+  end
+
+  it 'finds somebody in an address book by any name and address on their card, with mail or without' do
+    @testbed.add_book('Friends', <<~VCARD.gsub("\n", "\r\n"))
+      BEGIN:VCARD
+      VERSION:3.0
+      FN:Grandma Berg
+      N:Berg;Ilse;;;
+      NICKNAME:Nana
+      item1.EMAIL;type=INTERNET;type=pref:ilse@berg.example
+      EMAIL:Tomas@garden.example
+      item2.EMAIL:ilse.the.third.address.of.a.card.is.only.in.its.vcard@folded.exam
+       ple
+      END:VCARD
+    VCARD
+    found = @reader.contacts.search(query: 'nana', limit: 9)
+    assert_empty found.unsearched
+    third = 'ilse.the.third.address.of.a.card.is.only.in.its.vcard@folded.example'
+    # The Personal Address Book's name for him comes first.
+    assert_equal [['tomas@garden.example', 'Tomas Berg', 13, 13], [third, 'Grandma Berg', 0, 0],
+                  ['ilse@berg.example', 'Grandma Berg', 0, 0]], people('nana')
+    assert_equal found.hits, @reader.contacts.search(query: 'ilse folded', limit: 9).hits
   end
 
   it 'finds an author by the name on their card' do
@@ -211,24 +246,20 @@ describe 'the people of a mail the installed Thunderbird indexed',
     end
 
     # The mail to him alone, which is from the user: Gloda then has his old name again.
-    it 'finds the only recipient of a mail by the name that their card had then' do
-      assert_equal [['rolf@renamed.example', 'Rolf Second', 1, 0]], people('second')
-      assert_equal [['rolf@renamed.example', 'Rolf First', 1, 1]], people('rolf first')
-      assert_equal [['rolf@renamed.example', 'Rolf Second', 3, 1]], people('rolf')
+    it 'finds somebody by the name on their card, or by the old one that Gloda has' do
+      rolf = [['rolf@renamed.example', 'Rolf Second', 3, 1]]
+      ['second', 'rolf first'].each { |query| assert_equal rolf, people(query) }
     end
 
     # Gloda takes no note of a new card of somebody it knows already, only of a change to it.
-    it 'finds a recipient by the name on a card added after their first mail, but not in a mail to two' do
-      # Jana's one mail is from the user, so it scores 4, and Lena's three with that name score 3.
-      assert_equal [['jana@pottery.example', 'Jana Virtánen', 1, 1], ['lena@later.example', 'Lena Virta', 3, 0]],
+    it 'finds a recipient by the name on a card added after their first mail' do
+      assert_equal [['lena@later.example', 'Lena Virta', 5, 1], ['jana@pottery.example', 'Jana Virtánen', 1, 1]],
                    people('virta')
-      assert_equal [['lena@later.example', 'Lena Virta', 5, 1]], people('lena')
-      assert_equal [['lea@later.example', 'Lea Edited', 1, 0]], people('edited')
-      assert_equal [['lea@later.example', 'Lea Edited', 2, 1]], people('lea')
+      assert_equal [['lea@later.example', 'Lea Edited', 2, 1]], people('edited')
     end
 
     it 'finds an author by a card however late it was added' do
-      assert_equal [['late@later.example', 'Lars Salo', 1, 0]], people('lars')
+      assert_equal [['late@later.example', 'Lars Salo', 2, 0]], people('lars')
     end
   end
 end

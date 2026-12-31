@@ -109,6 +109,14 @@ class Testbed
   # @raise [RuntimeError] when Thunderbird doesn't.
   def add_cards(cards) = run('add-cards.js', cards)
 
+  # Adds a local address book with one card.
+  #
+  # @param name [String]
+  # @param vcard [String]
+  # @return [void]
+  # @raise [RuntimeError] when Thunderbird doesn't.
+  def add_book(name, vcard) = run('add-book.js', name, vcard)
+
   # Has Thunderbird index a folder it leaves out, as "Include messages in this
   # folder in Global Search results" in the folder's Properties does. Returns
   # once its mail is indexed and committed.
