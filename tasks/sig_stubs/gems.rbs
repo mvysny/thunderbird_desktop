@@ -11,6 +11,8 @@ module Mail
   end
   class Part < Message
   end
+  class Address
+  end
   class Field
   end
 end

@@ -3409,6 +3409,7 @@ module ThunderbirdDesktop
   # @api private
   module HeaderText
     WORD: Regexp
+    SPECIAL: Regexp
 
     # A header's text with its encoded words decoded, each on its own: one that the +mail+ gem
     # can't decode stays as sent, and spoils no other.
@@ -3418,24 +3419,47 @@ module ThunderbirdDesktop
     # _@return_ — valid UTF-8.
     def self.decode: (String raw) -> String
 
-    # The people a header names, as valid UTF-8, a name in quotes if it isn't plain ASCII words.
+    # The people a header names, as valid UTF-8 on one line, a name in quotes if it isn't plain ASCII words.
     # 
     # _@param_ `mail`
     # 
     # _@param_ `name` — +:from+, +:to+, +:cc+ or +:reply_to+.
     # 
-    # _@return_ — +nil+ if the mail has no such header. One that doesn't parse as
-    # addresses is decoded, but for the words that would show an address.
+    # _@return_ — +nil+ if the mail has no such header. A word that would show an address
+    # that isn't one stays encoded.
     def self.people: (::Mail::Message mail, Symbol name) -> String?
 
     # _@param_ `mail`
     # 
     # _@param_ `name` — as in {.people}.
     # 
-    # _@return_ — whose +addresses+, +display_names+ and +decoded+ don't raise. A byte
-    # that isn't UTF-8 is a U+FFFD in it, in an address too. +nil+ if the mail has no such header, or
-    # one that doesn't parse as addresses.
+    # _@return_ — whose +addresses+ and +display_names+ don't raise. A byte that isn't
+    # UTF-8 is a U+FFFD in it, in an address too. +nil+ if the mail has no such header, or one that
+    # doesn't parse as addresses.
     def self.addresses: (::Mail::Message mail, Symbol name) -> ::Mail::Field?
+
+    # _@param_ `mail`
+    # 
+    # _@param_ `name` — as in {.people}.
+    # 
+    # _@return_ — the header as sent but unfolded, in binary.
+    def self.raw: (::Mail::Message mail, Symbol name) -> String?
+
+    # _@param_ `field` — from {.addresses}.
+    # 
+    # _@return_ — as its +decoded+ would be: those in no group, then each group.
+    def self.list: (::Mail::Field field) -> String
+
+    # _@param_ `address`
+    # 
+    # _@return_ — as its +decoded+, but for an encoded word in the address itself, not in the
+    # name, that would show another address: +=?UTF-8?Q?boss=40corp.example=2C?=@x.example+
+    def self.person: (::Mail::Address address) -> String
+
+    # _@param_ `raw` — a header that doesn't parse as addresses.
+    # 
+    # _@return_ — decoded, but for the words that would show an address.
+    def self.unparsed: (String raw) -> String
 
     # _@param_ `raw`
     # 
@@ -4090,7 +4114,8 @@ module ThunderbirdDesktop
 
     # _@param_ `address`
     # 
-    # _@return_ — whether a draft may go to it.
+    # _@return_ — whether a draft may go to it. Not if it has a U+FFFD, which stands for a byte
+    # that couldn't be read: the address is another one.
     def self.bare?: (String address) -> bool
 
     # _@param_ `addresses`

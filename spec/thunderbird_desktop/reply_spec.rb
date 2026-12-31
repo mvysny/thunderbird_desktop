@@ -160,6 +160,15 @@ describe ThunderbirdDesktop::Reply do
     assert_equal [[], [], ["mir\uFFFD@lumo.example", "ilse@ex\uFFFDmple.com"]], [reply.to, reply.cc, reply.skipped]
   end
 
+  it 'answers a mail to a large group fast' do
+    group = (1..3000).map { "p#{_1}@x.example" }
+    began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    reply = reply_to("From: mira@lumo.example\nTo: Team: #{group.join(', ')};\n", all: true)
+    assert_equal group, reply.cc
+    # By the mail gem's decoded, each reading of To takes 30 s.
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 5
+  end
+
   it 'names no recipient when the original has no readable sender' do
     ["To: me@example.com\n", "From: <<<>>>,,@@\n", "From: undisclosed-recipients:;\n"].each do |headers|
       reply = reply_to(headers)
