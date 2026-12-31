@@ -13,8 +13,12 @@ module ThunderbirdDesktop
     BARE = /\A(?!.*=\?)[^\s[:cntrl:]<>()\[\],;:\\"@%]+@[^\s[:cntrl:]<>()\[\],;:\\"@%]+\z/
 
     # @param address [String]
-    # @return [Boolean] whether a draft may go to it.
-    def self.bare?(address) = address.valid_encoding? && address.match?(BARE)
+    # @return [Boolean] whether a draft may go to it. Not if it has a U+FFFD, which stands for a byte
+    #   that couldn't be read: the address is another one.
+    def self.bare?(address)
+      # A U+FFFD in BARE would make it raise for an address in another encoding.
+      address.valid_encoding? && address.match?(BARE) && !Utf8.of(address).include?("\uFFFD")
+    end
 
     # @param addresses [Array<String>]
     # @return [void]

@@ -187,6 +187,68 @@ describe ThunderbirdDesktop::ForwardedMail do
     assert_nil described_class.parse("From: sami@example.com\r\n\r\nHello").subject
   end
 
+  it 'reads the people in any mix of encodings, as valid UTF-8' do
+    { "=?UTF-8?Q?Fakt=C3=BAra?= \xE8aj <a@x.example>" => "\"Faktúra \uFFFDaj\" <a@x.example>", # mail[:from] raises
+      '=?internal?Q?Hi?= <a@x.example>' => '=?internal?Q?Hi?= <a@x.example>', # so does this
+      "J\xF6rg <a@x.example>" => "\"J\uFFFDrg\" <a@x.example>",
+      "=?iso-8859-1?Q?J\xF6rg M\xFCller?= <a@x.example>" => '"Jörg Müller" <a@x.example>',
+      '=?UTF-8?Q?Smith=2C_J=C3=B6rg?= <a@x.example>, b@x.example' => '"Smith, Jörg" <a@x.example>, b@x.example',
+      'Team: a@x.example, b@x.example;' => 'Team: a@x.example, b@x.example;',
+      'a@x.example (Ann)' => 'a@x.example (Ann)',
+      '"=?internal?Q?a, b?=" <a@x.example>' => '"=?internal?Q?a, b?=" <a@x.example>',
+      "=?UTF-8?Q?J=C3=B6rg?= \xE8 <<a@x.example" => "Jörg \uFFFD <<a@x.example", # no addresses
+      '' => '' }.each do |sent, people|
+      forward = described_class.parse("From: #{sent}\r\nTo: #{sent}\r\nCc: #{sent}\r\n\r\nHello".b)
+      assert_equal [people] * 3, [forward.from, forward.to, forward.cc], sent.inspect
+      assert_equal [Encoding::UTF_8, true], [forward.from.encoding, forward.from.valid_encoding?], sent.inspect
+    end
+    none = described_class.parse("Subject: Hi\r\n\r\nHello")
+    assert_equal [nil, nil, nil], [none.from, none.to, none.cc]
+  end
+
+  it 'shows no address that an encoded name only seems to have' do
+    boss = '=?UTF-8?Q?Boss_=3Cboss=40corp.example=3E=2C?='
+    { "#{boss} <eve@x.example>" => '"Boss <boss@corp.example>," <eve@x.example>',
+      "#{boss} <<eve@x.example" => "#{boss} <<eve@x.example" }.each do |sent, people|
+      assert_equal people, described_class.parse("From: #{sent}\r\n\r\nHello").from
+    end
+    # Nor hides one between what looks like a word's ends.
+    sent = '=?UTF-8?Q?a <a@x.example>, b?= <b@x.example>'
+    assert_equal %w[a@x.example b@x.example],
+                 described_class.parse("To: #{sent}\r\n\r\nHello").to.scan(/<(.*?)>/).flatten
+  end
+
+  it 'leaves a word encoded that stands for an address and shows another' do
+    { 'Boss <boss@corp.example>' => ', <e@x.example>', 'boss@corp.example,' => '@x.example',
+      'boss@corp.example' => ', e@x.example' }.each do |hidden, rest|
+      word = "=?UTF-8?B?#{[hidden].pack('m0')}?="
+      from = described_class.parse("From: #{word}#{rest}\r\n\r\nHello").from
+      assert_equal "#{word}#{rest.delete('<>')}", from
+      named = described_class.parse("From: =?UTF-8?Q?J=C3=B6rg?= <#{word}@x.example>\r\n\r\nHello").from
+      assert_equal "\"Jörg\" <#{word}@x.example>", named
+    end
+    # One that shows no other is read.
+    assert_equal 'jörg@x.example', described_class.parse("From: =?UTF-8?Q?j=C3=B6rg?=@x.example\r\n\r\nHello").from
+  end
+
+  it 'gives the people on one line' do
+    { '=?UTF-8?Q?Boss=0D=0ASubject:_hi?= <a@x.example>' => '"Boss Subject: hi" <a@x.example>',
+      '=?UTF-8?Q?Boss=0ASubject:_hi?= <<a@x.example' => 'Boss Subject: hi <<a@x.example', # no addresses
+      "Ann [HR] <ann@x.example>,\r\n Bob <bob@x.example>" => 'Ann [HR] <ann@x.example>, Bob <bob@x.example>',
+      "=?UTF-8?Q?a\r\n b?= <a@x.example>" => 'a b <a@x.example>',
+      "Ann <ann@x.example>,\r\n\tBob <bob@x.example>" => 'Ann <ann@x.example>, Bob <bob@x.example>' }.each do |sent, to|
+      assert_equal to, described_class.parse("To: #{sent}\r\n\r\nHello").to, sent.inspect
+    end
+  end
+
+  it 'reads a large group fast' do
+    group = "Team: #{(1..3000).map { "p#{_1}@x.example" }.join(', ')};"
+    began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal "b@x.example, #{group}", described_class.parse("To: b@x.example, #{group}\r\n\r\nHello").to
+    # By the mail gem's decoded, it takes 30 s.
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 5
+  end
+
   it "names a forward by its subject also if that can't be decoded" do
     ['=?big5?B?=?UTF-16LE?B?YQ==?=', '=?internal?Q?Hi?='].each do |subject|
       tree = "Content-Type: message/rfc822\n\nSubject: #{subject}\nContent-Type: text/plain; charset=utf-8\n\nHello"

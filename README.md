@@ -64,7 +64,8 @@ One that is attached to another as a whole.
 forward = reader.mail.attachment(message.id, '2')
 if forward.content_type == 'message/rfc822'
   inside = ThunderbirdDesktop::ForwardedMail.parse(forward.bytes)
-  puts inside.subject, inside.body_parts.map(&:decoded) # each part plain text or HTML
+  puts inside.subject, inside.from, inside.to, inside.cc # nil for what it hasn't
+  puts inside.body_parts.map(&:decoded) # each part plain text or HTML
   inside.attachments.map(&:name)                  # => ["terms.pdf"]
   reader.mail.attachment(message.id, '2.1').bytes # the first one's content
 end

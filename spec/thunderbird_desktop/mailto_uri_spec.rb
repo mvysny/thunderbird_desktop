@@ -39,7 +39,15 @@ describe ThunderbirdDesktop::MailtoUri do
         assert_raises(ThunderbirdDesktop::InvalidAddress, bad) { Uri.build(**{ to: [] }, field => ['ok@x.com', bad]) }
       end
     end
+    ["a\uFFFD@x.com", "a\xFF@x.com".b].each do |bad| # a byte that couldn't be read
+      assert_raises(ThunderbirdDesktop::InvalidAddress, bad) { Uri.build(to: [bad]) }
+    end
     assert_equal 'mailto:a%3Db.com@x.com', Uri.build(to: ['a=b.com@x.com'])
     assert_equal "mailto:o'b+tag@x.com".sub("'", '%27').sub('+', '%2B'), Uri.build(to: ["o'b+tag@x.com"])
+  end
+
+  it 'takes a recipient in any encoding' do
+    assert_equal 'mailto:m%C3%A1@x.com', Uri.build(to: ['má@x.com'.b])
+    assert_equal 'mailto:m%E1@x.com', Uri.build(to: ['má@x.com'.encode('ISO-8859-1')])
   end
 end
