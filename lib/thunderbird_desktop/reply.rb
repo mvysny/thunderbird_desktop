@@ -61,8 +61,8 @@ module ThunderbirdDesktop
       header = ::Mail.new(raw[/\A.*?\r?\n\r?\n/m] || raw)
       accounts = Accounts.read(profile)
       mine = accounts.identities.map { _1.email.downcase }
-      sender = addresses(header, 'From')
-      to = addresses(header, 'Reply-To').then { _1.empty? ? sender : _1 }
+      sender = addresses(header, :from)
+      to = addresses(header, :reply_to).then { _1.empty? ? sender : _1 }
       cc = all ? others(header, to + mine) : []
       to, cc, skipped = usable(to, cc)
       new(from: identity(header, message.folder_uris.first, accounts), to:, cc:, skipped:,
@@ -79,12 +79,11 @@ module ThunderbirdDesktop
     def own? = own
 
     # @param header [::Mail::Message]
-    # @param name [String]
+    # @param name [Symbol]
     # @return [Array<String>] the header's addresses; none when it is absent or
     #   doesn't parse as addresses.
     def self.addresses(header, name)
-      field = header[name] or return []
-      field.field.respond_to?(:addresses) ? field.addresses.compact : []
+      HeaderText.addresses(header, name)&.addresses.to_a.compact
     end
     private_class_method :addresses
 
@@ -106,8 +105,7 @@ module ThunderbirdDesktop
     # @param sender [Array<String>] its From addresses.
     # @return [String]
     def self.author(header, sender)
-      field = header['From']
-      name = field.display_names.first if field&.field.respond_to?(:display_names)
+      name = HeaderText.addresses(header, :from)&.display_names&.first
       name || sender.first || 'The sender'
     end
     private_class_method :author
@@ -117,7 +115,7 @@ module ThunderbirdDesktop
     # @return [Array<String>] the original's To and Cc.
     def self.others(header, taken)
       taken = taken.map(&:downcase)
-      (addresses(header, 'To') + addresses(header, 'Cc')).uniq(&:downcase).reject { taken.include?(_1.downcase) }
+      (addresses(header, :to) + addresses(header, :cc)).uniq(&:downcase).reject { taken.include?(_1.downcase) }
     end
     private_class_method :others
 
@@ -142,7 +140,7 @@ module ThunderbirdDesktop
     # @return [Accounts::Identity, nil]
     def self.identity(header, folder_uri, accounts)
       mine = accounts.identities
-      (addresses(header, 'To') + addresses(header, 'Cc')).each do |address|
+      (addresses(header, :to) + addresses(header, :cc)).each do |address|
         found = mine.find { _1.email.casecmp?(address) } and return found
       end
       accounts.identities_for(folder_uri).first

@@ -145,6 +145,30 @@ describe ThunderbirdDesktop::Reply do
     assert_empty reply_to(plan, all: true).skipped
   end
 
+  it 'answers a sender whose name is in any mix of encodings' do
+    { "=?UTF-8?Q?Fakt=C3=BAra?= \xE8aj" => "Faktúra \uFFFDaj", "J\xF6rg" => "J\uFFFDrg",
+      '=?internal?Q?Hi?=' => '=?internal?Q?Hi?=' }.each do |name, author|
+      headers = "From: #{name} <mira@lumo.example>\nTo: #{name} <me@home.example>, ilse@example.com\n".b
+      reply = reply_to(headers, all: true)
+      assert_equal [['mira@lumo.example'], ['ilse@example.com'], author], [reply.to, reply.cc, reply.author]
+      assert_equal 'me@home.example', reply.from.email
+    end
+  end
+
+  it "sets aside an address with a byte that can't be read, as it is another one" do
+    reply = reply_to("From: mir\xE1@lumo.example\nTo: ilse@ex\xE1mple.com\n".b, all: true)
+    assert_equal [[], [], ["mir\uFFFD@lumo.example", "ilse@ex\uFFFDmple.com"]], [reply.to, reply.cc, reply.skipped]
+  end
+
+  it 'answers a mail to a large group fast' do
+    group = (1..3000).map { "p#{_1}@x.example" }
+    began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    reply = reply_to("From: mira@lumo.example\nTo: Team: #{group.join(', ')};\n", all: true)
+    assert_equal group, reply.cc
+    # By the mail gem's decoded, each reading of To takes 30 s.
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 5
+  end
+
   it 'names no recipient when the original has no readable sender' do
     ["To: me@example.com\n", "From: <<<>>>,,@@\n", "From: undisclosed-recipients:;\n"].each do |headers|
       reply = reply_to(headers)

@@ -9,6 +9,7 @@ module ThunderbirdDesktop
   #
   #   fwd = ForwardedMail.parse(part.decoded)
   #   fwd.subject                       # => "Application: junior developer"
+  #   fwd.from                          # => "\"Lea Mäkinen\" <lea@x.example>"
   #   fwd.attachments.map(&:name)       # => ["Lea_Mäkinen_CV.docx"]
   #   fwd.attachments[0].part.decoded   # the CV's bytes
   #
@@ -22,7 +23,7 @@ module ThunderbirdDesktop
   # in a folder and forwarded, and compares the two lists.
   #
   # @!attribute [r] mail
-  #   @return [::Mail::Message] for its headers, the {#subject} aside
+  #   @return [::Mail::Message] for its other headers, which may raise for what a sender put there
   # @!attribute [r] attachments
   #   @return [Array<ForwardedMail::Attachment>] in the order Gloda would list them
   # @!attribute [r] body_parts
@@ -79,8 +80,22 @@ module ThunderbirdDesktop
     # @return [String, nil] +nil+ if the mail has none.
     def subject
       raw = mail.header[:subject]&.value
-      self.class.decode(raw) if raw
+      HeaderText.decode(raw) if raw
     end
+
+    # Who wrote it, as valid UTF-8, whatever the sender put there; +mail.from+ and +mail[:from].decoded+
+    # may raise, as +mail.subject+ does.
+    #
+    #   fwd.from  # => "\"Lea Mäkinen\" <lea@x.example>"
+    #
+    # @return [String, nil] +nil+ if the mail has none.
+    def from = HeaderText.people(mail, :from)
+
+    # @return [String, nil] its +To+ recipients, as {#from}.
+    def to = HeaderText.people(mail, :to)
+
+    # @return [String, nil] its +Cc+ recipients, as {#from}.
+    def cc = HeaderText.people(mail, :cc)
 
     # @param mail [::Mail::Message]
     # @return [Array<Array(::Mail::Part, String, Symbol, Array<::Mail::Part>)>]
@@ -119,9 +134,9 @@ module ThunderbirdDesktop
 
       name = part.header[:content_type]&.filename if name == ''
       name unless name == ''
-    rescue EncodingError, TypeError # as in .decode_word, or an encoded word beside raw bytes
+    rescue EncodingError, TypeError # a word that can't be decoded, or an encoded word beside raw bytes
       name = Utf8.of(part.header[:content_disposition]&.value)[/filename\s*=\s*"?([^";]+)/i, 1]
-      decode(name) if name
+      HeaderText.decode(name) if name
     end
     private_class_method :file_name
 
@@ -144,31 +159,11 @@ module ThunderbirdDesktop
       subject = header.raw_source.b[/^Subject:(.*)$/i, 1] if header[:content_type]&.parameters&.[]('charset')
       return 'ForwardedMessage.eml' unless subject
 
-      "#{decode(subject.strip).delete("\r\n")}.eml"
+      "#{HeaderText.decode(subject.strip).delete("\r\n")}.eml"
     rescue ::Mail::UnknownEncodingType
       'ForwardedMessage.eml'
     end
     private_class_method :mail_name
-
-    # A header's text with its encoded words decoded, each on its own: one that the +mail+ gem
-    # can't decode stays as sent, and spoils no other.
-    #
-    # @api private
-    # @param raw [String] as sent.
-    # @return [String] valid UTF-8.
-    def self.decode(raw)
-      # From the bytes, as a word may have some of its own charset unescaped: =?iso-8859-1?Q?Fakt\xFAra?=
-      Utf8.of(::Mail::Encodings.collapse_adjacent_encodings(raw.b).map { decode_word(_1) }.join)
-    end
-
-    # @param text [String] with one encoded word at most, or several of one charset.
-    # @return [String] valid UTF-8.
-    def self.decode_word(text)
-      Utf8.of(::Mail::Encodings.value_decode(text))
-    rescue EncodingError, TypeError # a TypeError for =?internal?Q?Hi?=, an encoding that Ruby has but is nil
-      Utf8.of(text)
-    end
-    private_class_method :decode_word
 
     # Yields every leaf part with its Gloda-style part path (+"1.2.2"+:
     # the root is +1+) and its {.kind}.
